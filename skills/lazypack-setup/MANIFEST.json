@@ -207,7 +207,7 @@
     },
     {
       "path": "lazypack-core.unit.json",
-      "sha256": "8781fa13b0ff90916d968b4a58966b1d7d488925cd184af979ad07ab46da2e52"
+      "sha256": "b57f8f014cdb9a37cfca2dfba4333ed662a9e8075add63cc033fedbe8b0964a5"
     },
     {
       "path": "presets/python-uv-ruff.md",
@@ -267,7 +267,7 @@
     },
     {
       "path": "references/unit-matrix.md",
-      "sha256": "6131a825efb91260b8c58a54bd35842f2e6eed02c8abec86950587f9503296e8"
+      "sha256": "0ca02a0b4637cee834bbf94fd9b9b0a5a99452ad53d33c13cd6755981844b256"
     },
     {
       "path": "references/verification.md",

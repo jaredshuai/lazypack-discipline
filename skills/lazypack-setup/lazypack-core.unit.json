@@ -69,6 +69,33 @@
       "unit_version": "0.7.0",
       "scope": "被测提交 main@54ec0e1。只拷出 skill 目录，在 ts-new、py-new 两份全新夹具上用包内确定性入口装配两遍：包检查，managed_blocks.mjs 的 snapshot / write / verify / render-retention，verify_hook_install.mjs --mode new，三份种子原样复制，changelog.mjs init；第二遍全部无改动。没有执行由 AI 完成的环节，没有安装依赖，没有运行门禁命令和 git hook run pre-commit，没有写 docs/ARTIFACTS.md，不含存量仓与文档迁移。",
       "source": "https://github.com/jaredshuai/lazypack-discipline/actions/runs/42965978337/job/130343195371"
+    },
+    {
+      "kind": "fixture-test",
+      "platform": "linux",
+      "environment": "GitHub Actions ubuntu-latest（镜像 ubuntu-26.04 20261122.9.1，Ubuntu 26.04.1 LTS）/ Node 24.22.3 / runner 2.338.2",
+      "date": "2026-11-29",
+      "unit_version": "0.7.0",
+      "scope": "被测提交 main@0cfc0a6。只拷出 skill 目录，在 ts-new、py-new、mixed-language、doc-stale 四份夹具上运行 clean-room install，并在同一作业运行 test_setup_helper 与 test_verify_hook_install；已覆盖确定性装配、Hook 静态验收、四槽状态与命令写入、单配方出处读回、多配方与既有命令出处读回、混合语言与过时文档保留、托管块核验、二次重跑零改动。未安装工具链依赖，未实跑 ruff/ty/biome/vitest 工具本身与 git hook run pre-commit，不含 AI 探测/访谈/撰写/执行、存量仓完整安装或文档迁移。",
+      "source": "https://github.com/jaredshuai/lazypack-discipline/actions/runs/46196266180/job/141138040641"
+    },
+    {
+      "kind": "fixture-test",
+      "platform": "windows",
+      "environment": "GitHub Actions windows-latest（镜像 windows-2025-vs2026 20261123.321.1，Windows Server 2025 10.0.26100 Build 33828）/ Node 24.22.3 / runner 2.338.2",
+      "date": "2026-11-29",
+      "unit_version": "0.7.0",
+      "scope": "被测提交 main@0cfc0a6。只拷出 skill 目录，在 ts-new、py-new、mixed-language、doc-stale 四份夹具上运行 clean-room install，并在同一作业运行 test_setup_helper 与 test_verify_hook_install；已覆盖确定性装配、Hook 静态验收、四槽状态与命令写入、单配方出处读回、多配方与既有命令出处读回、混合语言与过时文档保留、托管块核验、二次重跑零改动。未安装工具链依赖，未实跑 ruff/ty/biome/vitest 工具本身与 git hook run pre-commit，不含 AI 探测/访谈/撰写/执行、存量仓完整安装或文档迁移。",
+      "source": "https://github.com/jaredshuai/lazypack-discipline/actions/runs/46196266180/job/141138040517"
+    },
+    {
+      "kind": "fixture-test",
+      "platform": "macos",
+      "environment": "GitHub Actions macos-latest（镜像 macos-26-arm64 20261123.0526.1，macOS 26.7.2 25G332）/ Node 24.22.3 / runner 2.338.2",
+      "date": "2026-11-29",
+      "unit_version": "0.7.0",
+      "scope": "被测提交 main@0cfc0a6。只拷出 skill 目录，在 ts-new、py-new、mixed-language、doc-stale 四份夹具上运行 clean-room install，并在同一作业运行 test_setup_helper 与 test_verify_hook_install；已覆盖确定性装配、Hook 静态验收、四槽状态与命令写入、单配方出处读回、多配方与既有命令出处读回、混合语言与过时文档保留、托管块核验、二次重跑零改动。未安装工具链依赖，未实跑 ruff/ty/biome/vitest 工具本身与 git hook run pre-commit，不含 AI 探测/访谈/撰写/执行、存量仓完整安装或文档迁移。",
+      "source": "https://github.com/jaredshuai/lazypack-discipline/actions/runs/46196266180/job/141138040531"
     }
   ],
   "rules": [
