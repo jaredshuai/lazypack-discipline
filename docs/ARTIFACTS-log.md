@@ -14,7 +14,7 @@
 - 检查范围：P4；人工核对 unit-contracts.md 的证据收录规则、净室测试覆盖边界与 main@0cfc0a6 三个 clean-room 作业日志中的 OS、Node、runner 和通过结果；确认未修改固定层。
 - 依据版本：开工 0cfc0a6；收尾本轮工作区；声明文件 docs/agents/doc-pairs.md，检查器 node scripts/check_doc_pairs.mjs。
 - 处理结果：已同步 lazypack-core 三个平台 fixture-test 证据、验证矩阵与 MANIFEST.json；P4 未发现差异。两个门禁配方未写证据：unit-contracts §证据规则与 clean-room-install.md 均明确说明未安装依赖、未实跑 ruff/ty/biome/vitest，不构成配方 verify 证据。
-- 未覆盖范围：本轮不宣称 python-uv-ruff 或 ts-biome-vitest 的 fixture 级验证，不覆盖真实工具命令、git hook run pre-commit、AI 探测/访谈/撰写/执行、存量仓完整安装或文档迁移。
+- 未覆盖范围：本轮不宣称 python-uv-ruff 或 ts-biome-vitest 的 fixture 级验证，不覆盖真实工具命令、净室装配仓中的 Hook 或真实项目 git hook run pre-commit；test_verify_hook_install 在独立临时仓中对未启用真实门禁的完整模板执行的无害 Hook 回归另有记录，不等同于上述范围。
 - 未决事项：独立分支的五项 CI、自动 Review 与合并前 ready-to-merge 状态仍待本轮 PR 运行核验。
 
 
