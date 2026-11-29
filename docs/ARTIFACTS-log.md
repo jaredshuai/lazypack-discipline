@@ -9,7 +9,7 @@
 
 ## 每轮记录
 
-### 2026-11-29 Item #78：main 三平台 Actions 单元证据回填
+### 2026-11-29：main 三平台 Actions 单元证据回填
 
 - 检查范围：P4；人工核对 unit-contracts.md 的证据收录规则、净室测试覆盖边界与 main@0cfc0a6 三个 clean-room 作业日志中的 OS、Node、runner 和通过结果；确认未修改固定层。
 - 依据版本：开工 0cfc0a6；收尾本轮工作区；声明文件 docs/agents/doc-pairs.md，检查器 node scripts/check_doc_pairs.mjs。
