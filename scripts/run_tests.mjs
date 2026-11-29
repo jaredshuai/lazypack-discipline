@@ -28,7 +28,7 @@ const SCRIPTS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPTS_DIR, '..');
 
 /** 需要夹具依赖（TS 夹具 node_modules、Python 夹具 venv）与网络的集成测试。 */
-const INTEGRATION = new Set(['test_nightly_loop.mjs', 'test_workflow_templates.mjs']);
+const INTEGRATION = new Set(['test_nightly_loop.mjs', 'test_workflow_templates.mjs', 'test_preset_real_toolchains.mjs']);
 
 function resolvePython() {
   const candidates = [process.env.LAZYPACK_PYTHON, 'python', 'python3'].filter(Boolean);
