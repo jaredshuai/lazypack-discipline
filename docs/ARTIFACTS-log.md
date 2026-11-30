@@ -8,6 +8,14 @@
 - 本文件的相对链接由 [文档关系声明](agents/doc-pairs.md) 的 P4 覆盖。
 
 ## 每轮记录
+### 2026-11-30：Item #96 回填两个门禁配方 Linux 实跑证据
+
+- 检查范围：P4；人工核对 `unit-contracts.md` 的证据收录规则、`real preset toolchains (Linux)` 作业对应的 main 提交与两个配方的真实 verify 范围，确认未修改固定层。
+- 依据版本：开工 `3693b2f`；收尾为本轮工作区；声明文件 `docs/agents/doc-pairs.md`，检查器 `node scripts/check_doc_pairs.mjs`。
+- 处理结果：已同步 `python-uv-ruff` 与 `ts-biome-vitest` 的 Linux `fixture-test` 证据，重新生成 `unit-matrix.md` 与 `MANIFEST.json`；Windows/macOS 保持未验证，未伪造未发生的平台证据。
+- 未覆盖范围：本轮不修改 `docs/DECISIONS.md`，不把 PR 分支运行写入永久证据；两个配方的真实工具链证据仅覆盖 main@3693b2f 的 Linux Actions 作业。
+- 未决事项：本地门禁、推送后的 PR CI 与自动评审仍需按本任务继续核验；如出现合理评审意见，需先修复并重新验绿。
+
 
 ### 2026-11-30 #140 五条 P1/P2 评审意见修复
 

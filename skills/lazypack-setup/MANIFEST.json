@@ -215,7 +215,7 @@
     },
     {
       "path": "presets/python-uv-ruff.unit.json",
-      "sha256": "3ce5029f71424cc8e9f3fb52758e8943741ef812634ef313a32e3901c6c51099"
+      "sha256": "4d9a8395121a0e2526ed93a781c4c9be5159db08653ad0cea867b9cd82220bbe"
     },
     {
       "path": "presets/ts-biome-vitest.md",
@@ -223,7 +223,7 @@
     },
     {
       "path": "presets/ts-biome-vitest.unit.json",
-      "sha256": "6c75d996288cd4b950b9be8968a42094660a698f922906cf297d4b561dc49448"
+      "sha256": "1273d323dd989b5f82508454876a3563a13b3fed46f6604d65e7069fdc047a66"
     },
     {
       "path": "recipes/mutation-testing.md",
@@ -267,7 +267,7 @@
     },
     {
       "path": "references/unit-matrix.md",
-      "sha256": "bd7a4b3a86ceb80b1e3156cf8570b3e1d867f1b90b7b66475488ecb4cd2a1a22"
+      "sha256": "a861efe0d3c7c94267303b94118992e4339051e58ad9265f0fbbe36cd52fc089"
     },
     {
       "path": "references/verification.md",
