@@ -28,10 +28,10 @@
     {
       "kind": "fixture-test",
       "platform": "linux",
-      "environment": "GitHub Actions ubuntu-latest / Node 24 / Python 3.12 / uv",
+      "environment": "GitHub Actions ubuntu-26.04 image 20261122.9.1 / Ubuntu 26.04.1 LTS / Node 24 (patch not exposed in job log) / Python 3.12.16 / uv setup-uv@v6 (patch not exposed in job log)",
       "date": "2026-11-30",
       "unit_version": "0.1.0",
-      "scope": "被测提交 main@3693b2f。isolated temporary Git repository 中安装真实 uv 依赖并实跑 ruff format --check、ruff check --no-fix、ty check、pytest；同时由真实 pre-commit Hook 调用四槽命令，验证通过路径、类型错误退出 1、恢复后通过和零改动重跑不改源文件。",
+      "scope": "被测提交 main@3693b2f。isolated temporary Git repository 中安装真实 uv 依赖并实跑 ruff format --check、ruff check --no-fix、ty check、pytest；同时由真实 pre-commit Hook 调用四槽命令，验证通过路径、类型错误退出 1、恢复后通过和零改动重跑不改源文件。未执行 AI 引导的 setup，也未验证既有目标仓的完整安装。",
       "source": "https://github.com/jaredshuai/lazypack-discipline/actions/runs/46389825240/job/141749191340"
     }
   ],
