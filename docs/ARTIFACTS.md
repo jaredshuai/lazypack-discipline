@@ -64,8 +64,9 @@
 | [../scripts/test_check_commit_msg.mjs](../scripts/test_check_commit_msg.mjs) | 本仓执行辅助 | current | 提交说明格式检查器的测试，临时夹具加子进程运行；经 tests.yml 在 PR 与 main 上运行 |
 | [../.github/workflows/droid.yml](../.github/workflows/droid.yml) | 本仓执行辅助 | current | Factory Droid 点名审查（#78）：PR 普通评论可触发，行内评论与审查限本仓分支 PR。需仓库 secret；不是门禁，结果只作参考 |
 | [../.github/workflows/droid-review.yml](../.github/workflows/droid-review.yml) | 本仓执行辅助 | current | Factory Droid 自动审查（#78）：本仓分支的非 draft PR 打开或转为可评审时触发。需仓库 secret；不是门禁，结果只作参考 |
-| [../.github/workflows/tests.yml](../.github/workflows/tests.yml) | 本仓执行辅助 | current | 本仓测试 CI（#105）：跑 fast、integration，及三系统上的净室（#109）、管线入口（#114）与 Hook 静态验收（#85）测试。不跑检查器，非必需检查 |
-| [../scripts/run_tests.mjs](../scripts/run_tests.mjs) | 本仓执行辅助 | current | 本仓测试单一入口（#105）：依次运行各测试文件并汇总退出码。`--fast` 跳过两个需夹具依赖的集成测试并列为 SKIP |
+| [../.github/workflows/tests.yml](../.github/workflows/tests.yml) | 本仓执行辅助 | current | 本仓测试 CI（#105）：跑 fast、integration、Linux real-toolchains，及三系统上的净室（#109）、管线入口（#114）与 Hook 静态验收（#85）测试。不跑检查器，非必需检查 |
+| [../scripts/run_tests.mjs](../scripts/run_tests.mjs) | 本仓执行辅助 | current | 本仓测试单一入口（#105）：依次运行各测试文件并汇总退出码。`--fast` 跳过三个需夹具依赖的集成测试并列为 SKIP |
+| [../scripts/test_preset_real_toolchains.mjs](../scripts/test_preset_real_toolchains.mjs) | 本仓回归测试 | current | #140 在临时夹具真实执行 uv/pnpm 配方、四槽 Hook 门禁、类型失败拦截与 TS 依赖漂移拒绝；经 tests.yml 的 Linux real-toolchains 作业运行 |
 | [../.github/workflows/qodercn-review.yml](../.github/workflows/qodercn-review.yml) | 本仓执行辅助 | current | Qoder CN 自动审查：直接运行国内版 CLI，禁用工具且环境内无 GitHub 令牌，仅本仓分支非 draft PR。不是门禁，结果只作参考 |
 | [../.github/workflows/multica-issue-pilot.yml](../.github/workflows/multica-issue-pilot.yml) | 本仓事件触发辅助 | current | Issue 评论 `/multica pilot` 转发到 Multica 的冒烟入口，仅维护者可触发，Runner 无仓库写权限。不是门禁 |
 | [../.github/workflows/multica-issue-discussion.yml](../.github/workflows/multica-issue-discussion.yml) | 本仓个人调度辅助（非产品功能） | current | 维护者专用 `/multica discuss`，向已有 Multica Autopilot 分发讨论角色。只服务本仓讨论；首次真实触发尚待验收 |
