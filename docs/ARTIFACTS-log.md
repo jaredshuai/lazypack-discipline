@@ -12,7 +12,7 @@
 
 - 检查范围：P4；人工核对 `unit-contracts.md` 的证据收录规则、`real preset toolchains (Linux)` 作业对应的 main 提交与两个配方的真实 verify 范围，确认未修改固定层。
 - 依据版本：开工 `3693b2f`；收尾为本轮工作区；声明文件 `docs/agents/doc-pairs.md`，检查器 `node scripts/check_doc_pairs.mjs`。
-- 处理结果：已同步 `python-uv-ruff` 与 `ts-biome-vitest` 的 Linux `fixture-test` 证据，重新生成 `unit-matrix.md` 与 `MANIFEST.json`；`node scripts/check_doc_pairs.mjs` 为 P4 `9/9 PASS`；Windows/macOS 保持未验证，未伪造未发生的平台证据。
+- 处理结果：已同步 `python-uv-ruff` 与 `ts-biome-vitest` 的 Linux `fixture-test` 证据，重新生成 `unit-matrix.md` 与 `MANIFEST.json`；`node scripts/check_doc_pairs.mjs` 为 `9/9 PASS`，其中 P4 为 `PASS`；Windows/macOS 保持未验证，未伪造未发生的平台证据。
 - 未覆盖范围：本轮不修改 `docs/DECISIONS.md`，不把 PR 分支运行写入永久证据；两个配方的真实工具链证据仅覆盖 main@3693b2f 的 Linux Actions 作业。
 - 未决事项：本地门禁、推送后的 PR CI 与自动评审仍需按本任务继续核验；如出现合理评审意见，需先修复并重新验绿。
 
