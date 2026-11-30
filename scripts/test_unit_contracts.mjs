@@ -603,8 +603,10 @@ test('cells without evidence read 未验证 and every other cell links to its so
   });
 });
 
-test('a unit with no evidence is 未验证 in every column', () => {
-  const { units } = validateContracts(SKILL);
+test('a unit with no evidence is 未验证 in every column', (t) => {
+  const root = copySkill(t);
+  editContract(root, MUTATION, (u) => { u.evidence = []; });
+  const { units } = validateContracts(root);
   const bare = units.filter((u) => u.evidence.length === 0);
   assert.ok(bare.length > 0, '本测试需要至少一个没有证据的单元');
   const rows = matrixRows(renderMatrix(units));
