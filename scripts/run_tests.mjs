@@ -6,9 +6,10 @@
  * 汇总每个测试文件的退出码，任一失败则整体退出 1。
  *
  * 用法:
- *   node scripts/run_tests.mjs            运行全部测试
+ *   node scripts/run_tests.mjs            运行全部测试（真实配方需 uv 与 pnpm）
  *   node scripts/run_tests.mjs --fast     跳过需要夹具依赖与网络的集成测试
- *                                         （test_nightly_loop、test_workflow_templates）
+ *                                         （test_nightly_loop、test_workflow_templates、
+ *                                          test_preset_real_toolchains）
  *   node scripts/run_tests.mjs <名字...>  只运行名字中含任一关键字的测试
  *
  * 跳过不算通过：被 --fast 或关键字排除的测试在汇总里列为 SKIP 并写明原因。

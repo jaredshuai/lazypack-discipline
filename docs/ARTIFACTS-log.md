@@ -9,6 +9,15 @@
 
 ## 每轮记录
 
+### 2026-11-30 #140 五条 P1/P2 评审意见修复
+
+- 检查范围：P4、P5；人工核对真实工具链测试的子进程环境隔离、四槽通过与 type 失败断言、TS `verifyDepsBeforeRun` 依赖漂移负例、`run_tests.mjs` fast 跳过列表与 Linux real-toolchains 登记，确认未修改固定层。
+- 依据版本：开工 `2eec9b5`；收尾为本轮工作区；声明文件 `docs/agents/doc-pairs.md`，检查器 `node scripts/check_doc_pairs.mjs`。
+- 处理结果：已同步，清理子进程 Git/uv 仓库覆盖环境变量，补齐四槽真实通过和精准 type 阻断断言，增加 TS workspace 依赖漂移拒绝及不自动安装断言，并同步测试入口、登记册和本日志。
+- 未覆盖范围：本轮不修改 `docs/DECISIONS.md`，不做无关重构；远端 PR CI、自动评审和合并状态须在推送后继续核验。
+- 未决事项：本地 Windows 真实配方通过，fast 17 项通过、3 项按分类跳过，指定的 4 项套件全部通过，文档关系 9/9、包清单及 diff 检查均通过；推送后的 CI 与自动评审另行核验；若仍有评审意见，需按新证据另行处理。
+
+
 ### 2026-11-30：两个门禁配方真实工具链验证与 CI 接入
 
 - 检查范围：P4；人工核对真实实跑脚本、run_tests 集成入口、Linux CI 作业与 unit-contracts 的证据边界，确认未修改固定层。

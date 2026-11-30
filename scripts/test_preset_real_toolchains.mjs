@@ -23,6 +23,16 @@ const PRESETS = {
 };
 const SLOT_ORDER = ['format', 'lint', 'type', 'test'];
 const PROVENANCE_ORDER = ['format', 'lint', 'test', 'type'];
+const GIT_REPOSITORY_OVERRIDE_ENV = [
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_INDEX_FILE',
+  'GIT_COMMON_DIR',
+  'GIT_PREFIX',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_QUARANTINE_PATH'
+];
 const IS_WINDOWS = process.platform === 'win32';
 const TIMEOUT = 15 * 60 * 1000;
 
@@ -34,6 +44,12 @@ function executable(command) {
 
 function run(command, args, cwd, label, expected = 0) {
   const env = { ...process.env };
+  for (const variable of GIT_REPOSITORY_OVERRIDE_ENV) {
+    delete env[variable];
+  }
+  // Keep uv's environment inside the current temporary fixture, never in a
+  // host-shared virtual environment inherited from the developer or runner.
+  env.UV_PROJECT_ENVIRONMENT = path.join(cwd, '.venv');
   // Local pnpm 10 otherwise tries the fixture packageManager field and may select a broken cached shim.
   if (IS_WINDOWS) {
     env.npm_config_manage_package_manager_versions = 'false';
@@ -116,6 +132,26 @@ function runHook(repo, label, expected) {
   return run('git', ['hook', 'run', 'pre-commit'], repo, label, expected);
 }
 
+function outputOf(result) {
+  return `${result.stdout ?? ''}${result.stderr ?? ''}`;
+}
+
+function assertGateResults(result, label, failedSlot = null) {
+  const output = outputOf(result);
+  for (const slot of SLOT_ORDER) {
+    assert.match(output, new RegExp(`\\[lazypack\\] Running ${slot}:`), `${label}: ${slot} did not run`);
+    if (slot === failedSlot) {
+      assert.match(output, new RegExp(`❌ \\[lazypack\\] ${slot} check failed!`), `${label}: ${slot} did not fail`);
+    } else {
+      assert.match(output, new RegExp(`✅ \\[lazypack\\] ${slot} check passed\\.`), `${label}: ${slot} did not pass`);
+      assert.doesNotMatch(output, new RegExp(`❌ \\[lazypack\\] ${slot} check failed!`), `${label}: unexpected ${slot} failure`);
+    }
+  }
+  if (failedSlot) {
+    assert.match(output, /🚫 \[lazypack\] Pre-commit quality gates failed\. Commit aborted\./, `${label}: missing aggregate block`);
+  }
+}
+
 function snapshot(repo, relativePaths) {
   return relativePaths.map((relative) => fs.readFileSync(path.join(repo, relative)));
 }
@@ -177,16 +213,18 @@ function runPythonPreset(root) {
   run('uv', ['run', '--no-sync', 'ruff', '--version'], repo, 'ruff callable verification');
   run('uv', ['run', '--no-sync', 'ty', '--version'], repo, 'ty callable verification');
   run('uv', ['run', '--no-sync', 'pytest', '--version'], repo, 'pytest callable verification');
-  runHook(repo, 'python clean pre-commit', 0);
+  const clean = runHook(repo, 'python clean pre-commit', 0);
+  assertGateResults(clean, 'python clean pre-commit');
 
   const watched = ['app.py', 'tests/test_app.py', 'pyproject.toml', hookPath.slice(repo.length + 1)];
   const cleanSnapshot = snapshot(repo, watched);
   const cleanRepositorySnapshot = trackedAndUntrackedSnapshot(repo);
   writeText(path.join(repo, 'app.py'), `def add(left: int, right: int) -> str:\n    return left + right\n`);
   const failed = runHook(repo, 'python type failure interception', 1);
-  assert.match(`${failed.stdout}${failed.stderr}`, /type|failed|quality gates/i, 'python failure output should identify a blocked gate');
+  assertGateResults(failed, 'python type failure interception', 'type');
   writeText(path.join(repo, 'app.py'), `def add(left: int, right: int) -> int:\n    return left + right\n`);
-  runHook(repo, 'python restored pre-commit', 0);
+  const restored = runHook(repo, 'python restored pre-commit', 0);
+  assertGateResults(restored, 'python restored pre-commit');
   assertSnapshotsUnchanged(cleanSnapshot, repo, watched, 'python zero-change rerun');
   assertRepositoryUnchanged(cleanRepositorySnapshot, repo, 'python zero-change rerun');
 }
@@ -231,6 +269,7 @@ function setupTsFixture(repo) {
   });
   writeText(path.join(repo, 'src', 'add.ts'), `export function add(left: number, right: number): number {\n\treturn left + right;\n}\n`);
   writeText(path.join(repo, 'tests', 'add.test.ts'), `import { describe, expect, it } from "vitest";\nimport { add } from "../src/add.js";\n\ndescribe("add", () => {\n\tit("adds two numbers", () => {\n\t\texpect(add(2, 3)).toBe(5);\n\t});\n});\n`);
+  writeText(path.join(repo, 'pnpm-workspace.yaml'), 'verifyDepsBeforeRun: error\n');
   run('pnpm', ['install', '--no-frozen-lockfile'], repo, 'pnpm install');
 }
 
@@ -253,18 +292,32 @@ function runTsPreset(root) {
   run('pnpm', ['exec', 'biome', '--version'], repo, 'biome callable verification');
   run('pnpm', ['exec', 'tsc', '--version'], repo, 'tsc callable verification');
   run('pnpm', ['exec', 'vitest', '--version'], repo, 'vitest callable verification');
-  runHook(repo, 'typescript clean pre-commit', 0);
+  const clean = runHook(repo, 'typescript clean pre-commit', 0);
+  assertGateResults(clean, 'typescript clean pre-commit');
 
-  const watched = ['src/add.ts', 'tests/add.test.ts', 'package.json', 'tsconfig.json', hookPath.slice(repo.length + 1)];
+  const watched = ['src/add.ts', 'tests/add.test.ts', 'package.json', 'pnpm-workspace.yaml', 'tsconfig.json', hookPath.slice(repo.length + 1)];
   const cleanSnapshot = snapshot(repo, watched);
   const cleanRepositorySnapshot = trackedAndUntrackedSnapshot(repo);
   writeText(path.join(repo, 'src', 'add.ts'), `export function add(left: number, right: number): string {\n\treturn left + right;\n}\n`);
   const failed = runHook(repo, 'typescript type failure interception', 1);
-  assert.match(`${failed.stdout}${failed.stderr}`, /type|failed|quality gates/i, 'typescript failure output should identify a blocked gate');
+  assertGateResults(failed, 'typescript type failure interception', 'type');
   writeText(path.join(repo, 'src', 'add.ts'), `export function add(left: number, right: number): number {\n\treturn left + right;\n}\n`);
-  runHook(repo, 'typescript restored pre-commit', 0);
+  const restored = runHook(repo, 'typescript restored pre-commit', 0);
+  assertGateResults(restored, 'typescript restored pre-commit');
   assertSnapshotsUnchanged(cleanSnapshot, repo, watched, 'typescript zero-change rerun');
   assertRepositoryUnchanged(cleanRepositorySnapshot, repo, 'typescript zero-change rerun');
+
+  const manifest = JSON.parse(fs.readFileSync(path.join(repo, 'package.json'), 'utf8'));
+  manifest.devDependencies.typescript = '6.0.2';
+  writeJson(path.join(repo, 'package.json'), manifest);
+  const dependencyFiles = ['pnpm-lock.yaml', 'node_modules/.modules.yaml', 'node_modules/.pnpm/lock.yaml']
+    .filter((relative) => fs.existsSync(path.join(repo, relative)));
+  const dependencySnapshot = snapshot(repo, dependencyFiles);
+  const drifted = runHook(repo, 'typescript dependency drift rejection', 1);
+  const driftOutput = outputOf(drifted);
+  assert.match(driftOutput, /ERR_PNPM_VERIFY_DEPS_BEFORE_RUN/, 'typescript dependency drift should be rejected before running gates');
+  assert.match(driftOutput, /\[lazypack\] Pre-commit quality gates failed\. Commit aborted\./, 'typescript dependency drift should block the commit');
+  assertSnapshotsUnchanged(dependencySnapshot, repo, dependencyFiles, 'typescript dependency drift must not auto-install');
 }
 
 function main() {
