@@ -350,7 +350,7 @@ test('#86：聚合脚本整条保留，type 与 test 槽都是完整的 npm test
   assert.equal(result.answersOrigin, 'preset');
   assert.equal(result.docPlanFp, null);
   assert.equal(result.factsFp, facts.machineFp);
-  assert.equal(Object.hasOwn(result, 'actions'), false, '本票只出 slots，不出 actions');
+  assert.deepEqual(result.actions, [], '没有 setup.answers 时 actions 为空，旧计划保持兼容');
   assert.deepEqual(result.slots.map((s) => s.slot), ['format', 'lint', 'type', 'test']);
 
   assert.equal(slotOf(result, 'type').command, 'npm test');
@@ -771,16 +771,88 @@ test('没有 package.json 的仓：没有事实，计划里四个槽都没有命
   assert.ok(result.slots.every((slot) => Object.keys(slot.outcomes).length === 0));
 });
 
-test('render、execute、verify 尚未迁入：明确拒绝，退出码 2', (t) => {
+test('render 无动作时不输出确认清单，execute 缺参数拒绝，verify 仍未迁入', (t) => {
   const workspace = makeWorkspace(t);
-  for (const command of ['render', 'execute', 'verify']) {
-    const result = helper(workspace, [command], { expect: EXIT.USAGE });
-    assert.match(result.stderr, /尚未迁入/);
-  }
+  const { file } = scan(workspace);
+  const planned = plan(workspace, file).plan;
+  const planFile = path.join(workspace.out, 'plan-no-actions.json');
+  fs.writeFileSync(planFile, `${JSON.stringify(planned)}\n`, 'utf8');
+  const rendered = helper(workspace, ['render', '--plan', planFile], { expect: EXIT.OK });
+  assert.equal(rendered.stdout, '');
+  assert.match(helper(workspace, ['execute'], { expect: EXIT.USAGE }).stderr, /--cwd/);
+  assert.match(helper(workspace, ['verify'], { expect: EXIT.USAGE }).stderr, /尚未迁入/);
   helper(workspace, ['nope'], { expect: EXIT.USAGE });
 });
 
 // ---------------------------------------------------------------------------
+test('setup actions：确定性 spec、指针、render、漂移阻断与幂等 execute', (t) => {
+  const workspace = makeBareWorkspace(t);
+  workspace.answers = path.join(workspace.out, 'answers.json');
+  fs.writeFileSync(path.join(workspace.repo, 'package.json'), `${JSON.stringify({
+    scripts: { format: "printf 'format'", test: 'node --test', quality: 'node --test quality' }
+  }, null, 2)}\n`, 'utf8');
+  fs.mkdirSync(path.join(workspace.repo, 'docs'), { recursive: true });
+  fs.copyFileSync(path.join(workspace.skill, 'templates', 'ARTIFACTS.md'), path.join(workspace.repo, 'docs', 'ARTIFACTS.md'));
+  workspace.judgments = [
+    { id: 'j1', about: 'cmd:package.json#scripts.test', kind: 'coverage', value: { slots: ['type', 'test'], compliant: true }, source: 'ai', basis: 'test 聚合调用覆盖 type 与 test' },
+    { id: 'j-quality', about: 'cmd:package.json#scripts.quality', kind: 'coverage', value: { slots: ['lint'], compliant: true }, source: 'ai', basis: 'quality 脚本覆盖 lint' }
+  ];
+  fs.writeFileSync(workspace.answers, `${JSON.stringify({
+    schema: 'lazypack-answers/1', origin: 'interactive', answers: { setup: {
+      residentEntry: 'AGENTS.md', retention: null, preset: {
+        id: 'ts-biome-vitest', version: '0.1.0', presetSrc: 'fixture', slots: {
+          format: { state: 'wired', command: "printf 'format'", provenance: 'wired:preset:recommended' },
+          lint: { state: 'wired', command: 'printf lint', provenance: 'wired:preset:recommended' },
+          type: { state: 'wired', command: "printf 'type'\nnext", provenance: 'wired:preset:recommended' },
+          test: { state: 'wired', command: 'node --test', provenance: 'wired:preset:recommended' }
+        }
+      }
+    } }, rulings: []
+  }, null, 2)}\n`, 'utf8');
+
+  const { file: factsFile } = scan(workspace);
+  const { plan: planned } = plan(workspace, factsFile);
+  assert.ok(planned.actions.length > 0);
+  assert.ok(planned.actions.some((action) => action.action === 'managed-block-write' && action.block === 'pre-commit-hook'));
+  assert.ok(planned.actions.some((action) => action.action === 'seed-copy-if-absent'));
+  const { planFp, ...withoutFp } = planned;
+  assert.equal(planned.planFp, independentDigest(withoutFp));
+
+  const planFile = path.join(workspace.out, 'setup-plan.json');
+  fs.writeFileSync(planFile, `${JSON.stringify(planned)}\n`, 'utf8');
+  const rendered = helper(workspace, ['render', '--plan', planFile], { expect: EXIT.OK });
+  assert.match(rendered.stdout, /# setup 确认清单/);
+  assert.match(rendered.stdout, new RegExp(`计划指纹：${planned.planFp}`));
+  assert.match(rendered.stdout, /机械动作/);
+  assert.match(rendered.stdout, /AI 判断依赖/);
+  assert.match(rendered.stdout, /j1/);
+  assert.match(rendered.stdout, /j-quality/);
+
+  fs.writeFileSync(path.join(workspace.repo, 'AGENTS.md'), '用户内容\n', 'utf8');
+  const blocked = helper(workspace, ['execute', '--cwd', workspace.repo, '--plan', planFile, '--approved-fp', planned.planFp], { expect: EXIT.ERROR });
+  assert.match(blocked.stderr, /TARGET_BASELINE_DRIFT_BLOCKED/);
+  assert.equal(fs.readFileSync(path.join(workspace.repo, 'AGENTS.md'), 'utf8'), '用户内容\n');
+  fs.rmSync(path.join(workspace.repo, 'AGENTS.md'));
+
+  const first = helper(workspace, ['execute', '--cwd', workspace.repo, '--plan', planFile, '--approved-fp', planned.planFp], { expect: EXIT.OK });
+  const firstResult = JSON.parse(first.stdout.trim().split(/\r?\n/).at(-1));
+  assert.equal(firstResult.status, 'applied');
+  const hook = fs.readFileSync(path.join(workspace.repo, '.githooks', 'pre-commit'), 'utf8');
+  assert.match(hook, /FORMAT_CMD='printf .*format/);
+  assert.match(hook, /# lazypack:preset id=ts-biome-vitest version=0\.1\.0 format=wired:preset:recommended lint=wired:preset:recommended test=wired:preset:recommended type=wired:preset:recommended/);
+  const resident = fs.readFileSync(path.join(workspace.repo, 'AGENTS.md'), 'utf8');
+  assert.match(resident, /\*\*产物登记册\*\*/);
+  assert.match(resident, /\*\*编码标准\*\*/);
+  assert.match(resident, /\*\*发版纪律\*\*/);
+  assert.match(resident, /\*\*产物登记册\*\*/);
+
+  const beforeSecond = snapshotRepo(workspace);
+  const second = helper(workspace, ['execute', '--cwd', workspace.repo, '--plan', planFile, '--approved-fp', planned.planFp], { expect: EXIT.OK });
+  const secondResult = JSON.parse(second.stdout.trim().split(/\r?\n/).at(-1));
+  assert.equal(secondResult.status, 'applied');
+  assert.deepEqual(snapshotRepo(workspace), beforeSecond, '幂等二次执行不得改变目标仓字节或目录');
+});
+
 // readback（#128）
 // ---------------------------------------------------------------------------
 

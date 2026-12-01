@@ -31,10 +31,12 @@
  */
 
 import crypto from 'node:crypto';
+import os from 'node:os';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { scanBlock, parseStrictMarkers, fp16, lfNormalize, RESERVED_TOKEN } from './managed_blocks.mjs';
 
 export const EXIT = Object.freeze({ OK: 0, ERROR: 1, USAGE: 2, UNSAFE: 3, STALE: 4 });
@@ -43,6 +45,21 @@ export const ANSWERS_SCHEMA = 'lazypack-answers/1';
 export const PLAN_SCHEMA = 'lazypack-plan/1';
 /** 槽的固定顺序与 verification.md §3.3 的执行顺序一致。 */
 export const SLOTS = Object.freeze(['format', 'lint', 'type', 'test']);
+/** Hook provenance 行的固定字段顺序，必须与 managed-blocks.md §3.2 的语法一致。 */
+export const PROVENANCE_SLOTS = Object.freeze(['format', 'lint', 'test', 'type']);
+export const RESIDENT_POINTERS = Object.freeze({
+  __ARTIFACTS_POINTER__: '- **产物登记册**：查阅 [docs/ARTIFACTS.md](docs/ARTIFACTS.md)，以登记册中的归属、状态和关系声明为准。',
+  __STANDARDS_POINTER__: '- **编码标准**：查阅 [CODING_STANDARDS.md](CODING_STANDARDS.md)。',
+  __RELEASE_POINTER__: '- **发版纪律**：查阅 [RELEASE.md](RELEASE.md)。',
+  __ROLES_POINTER__: '- **角色与职责**：查阅 [docs/agents/roles.md](docs/agents/roles.md)，遵循各角色防撞车边界与项目指引。'
+});
+const TEMPLATE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'templates');
+const RESIDENT_DEPENDENCIES = Object.freeze([
+  { path: 'CODING_STANDARDS.md', token: '__STANDARDS_POINTER__' },
+  { path: 'RELEASE.md', token: '__RELEASE_POINTER__' },
+  { path: 'docs/ARTIFACTS.md', token: '__ARTIFACTS_POINTER__' },
+  { path: 'docs/agents/roles.md', token: '__ROLES_POINTER__' }
+]);
 /** 脚本名到槽的对应：只认这几个名字；其余脚本默认不认领任何槽，要覆盖某个槽须由 AI 读脚本后写 coverage 判断。 */
 const NAME_TO_SLOT = Object.freeze({
   format: 'format',
@@ -964,6 +981,350 @@ function validateAnswers(answers) {
 
 const scriptNameOf = (fact) => fact.value.definedAt.locator.replace(/^scripts\./, '');
 
+
+// ---------------------------------------------------------------------------
+// 第 5 步第 5、7 项：托管块 spec、常驻入口与种子动作
+// ---------------------------------------------------------------------------
+
+function normalizeTemplateText(text) {
+  return text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+}
+
+function digest16(value) {
+  return crypto.createHash('sha256').update(value).digest('hex').slice(0, 16);
+}
+
+function listTemplateFiles(dir, prefix = '') {
+  const files = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => compareCodePoints(a.name, b.name))) {
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    const abs = path.join(dir, entry.name);
+    if (entry.isDirectory()) files.push(...listTemplateFiles(abs, rel));
+    else files.push({ rel, abs });
+  }
+  return files;
+}
+
+export function computeTemplateGen() {
+  const hash = crypto.createHash('sha256');
+  for (const { rel, abs } of listTemplateFiles(TEMPLATE_ROOT)) {
+    hash.update(`${rel}\0${normalizeTemplateText(fs.readFileSync(abs, 'utf8'))}\0`);
+  }
+  return hash.digest('hex').slice(0, 16);
+}
+
+export function shellSingleQuoted(command) {
+  if (typeof command !== 'string') throw new CliError(EXIT.ERROR, 'Hook 命令必须是字符串');
+  return command.replaceAll("'", "'\\''");
+}
+
+function templateSource(template) {
+  const text = fs.readFileSync(path.join(TEMPLATE_ROOT, template), 'utf8');
+  const match = /lazypack:start block=\S+ src=(\S+) /.exec(text);
+  if (!match) throw new CliError(EXIT.ERROR, `模板 ${template} 缺少 src`);
+  return { text, src: match[1] };
+}
+
+export function sampleArtifactState(repoRoot, relPath) {
+  const abs = path.resolve(repoRoot, ...relPath.split('/'));
+  if (!fs.existsSync(abs)) return 'missing';
+  const stat = fs.lstatSync(abs);
+  if (!stat.isFile()) return 'broken';
+  const text = fs.readFileSync(abs, 'utf8');
+  const hasStart = /lazypack:start block=/.test(text);
+  const hasEnd = /lazypack:end block=/.test(text);
+  if (hasStart && hasEnd) return 'managed';
+  return hasStart || hasEnd ? 'broken' : 'paused';
+}
+
+function shellPath(relPath) {
+  if (typeof relPath !== 'string' || !relPath || path.posix.isAbsolute(relPath) || path.win32.isAbsolute(relPath)) {
+    throw new CliError(EXIT.ERROR, `动作路径必须是非空 POSIX 相对路径：${JSON.stringify(relPath)}`);
+  }
+  const normalized = relPath.replaceAll('\\', '/');
+  if (normalized === '.' || normalized.split('/').some((part) => part === '..' || part === '')) {
+    throw new CliError(EXIT.ERROR, `动作路径越界或格式非法：${relPath}`);
+  }
+  return normalized;
+}
+
+function normalizedRetention(raw) {
+  if (!isPlainObject(raw)) return null;
+  const dimensions = Array.isArray(raw.dimensions) ? [...raw.dimensions].sort(compareCodePoints) : [];
+  const mode = typeof raw.mode === 'string' ? raw.mode : 'decisions-only';
+  const paths = isPlainObject(raw.paths) ? { ...raw.paths } : { ideas: '', minutes: '', raw_qa: '' };
+  const visibility = isPlainObject(raw.visibility) ? { ...raw.visibility } : { ideas: 'none', minutes: 'none', raw_qa: 'none' };
+  const retentionSrc = typeof raw.retentionSrc === 'string' ? raw.retentionSrc : null;
+  return { dimensions, mode, paths, retentionSrc, visibility };
+}
+
+function validatePreset(raw) {
+  if (raw == null) return null;
+  if (!isPlainObject(raw) || typeof raw.id !== 'string' || typeof raw.version !== 'string') {
+    throw new CliError(EXIT.ERROR, 'answers.answers.setup.preset 必须含字符串 id 与 version');
+  }
+  if (!isPlainObject(raw.slots)) throw new CliError(EXIT.ERROR, 'answers.answers.setup.preset 缺少 slots');
+  const slots = {};
+  for (const slot of SLOTS) {
+    const value = raw.slots[slot];
+    if (!isPlainObject(value) || typeof value.state !== 'string' || typeof value.command !== 'string' || typeof value.provenance !== 'string') {
+      throw new CliError(EXIT.ERROR, `answers.answers.setup.preset.slots.${slot} 必须含 state、command、provenance`);
+    }
+    slots[slot] = { state: value.state, command: value.command, provenance: value.provenance };
+  }
+  return {
+    id: raw.id,
+    version: raw.version,
+    presetSrc: typeof raw.presetSrc === 'string' ? raw.presetSrc : null,
+    slots
+  };
+}
+
+function runRetentionRenderer(policy, repoRoot) {
+  if (!policy) return '';
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'lazypack-retention-')));
+  const file = path.join(root, 'retention.json');
+  fs.writeFileSync(file, `${JSON.stringify(policy)}\n`, 'utf8');
+  try {
+    const result = spawnSync(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'managed_blocks.mjs'), 'render-retention', '--retention-json', file], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+      windowsHide: true
+    });
+    if (result.status !== 0) throw new CliError(EXIT.ERROR, result.stderr.trim() || '留存段落渲染失败');
+    return result.stdout.replace(/\n$/, '');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+function actionTargetSnapshot(repoRoot, actions) {
+  const paths = [...new Set(actions.map((action) => action.path))].sort(compareCodePoints);
+  const snapshot = {};
+  for (const rel of paths) {
+    const abs = path.resolve(repoRoot, ...rel.split('/'));
+    if (!fs.existsSync(abs)) {
+      snapshot[rel] = { exists: false };
+      continue;
+    }
+    const stat = fs.lstatSync(abs);
+    snapshot[rel] = stat.isFile()
+      ? { exists: true, kind: 'file', sha256: crypto.createHash('sha256').update(fs.readFileSync(abs)).digest('hex') }
+      : { exists: true, kind: stat.isDirectory() ? 'directory' : 'other' };
+  }
+  return snapshot;
+}
+
+function makeManagedAction(repoRoot, { path: targetPath, template, block, input = {}, replacements = {} }) {
+  const safePath = shellPath(targetPath);
+  const source = templateSource(template);
+  const gen = computeTemplateGen();
+  const mergedInput = { gen, platform: 'generic', src: source.src, ...input };
+  const finalReplacements = { __GEN__: gen, __INPUT__: digest16(Buffer.from(canonicalJson(mergedInput), 'utf8')), ...replacements };
+  return { action: 'managed-block-write', path: safePath, block, template: source.text, replacements: finalReplacements };
+}
+
+/** 从 setup.answers 派生唯一的托管块 spec 与缺省种子动作。没有 setup 时返回空动作，兼容旧计划。 */
+export function buildSetupActions({ cwd, answers }) {
+  const setup = answers.answers?.setup;
+  if (setup === undefined) return { actions: [], targetBaseline: {} };
+  if (!isPlainObject(setup)) throw new CliError(EXIT.ERROR, '回答文件的 answers.setup 必须是对象');
+  const repoRoot = realRepoRoot(cwd);
+  const gen = computeTemplateGen();
+  const retention = normalizedRetention(setup.retention);
+  const preset = validatePreset(setup.preset);
+  const residentEntry = shellPath(setup.residentEntry ?? 'AGENTS.md');
+  const commands = Object.fromEntries(SLOTS.map((slot) => [slot, preset?.slots[slot].command ?? null]));
+  const actions = [];
+
+  const layer0 = [
+    ['.githooks/pre-commit', 'pre-commit.sh', 'pre-commit-hook'],
+    ['CODING_STANDARDS.md', 'CODING_STANDARDS.md', 'coding-standards'],
+    ['RELEASE.md', 'RELEASE.md', 'release-discipline'],
+    ['docs/agents/roles.md', 'roles.md', 'agent-roles']
+  ];
+  for (const [targetPath, template, block] of layer0) {
+    if (block === 'pre-commit-hook' && !preset) continue;
+    if (block === 'pre-commit-hook') {
+      const provenance = Object.fromEntries(SLOTS.map((slot) => [slot, preset.slots[slot].provenance]));
+      const replacements = {
+        __PRESET_PROVENANCE_LINE__: `lazypack:preset id=${preset.id} version=${preset.version} ${PROVENANCE_SLOTS.map((slot) => `${slot}=${preset.slots[slot].provenance}`).join(' ')}`
+      };
+      for (const slot of SLOTS) {
+        replacements[`__${slot.toUpperCase()}_STATUS__`] = preset.slots[slot].state;
+        replacements[`__${slot.toUpperCase()}_CMD__`] = shellSingleQuoted(preset.slots[slot].command);
+      }
+      actions.push(makeManagedAction(repoRoot, {
+        path: targetPath,
+        template,
+        block,
+        input: { commands, preset: { id: preset.id, version: preset.version }, presetSrc: preset.presetSrc, provenance },
+        replacements
+      }));
+    } else if (block === 'agent-roles') {
+      const replacements = {};
+      if (retention) replacements.__INTERVIEW_RETENTION_SECTION__ = runRetentionRenderer(retention, repoRoot);
+      const roleAction = makeManagedAction(repoRoot, { path: targetPath, template, block, input: retention ? { retention, retentionSrc: retention.retentionSrc } : {}, replacements });
+      if (!retention) roleAction.template = roleAction.template.replace(/^__INTERVIEW_RETENTION_SECTION__\r?\n/m, '');
+      actions.push(roleAction);
+    } else {
+      actions.push(makeManagedAction(repoRoot, { path: targetPath, template, block }));
+    }
+  }
+
+  const plannedManagedPaths = new Set(actions.filter((action) => action.action === 'managed-block-write').map((action) => action.path));
+  const artifacts = Object.fromEntries(RESIDENT_DEPENDENCIES.map((dep) => [
+    dep.path,
+    plannedManagedPaths.has(dep.path) ? 'managed' : sampleArtifactState(repoRoot, dep.path)
+  ]));
+  let residentTemplate = templateSource('resident-entry.md').text;
+  const pointerReplacements = {};
+  for (const dep of RESIDENT_DEPENDENCIES) {
+    if (artifacts[dep.path] !== 'managed') {
+      residentTemplate = residentTemplate.replace(new RegExp(`^${dep.token}\\r?\\n`, 'm'), '');
+    } else {
+      pointerReplacements[dep.token] = RESIDENT_POINTERS[dep.token];
+    }
+  }
+  actions.push(makeManagedAction(repoRoot, {
+    path: residentEntry,
+    template: 'resident-entry.md',
+    block: 'resident-discipline',
+    input: { artifacts },
+    replacements: pointerReplacements
+  }));
+  // makeManagedAction reads the source template itself; resident conditionals must be part of the spec template.
+  actions[actions.length - 1].template = residentTemplate;
+
+  const seed = (source, targetPath) => actions.push({ action: 'seed-copy-if-absent', source: `templates/${source}`, path: shellPath(targetPath) });
+  seed('changelog.mjs', 'scripts/changelog.mjs');
+  seed('check_report_layers.mjs', 'scripts/check_report_layers.mjs');
+  seed('section9-discussion-protocol.md', 'docs/agents/section9-discussion-protocol.md');
+  if (retention?.dimensions.includes('ideas')) seed('ideas-inbox.md', retention.paths.ideas || 'docs/ideas/inbox.md');
+  if (retention?.dimensions.includes('minutes')) actions.push({ action: 'directory-create-if-absent', path: shellPath(retention.paths.minutes || 'docs/interviews') });
+  actions.push({ action: 'changelog-init-if-absent', path: 'CHANGELOG.md', script: 'scripts/changelog.mjs' });
+
+  return { actions, targetBaseline: actionTargetSnapshot(repoRoot, actions) };
+}
+
+
+function expandActionTemplate(action) {
+  let text = action.template;
+  for (const [token, value] of Object.entries(action.replacements ?? {})) text = text.split(token).join(value);
+  return text;
+}
+
+function managedActionApplied(repoRoot, action) {
+  const abs = path.resolve(repoRoot, ...action.path.split('/'));
+  if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) return false;
+  const current = scanBlock(fs.readFileSync(abs));
+  if (!current.present || !current.wellFormed) return false;
+  const header = parseStrictMarkers(current.startLine.text, current.endLine.text);
+  if (!header.ok || header.block !== action.block) return false;
+  const expected = scanBlock(Buffer.from(expandActionTemplate(action), 'utf8'));
+  return expected.present && expected.wellFormed &&
+    header.gen === action.replacements.__GEN__ &&
+    header.input === action.replacements.__INPUT__ &&
+    lfNormalize(current.body).equals(lfNormalize(expected.body));
+}
+
+function actionAlreadyApplied(repoRoot, action) {
+  const abs = path.resolve(repoRoot, ...action.path.split('/'));
+  if (action.action === 'managed-block-write') return managedActionApplied(repoRoot, action);
+  if (action.action === 'seed-copy-if-absent' || action.action === 'changelog-init-if-absent') return fs.existsSync(abs) && fs.statSync(abs).isFile();
+  if (action.action === 'directory-create-if-absent') return fs.existsSync(abs) && fs.statSync(abs).isDirectory();
+  return false;
+}
+
+function executeCommand(repoRoot, args) {
+  const result = spawnSync(process.execPath, args, { cwd: repoRoot, encoding: 'utf8', windowsHide: true });
+  if (result.status !== 0) throw new CliError(EXIT.ERROR, result.stderr.trim() || result.stdout.trim() || `命令失败：${args.join(' ')}`);
+  return result.stdout;
+}
+
+export function renderPlan(plan) {
+  if (!Array.isArray(plan.actions) || plan.actions.length === 0) return '';
+  const lines = ['# setup 确认清单', `计划指纹：${plan.planFp}`, '', '机械动作（由工具执行，不可手改）：'];
+  for (const action of plan.actions) {
+    const label = action.action === 'managed-block-write' ? `托管块写入 ${action.block}` : action.action === 'seed-copy-if-absent' ? `缺省种子 ${action.path}` : action.action === 'directory-create-if-absent' ? `缺省目录 ${action.path}` : `CHANGELOG 初始化 ${action.path}`;
+    lines.push(`- ${label}`);
+  }
+  if (Array.isArray(plan.aiItems) && plan.aiItems.length > 0) {
+    lines.push('', 'AI 判断依赖（仅解释，不得增删清单）：');
+    for (const item of plan.aiItems) lines.push(`- ${item}`);
+  }
+  lines.push('', '以上动作须以该计划指纹确认；计划或目标基线变化时必须停下并重新生成清单。');
+  return `${lines.join('\n')}\n`;
+}
+
+export function executePlan({ cwd, plan, approvedFp }) {
+  const repoRoot = realRepoRoot(cwd);
+  if (approvedFp !== plan.planFp) throw new CliError(EXIT.ERROR, `PLAN_DRIFT_BLOCKED: approved-fp ${approvedFp} 与当前计划 ${plan.planFp} 不一致`);
+  const { planFp, ...withoutFp } = plan;
+  if (digest(withoutFp) !== planFp) throw new CliError(EXIT.ERROR, `PLAN_INTEGRITY_BLOCKED: 计划内容与 planFp 不一致`);
+  const currentFacts = scanExistingCommands(repoRoot);
+  if (plan.factsFp && digest(currentFacts) !== plan.factsFp) throw new CliError(EXIT.ERROR, 'TARGET_FACTS_DRIFT_BLOCKED: 目标仓既有命令已变化，请重新 scan/plan');
+  const expectedBaseline = plan.targetBaselineFp ? plan.targetBaseline : {};
+  const currentBaseline = actionTargetSnapshot(repoRoot, plan.actions ?? []);
+  if (plan.targetBaselineFp && digest(currentBaseline) !== plan.targetBaselineFp) {
+    const alreadyApplied = (plan.actions ?? []).length > 0 && (plan.actions ?? []).every((action) => actionAlreadyApplied(repoRoot, action));
+    if (!alreadyApplied) throw new CliError(EXIT.ERROR, 'TARGET_BASELINE_DRIFT_BLOCKED: 目标动作路径已变化，请重新生成计划');
+  }
+  const actions = Array.isArray(plan.actions) ? plan.actions : [];
+  if (actions.length === 0) return { schema: 'lazypack-execution/1', status: 'noop', planFp, actions: [] };
+  const tempRoot = fs.realpathSync.native(fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'lazypack-setup-exec-')));
+  const filesJson = path.join(tempRoot, 'files.json');
+  const baseline = path.join(tempRoot, 'baseline.json');
+  const managed = path.join(path.dirname(fileURLToPath(import.meta.url)), 'managed_blocks.mjs');
+  const managedPaths = actions.filter((action) => action.action === 'managed-block-write').map((action) => action.path);
+  let baselineReady = false;
+  const results = [];
+  try {
+    if (managedPaths.length > 0) {
+      fs.writeFileSync(filesJson, `${JSON.stringify([...new Set(managedPaths)], null, 2)}\n`, 'utf8');
+      executeCommand(repoRoot, [managed, 'snapshot', '--cwd', repoRoot, '--files-json', filesJson, '--out', baseline]);
+      baselineReady = true;
+    }
+    for (const action of actions) {
+      if (action.action === 'managed-block-write') {
+        const spec = path.join(tempRoot, `spec-${results.length}.json`);
+        fs.writeFileSync(spec, `${JSON.stringify({ path: action.path, block: action.block, template: action.template, replacements: action.replacements }, null, 2)}\n`, 'utf8');
+        const output = executeCommand(repoRoot, [managed, 'write', '--cwd', repoRoot, '--baseline', baseline, '--spec', spec]);
+        let parsed;
+        try { parsed = JSON.parse(output); } catch { parsed = { status: 'written' }; }
+        results.push({ path: action.path, action: action.action, status: parsed.status ?? 'written' });
+      } else if (action.action === 'seed-copy-if-absent') {
+        const target = path.resolve(repoRoot, ...action.path.split('/'));
+        if (fs.existsSync(target)) results.push({ path: action.path, action: action.action, status: 'preserved' });
+        else {
+          const source = path.resolve(TEMPLATE_ROOT, ...action.source.replace(/^templates\//, '').split('/'));
+          fs.mkdirSync(path.dirname(target), { recursive: true });
+          fs.copyFileSync(source, target);
+          results.push({ path: action.path, action: action.action, status: 'created' });
+        }
+      } else if (action.action === 'directory-create-if-absent') {
+        const target = path.resolve(repoRoot, ...action.path.split('/'));
+        const existed = fs.existsSync(target);
+        fs.mkdirSync(target, { recursive: true });
+        results.push({ path: action.path, action: action.action, status: existed ? 'preserved' : 'created' });
+      } else if (action.action === 'changelog-init-if-absent') {
+        const target = path.resolve(repoRoot, action.path);
+        if (fs.existsSync(target)) results.push({ path: action.path, action: action.action, status: 'preserved' });
+        else {
+          executeCommand(repoRoot, [action.script, 'init']);
+          results.push({ path: action.path, action: action.action, status: 'created' });
+        }
+      } else {
+        throw new CliError(EXIT.ERROR, `未知计划动作：${action.action}`);
+      }
+    }
+  } finally {
+    // Keep failed execution evidence, but successful temporary files are disposable.
+    if (results.length === actions.length) fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+  return { schema: 'lazypack-execution/1', status: 'applied', planFp, actions: results, baselineReady };
+}
+
 /**
  * 槽位分配。不读 definition 的内容，更不拆它：
  *   - 有 coverage 判断的事实：判断的 slots 就是它认领的全部槽（取代按名字认领），可以是空数组；
@@ -1218,20 +1579,28 @@ export function buildPlan({ cwd, factsFile, answersFile, readbackFile = null }) 
   const usedJudgmentIds = judgments
     .filter((judgment) => judgment.kind === 'coverage')
     .map((judgment) => judgment.id);
+  const setupActions = buildSetupActions({ cwd: repoRoot, answers: answersFile });
+  const covers = ['gate-slots'];
+  if (setupActions.actions.some((action) => action.action === 'managed-block-write')) covers.push('managed-blocks');
+  if (setupActions.actions.some((action) => action.action !== 'managed-block-write')) covers.push('seeds');
 
   const plan = {
     schema: PLAN_SCHEMA,
+    repoRoot,
     factsFp: currentFp,
     judgmentsFp: digest(judgments),
     answersFp: digest(answersFile),
     answersOrigin: answersFile.origin,
     docPlanFp: null,
-    covers: ['gate-slots'],
+    covers,
     readbackFp,
     hooks,
     slots: plannedSlots,
     unassigned,
-    aiItems: usedJudgmentIds
+    aiItems: usedJudgmentIds,
+    actions: setupActions.actions,
+    targetBaseline: setupActions.targetBaseline,
+    targetBaselineFp: digest(setupActions.targetBaseline)
   };
   plan.planFp = digest(plan);
   return plan;
@@ -1247,6 +1616,8 @@ const OPTIONS = {
   answers: { type: 'string' },
   readback: { type: 'string' },
   out: { type: 'string' },
+  plan: { type: 'string' },
+  'approved-fp': { type: 'string' },
   help: { type: 'boolean', short: 'h' }
 };
 
@@ -1259,8 +1630,12 @@ Commands:
   readback --cwd <repoRoot> [--out <readback.json>]
            只读读回既有 Hook 的受管块与出处行，输出事实文件 (lazypack-facts/1, covers [7])
   plan     --cwd <repoRoot> --facts <facts.json> --answers <answers.json> [--readback <readback.json>] [--out <plan.json>]
-           重扫并与 machineFp 比对，一致才生成槽位计划 (lazypack-plan/1)
-  render, execute, verify    尚未迁入
+           重扫并与 factsFp 比对，生成槽位与确定性 actions 计划 (lazypack-plan/1)
+  render   --plan <plan.json>
+           从计划渲染固定格式确认清单；无动作时不输出清单
+  execute  --cwd <repoRoot> --plan <plan.json> --approved-fp <planFp>
+           校验计划与目标基线后，委托 managed_blocks 原子写入并执行缺省种子动作
+  verify   尚未迁入
 
 事实、回答、读回、计划文件必须在目标仓之外。格式见 references/setup-pipeline.md。
 `;
@@ -1332,8 +1707,28 @@ export function main(argv) {
     return EXIT.OK;
   }
 
-  if (['render', 'execute', 'verify'].includes(command)) {
-    throw new CliError(EXIT.USAGE, `${command} 尚未迁入管线（本入口目前只有 scan、readback 与 plan），按 SKILL.md 原写法执行对应步骤`);
+  if (command === 'render') {
+    if (!values.plan) throw new CliError(EXIT.USAGE, '缺少 --plan <plan.json>');
+    const plan = readJsonFile(path.resolve(values.plan), '计划文件');
+    if (plan.schema !== PLAN_SCHEMA || typeof plan.planFp !== 'string') throw new CliError(EXIT.ERROR, `计划文件的 schema 必须是 ${PLAN_SCHEMA} 且含 planFp`);
+    process.stdout.write(renderPlan(plan));
+    return EXIT.OK;
+  }
+
+  if (command === 'execute') {
+    if (!values.cwd) throw new CliError(EXIT.USAGE, `缺少 --cwd <目标仓>（必填，不再默认当前目录）\n${USAGE}`);
+    if (!values.plan) throw new CliError(EXIT.USAGE, '缺少 --plan <plan.json>');
+    if (!values['approved-fp']) throw new CliError(EXIT.USAGE, '缺少 --approved-fp <planFp>');
+    const repoRoot = realRepoRoot(values.cwd);
+    const planFile = readJsonFile(path.resolve(values.plan), '计划文件');
+    if (planFile.schema !== PLAN_SCHEMA || typeof planFile.planFp !== 'string') throw new CliError(EXIT.ERROR, `计划文件的 schema 必须是 ${PLAN_SCHEMA} 且含 planFp`);
+    const result = executePlan({ cwd: repoRoot, plan: planFile, approvedFp: values['approved-fp'] });
+    process.stdout.write(`${JSON.stringify(result)}\n`);
+    return EXIT.OK;
+  }
+
+  if (command === 'verify') {
+    throw new CliError(EXIT.USAGE, 'verify 尚未迁入管线，按 SKILL.md 原写法执行对应步骤');
   }
   throw new CliError(EXIT.USAGE, `未知命令：${command}\n${USAGE}`);
 }

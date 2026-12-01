@@ -34,7 +34,8 @@ const FIXTURES = path.join(REPO_ROOT, 'scripts', 'fixtures', 'clean-room');
 const COVERAGE_DOC = path.join(REPO_ROOT, 'docs', 'agents', 'clean-room-install.md');
 const IS_WINDOWS = process.platform === 'win32';
 
-const SLOTS = ['format', 'lint', 'test', 'type'];
+const SLOTS = ['format', 'lint', 'type', 'test'];
+const PROVENANCE_SLOTS = ['format', 'lint', 'test', 'type'];
 const HOOK_PATH = '.githooks/pre-commit';
 
 /** 受管产物：目标路径、所用模板、托管块名。顺序即写入顺序（Layer 0 在前，常驻入口最后）。 */
@@ -308,111 +309,51 @@ function install(workspace, pass) {
     baseline
   ]);
 
-  const gen = computeGen(workspace);
   const preset = buildPreset(workspace);
   const retention = buildRetention(workspace);
-  const commands = Object.fromEntries(SLOTS.map((slot) => [slot, preset.slots[slot].command]));
-
-  /** 组装一份 spec 并调用 write，记录工具返回的状态。 */
-  const write = (target, template, block, extraInput, replacements) => {
-    const input = { commands, gen, platform: 'generic', src: templateSrc(template), ...extraInput };
-    const spec = {
-      path: target,
-      block,
-      template,
-      replacements: { __GEN__: gen, __INPUT__: computeInput(input), ...replacements }
-    };
-    const specFile = writeArtifact(artifacts, `spec-${block}.json`, spec);
-    const result = managedBlocks(workspace, [
-      'write',
-      '--cwd',
-      workspace.repo,
-      '--baseline',
-      baseline,
-      '--spec',
-      specFile
-    ]);
-    record.writes[target] = result.status;
-  };
-
-  // 第 5 步第 5 项：Layer 0 的四份受管产物。
-  for (const item of LAYER0) {
-    const template = readSkillText(workspace, 'templates', item.template);
-    if (item.block === 'pre-commit-hook') {
-      const provenanceLine =
-        `lazypack:preset id=${preset.id} version=${preset.version} ` +
-        SLOTS.map((slot) => `${slot}=${preset.slots[slot].provenance}`).join(' ');
-      const replacements = { __PRESET_PROVENANCE_LINE__: provenanceLine };
-      for (const slot of SLOTS) {
-        replacements[`__${slot.toUpperCase()}_STATUS__`] = preset.slots[slot].state;
-        replacements[`__${slot.toUpperCase()}_CMD__`] = shellSingleQuoted(preset.slots[slot].command);
+  const pipelineAnswers = {
+    schema: 'lazypack-answers/1',
+    origin: 'preset',
+    answers: {
+      setup: {
+        residentEntry,
+        retention,
+        preset
       }
-      const extraInput = {
-        preset: { id: preset.id, version: preset.version },
-        presetSrc: preset.presetSrc,
-        provenance: Object.fromEntries(SLOTS.map((slot) => [slot, preset.slots[slot].provenance]))
-      };
-      write(item.path, template, item.block, extraInput, replacements);
-    } else if (item.block === 'agent-roles') {
-      const policy = writeArtifact(artifacts, 'retention.json', retention);
-      const section = runSkillScript(workspace, 'managed_blocks.mjs', ['render-retention', '--retention-json', policy], {
-        cwd: workspace.repo,
-        expect: [0]
-      }).stdout;
-      write(item.path, template, item.block, { retention }, {
-        __INTERVIEW_RETENTION_SECTION__: section.replace(/\n$/, '')
-      });
-    } else {
-      write(item.path, template, item.block, {}, {});
-    }
+    },
+    rulings: []
+  };
+  const factsFile = writeArtifact(artifacts, 'facts.json', { schema: 'lazypack-facts/1', scope: 'full', covers: [4], facts: [], judgments: [], machineFp: digest16(Buffer.from('[]', 'utf8')) });
+  const scannedFacts = runSkillScript(workspace, 'setup_helper.mjs', ['scan', '--cwd', workspace.repo], { cwd: workspace.repo, expect: [0] });
+  const facts = JSON.parse(scannedFacts.stdout);
+  facts.judgments = [];
+  fs.writeFileSync(factsFile, `${JSON.stringify(facts, null, 2)}\n`, 'utf8');
+  const answersFile = writeArtifact(artifacts, 'answers.json', pipelineAnswers);
+  const planFile = path.join(artifacts, 'setup-plan.json');
+  runSkillScript(workspace, 'setup_helper.mjs', [
+    'plan', '--cwd', workspace.repo, '--facts', factsFile, '--answers', answersFile, '--out', planFile
+  ], { cwd: workspace.repo, expect: [0] });
+  const setupPlan = JSON.parse(fs.readFileSync(planFile, 'utf8'));
+  const execution = runSkillScript(workspace, 'setup_helper.mjs', [
+    'execute', '--cwd', workspace.repo, '--plan', planFile, '--approved-fp', setupPlan.planFp
+  ], { cwd: workspace.repo, expect: [0] });
+  const executionResult = lastJsonLine(execution.stdout);
+  assert.ok(executionResult, 'setup_helper execute 应输出 JSON 结果');
+  for (const action of executionResult.actions) {
+    if (action.action === 'managed-block-write') record.writes[action.path] = action.status;
+    else if (action.action === 'seed-copy-if-absent' || action.action === 'directory-create-if-absent') record.seeds[action.path] = action.action === 'seed-copy-if-absent' && action.status === 'created' ? 'copied' : action.status;
+    else if (action.action === 'changelog-init-if-absent') record.changelogInit = action.status === 'created' ? 'created' : 'exists-kept';
   }
-
-  // 第 5 步第 5 项：非受管种子。
-  for (const seed of SEED_COPIES) {
-    record.seeds[seed.path] = copyIfAbsent(
-      path.join(workspace.skill, 'templates', seed.template),
-      path.join(workspace.repo, ...seed.path.split('/'))
-    );
-  }
-  if (retention.dimensions.includes('ideas')) {
-    record.seeds[retention.paths.ideas] = copyIfAbsent(
-      path.join(workspace.skill, 'templates', 'ideas-inbox.md'),
-      path.join(workspace.repo, ...retention.paths.ideas.split('/'))
-    );
-  }
-  if (retention.dimensions.includes('minutes')) {
-    const minutesDir = path.join(workspace.repo, ...retention.paths.minutes.split('/'));
-    record.seeds[retention.paths.minutes] = fs.existsSync(minutesDir) ? 'preserved' : 'created';
-    fs.mkdirSync(minutesDir, { recursive: true });
-  }
-  const changelog = run(process.execPath, [path.join('scripts', 'changelog.mjs'), 'init'], {
-    cwd: workspace.repo,
-    expect: [0, 1]
-  });
-  record.changelogInit = /^changelog init: (\S+)$/m.exec(changelog.stdout)?.[1] ?? null;
-
-  // 第 5 步第 6 项（登记册 docs/ARTIFACTS.md）没有确定性入口，这里不写。
-
-  // 第 5 步第 7 项：Layer 0 写完后重新从磁盘采样依赖状态，再写常驻入口。
-  const artifactStates = Object.fromEntries(
+  record.artifactStates = Object.fromEntries(
     RESIDENT_DEPENDENCIES.map((item) => [item.path, sampleArtifactState(workspace.repo, item.path)])
   );
-  record.artifactStates = artifactStates;
-  let residentTemplate = readSkillText(workspace, 'templates', 'resident-entry.md');
-  const pointerReplacements = {};
-  for (const dependency of RESIDENT_DEPENDENCIES) {
-    if (artifactStates[dependency.path] !== 'managed') {
-      // 依赖未受管时整行省略，不留空行。
-      residentTemplate = residentTemplate.replace(new RegExp(`^${dependency.token}\\r?\\n`, 'm'), '');
-    } else if (dependency.token === '__ROLES_POINTER__') {
-      pointerReplacements[dependency.token] = ROLES_POINTER;
-    } else if (dependency.answerKey) {
-      pointerReplacements[dependency.token] = assumed.resident_pointers[dependency.answerKey];
-    } else {
-      throw new Error(`${dependency.path} 已受管，但净室测试没有它的指针行文字`);
-    }
-  }
-  write(residentEntry, residentTemplate, 'resident-discipline', { artifacts: artifactStates }, pointerReplacements);
+  // setup_helper execute 使用自己的临时基线；净室测试的最终 verify 继续复用本轮记录，
+  // 因而在包内入口完成写入后重新冻结已写结果作为验证基线。
+  const postBaseline = path.join(artifacts, 'post-baseline.json');
+  managedBlocks(workspace, [
+    'snapshot', '--cwd', workspace.repo, '--files-json', path.join(artifacts, 'files.json'), '--out', postBaseline
+  ]);
+  fs.copyFileSync(postBaseline, baseline);
 
   // 第 5 步第 8 项：生效副作用。SKILL.md 写的是直接执行 git config，这里照做，不先读后写；
   // git 每次都会重写 .git/config，所以重跑的不变断言对它只比字节（见 describeTree）。
@@ -550,7 +491,7 @@ for (const fixtureName of ['ts-new', 'py-new', 'mixed-language', 'doc-stale']) {
     assert.ok(presetVersion, '配方卡应带 version');
     const provenanceLine =
       `# lazypack:preset id=${presetId} version=${presetVersion} ` +
-      SLOTS.map((slot) => `${slot}=${assumed.slot_results[slot].state}:preset:recommended`).join(' ');
+      PROVENANCE_SLOTS.map((slot) => `${slot}=${assumed.slot_results[slot].state}:preset:recommended`).join(' ');
     assert.deepEqual(
       hookText.split('\n').filter((line) => line.startsWith('# lazypack:preset')),
       [provenanceLine],

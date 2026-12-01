@@ -8,6 +8,14 @@
 - 本文件的相对链接由 [文档关系声明](agents/doc-pairs.md) 的 P4 覆盖。
 
 ## 每轮记录
+### 2026-12-01 #113 / Item #97 第一切片：托管块 spec 与 actions/render/execute 迁入
+
+- 检查范围：P4、P5；人工核对第 5 步第 5、7 项的 setup_helper 入口、setup-pipeline 契约、净室消费路径与固定层边界，确认未修改 `docs/DECISIONS.md`。
+- 依据版本：开工 `1c3d465`；收尾为本轮工作区；原规格为 Orca 工作材料 `item-97-slice1-managed-block-spec.md`；声明文件 `docs/agents/doc-pairs.md`，检查器 `node scripts/check_doc_pairs.mjs`。
+- 处理结果：确定性生成托管块 spec、固定三行指针、出处行、命令转义、依赖采样与缺省种子 actions；plan 绑定 `planFp`，render 输出机械动作与 AI 判断依赖，execute 校验批准指纹/事实/目标基线后委托 `managed_blocks.mjs` 并支持幂等重跑；同步 setup-pipeline、SKILL、登记册、净室测试与 MANIFEST。
+- 未覆盖范围：本切片未迁入 `verify`、`docs/ARTIFACTS.md` Section 3 专用写入、依赖安装与真实 Hook 运行时验证；`doc_helper.mjs` 保持并列不动。
+- 未决事项：本地门禁已完成后，仍需提交、推送分支并创建 PR 到 `main`，随后看护当前 HEAD 的 CI Checks 与高优先级评审意见。
+
 ### 2026-11-30：Item #96 回填两个门禁配方 Linux 实跑证据
 
 - 检查范围：P4；人工核对 `unit-contracts.md` 的证据收录规则、`real preset toolchains (Linux)` 作业对应的 main 提交与两个配方的真实 verify 范围，确认未修改固定层。
