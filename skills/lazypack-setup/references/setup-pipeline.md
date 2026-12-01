@@ -12,9 +12,9 @@
 
 本切片只把上述类别交给工具。事实文件与计划文件的 `covers` 写明了哪些类别已经归管线；第 5 步第 6 项 `docs/ARTIFACTS.md` 的 Section 3 登记仍由 `SKILL.md` 的专用契约处理，`doc_helper.mjs` 与文档迁移计划并列不动。`verify` 尚未迁入。
 
-托管块 spec 的 `gen`、`input`、模板 `src`、出处行、shell 单引号转义、依赖状态采样和指针行省略/保留均由包内入口派生；AI 不再手写这些值。命令字段只来自回答文件或扫描/读回事实，仍按配方卡片和 `verification.md` 的口径解释。
+托管块 spec 的 `gen`、`input`、模板 `src`、留存基准 `retentionSrc`、出处行、shell 单引号转义、严格依赖状态采样和四行固定指针省略/保留均由包内入口派生；AI 不再手写这些值。Hook 槽位优先保留解析后的既有门禁命令，仅对空缺槽位采用配方回答；独立无标记纪律文档进入 `PAUSE` 跳过写入，不强制追加。
 
-「整体确认」在有动作时由 `render` 输出固定格式清单；没有动作的旧计划不输出清单。`execute` 只接受与计划 `planFp` 相同的 `--approved-fp`，并在计划完整性、既有命令事实或目标动作基线漂移时先阻断，不写目标仓。
+「整体确认」在有待写变更时由 `render` 输出固定格式清单；无动作计划或无变更重跑输出空串实现零确认。`execute` 强绑定目标仓 `repoRoot` 与计划 `planFp`，在计划完整性、动作白名单、包内模板/种子源、既有命令事实或目标基线漂移时先阻断，不写目标仓。
 
 ## 2. 入口
 
@@ -23,14 +23,14 @@ node scripts/setup_helper.mjs scan --cwd <目标仓> [--out <facts.json>]
 node scripts/setup_helper.mjs readback --cwd <目标仓> [--out <readback.json>]
 node scripts/setup_helper.mjs plan --cwd <目标仓> --facts <facts.json> --answers <answers.json> [--readback <readback.json>] [--out <plan.json>]
 node scripts/setup_helper.mjs render --plan <plan.json>
-node scripts/setup_helper.mjs execute --cwd <目标仓> --plan <plan.json> --approved-fp <planFp>
+node scripts/setup_helper.mjs execute --cwd <目标仓> --plan <plan.json> --approved-fp <planFp> [--baseline <baseline.json>]
 ```
 
 - 只用 Node 标准库。路径相对 skill 目录。
-- `--cwd` 必填，不再默认当前目录。`scan`、`readback`、`plan` 不带它退出 2；不带子命令也退出 2 并打印用法；`--help` 退出 0。
-- 事实、回答、读回、计划文件都写在**目标仓之外**，放系统临时目录下本次运行专用的子目录（先取真实路径再用）。运行目录由 AI 在运行前建好，工具不会替它建。`--out` 的目录不存在时退出 3，不写任何东西；`--out` 落在目标仓内也退出 3。不带 `--out` 时 JSON 打印到标准输出。`readback` 只读目标仓，不写任何目标仓文件，也不执行 Hook。
-- 运行成功后由 AI 删除这些文件；失败或被阻断时保留，报告里给出目录路径。文件内容不贴进报告正文。
-- `render` 有动作时输出固定确认清单，无动作时输出空字符串；`execute` 必须带 `--cwd`、`--plan`、`--approved-fp`，`verify` 仍尚未迁入并以退出码 2 拒绝。
+- `--cwd` 必填，不再默认当前目录。`scan`、`readback`、`plan`、`execute` 不带它退出 2；不带子命令也退出 2 并打印用法；`--help` 退出 0。
+- 事实、回答、读回、计划文件及可选 `--baseline` 都写在**目标仓之外**，放系统临时目录下本次运行专用的子目录（先取真实路径再用）。运行目录由 AI 在运行前建好，工具不会替它建。`--out` 的目录不存在时退出 3，不写任何东西；`--out` 落在目标仓内也退出 3。不带 `--out` 时 JSON 打印到标准输出。`readback` 只读目标仓，不写任何目标仓文件，也不执行 Hook。
+- 运行成功后由 AI 删除这些文件；执行期间失败时 `execute` 会保留本次临时证据目录并在错误信息中输出 `已完成动作` 与 `恢复证据目录` 路径。文件内容不贴进报告正文。
+- `render` 在有待写变更时输出固定确认清单，无动作或全 `noop`/`preserve` 重跑输出空字符串；`execute` 必须带 `--cwd`、`--plan`、`--approved-fp`，可选传 `--baseline <baseline.json>` 复用写前原始基线；`verify` 仍尚未迁入并以退出码 2 拒绝。
 
 退出码：
 
@@ -168,9 +168,11 @@ AI 只写 `judgments` 段，不改 `facts`，不改 `machineFp`。AI 对某条�
 
 | 字段 | 含义 |
 |---|---|
-| `residentEntry` | 常驻入口的 POSIX 相对路径，默认 `AGENTS.md`；只允许目标仓内相对路径 |
-| `retention` | 已按留存策略正文裁定的对象，或 `null`；工具只把它交给既有 `managed_blocks.mjs render-retention`，不另写口径 |
-| `preset` | 单配方对象，含 `id`、`version`、可选 `presetSrc` 与四槽 `state/command/provenance`；未采纳配方时为 `null`，不生成 Hook spec |
+| `residentEntry` | 常驻入口路径，默认 `AGENTS.md`；仅限 `AGENTS.md` 或 `CLAUDE.md`（防止与 Layer 0 路径冲突或破坏指针相对路径） |
+| `retention` | 已按留存正文裁定的对象、`null`，或待答态（`{pending: true}` / `{mode: "pending"}` / `{asked: false, ...}`）；非对象或缺少必填键的残缺对象直接退出 1。待答或 `null` 时省略 `roles.md` §3 与 `retention` input，不假定 `decisions-only`；已裁定对象的 `retentionSrc` 由工具从随包 `references/retention-sections.md` 派生 |
+| `preset` | 单配方对象，含合规 `id`、SemVer `version`、可选 `presetSrc` 与齐全四槽 `state/command/provenance`（均按严格枚举与读回语法校验，`wired` 时命令不得为空）；未采纳配方时为 `null`（若存在既有命令槽则仍生成无出处行的 Hook，否则不生成 Hook spec） |
+| `hookManager` | 可选，`native`（默认）、`existing-manager`、`paused` 或 `none`；非 `native` 时不生成 `.githooks/pre-commit` 动作，保留既有管理器或暂停现状 |
+| `stage` | 可选，`all`（默认）、`layer0`（只生成 Layer 0 与种子动作）或 `resident`（只读取当前磁盘依赖状态并生成常驻入口动作） |
 
 回答文件仍放目标仓之外；`setup` 只描述已确认的输入，不是可由 AI 自由扩展的动作清单。
 
@@ -185,36 +187,36 @@ AI 只写 `judgments` 段，不改 `facts`，不改 `machineFp`。AI 对某条�
 | `answersFp` | 回答文件整体的摘要 |
 | `answersOrigin` | 从回答文件带过来的 `origin` |
 | `docPlanFp` | 文档迁移计划的 `planFp`；目前恒为 `null`。文档迁移仍走 `doc_helper.mjs`，两份计划并列不合并 |
-| `covers` | 本计划覆盖的类别：始终含 `gate-slots`；有托管块动作时含 `managed-blocks`；有种子/目录/CHANGELOG 动作时含 `seeds` |
+| `covers` | 本计划覆盖的类别，固定顺序为 `gate-slots` → `managed-blocks`（有 `managed-block-write` 时）→ `seeds`（有种子/目录/CHANGELOG 动作时）；两者可共存 |
 | `readbackFp` | 读回文件的 `machineFp`；没传 `--readback` 时为 `null` |
 | `hooks` | 受管 Hook 状态事实的摘要 `[{from, path, state, preset|presets}]`；没传读回文件时为空数组 |
 | `slots` | 四个门禁槽各自的决定，顺序 `format`、`lint`、`type`、`test` |
 | `unassigned` | 没有分到任何槽的既有命令：`{from, reason}`，`reason` 为 `hook-pause`、`judged-no-slot:<判断 id>`、`no-slot-name` 或 `unsafe-name` |
 | `aiItems` | 依赖 AI 判断的条目：全部 `coverage` 判断的 `id`，仅用于清单解释，不得增删机械动作 |
-| `actions` | 确定性动作数组，见下方动作契约；动作顺序即写入顺序，纳入 `planFp` |
-| `targetBaseline` | 动作目标路径的写前快照：缺失、文件摘要、目录或其他类型；纳入 `planFp` |
-| `targetBaselineFp` | `targetBaseline` 的摘要，执行前与目标仓重采样比较 |
+| `paused` | 被保护跳过未入 `actions` 的受管目标 `[{path, block, state}]`（无标记独立文件为 `paused`，标记损坏或符号链接为 `broken`） |
+| `actions` | 确定性动作数组，见下方动作契约；路径唯一无冲突，动作顺序即写入顺序，纳入 `planFp` |
+| `targetBaseline` | 动作目标路径的写前快照（缺失、文件 sha256 与块外期待摘要、目录）；纳入 `planFp` 并直接用于执行前整表比对 |
 | `planFp` | 除 `planFp` 自身以外全部字段的摘要 |
 
 ### `actions`、`render` 与 `execute`
 
-`actions` 的每项至少含 `action` 与 POSIX 相对 `path`：
+`actions` 的每项至少含 `action`、规范 POSIX 相对 `path`（全局不重复）与 `effect`（`create` / `append` / `replace` / `noop` / `preserve`）：
 
 | 动作 | 额外字段与语义 |
 |---|---|
-| `managed-block-write` | `block`、完整 `template` 与 `replacements`；`template` 来源于包内模板，`replacements` 包含确定性 `__GEN__`、`__INPUT__`、Hook 出处/命令/状态或固定指针文字 |
-| `seed-copy-if-absent` | `source` 为包内 `templates/` 路径；目标存在时只保留 |
-| `directory-create-if-absent` | 目标目录存在时只保留，不覆盖内容 |
-| `changelog-init-if-absent` | `script` 固定为包内 changelog 工具；目标存在时不运行 init |
+| `managed-block-write` | `block`（白名单限定对应路径）、完整 `template` 与 `replacements`；所有托管块 `input` 共享解析后的 `commands`，`replacements` 包含确定性 `__GEN__`、`__INPUT__`、Hook 出处/命令/状态或四行固定指针文字 |
+| `seed-copy-if-absent` | `source` 为包内 `templates/` 白名单路径及 `sourceSha256`；目标存在时只保留，不存在时校验无符号链接后独占创建 |
+| `directory-create-if-absent` | 规划与执行前核验路径安全且非已有文件/符号链接；目录存在时只保留，不覆盖内容 |
+| `changelog-init-if-absent` | `path` 固定为 `CHANGELOG.md`，`script` 固定为包内 `templates/changelog.mjs` 与 `sourceSha256`；目标缺失时直接调用受信任包内工具初始化，绝不执行目标仓自有脚本 |
 
-`render --plan` 只读取计划：有动作时先列机械动作，再单独列 `aiItems`；无动作输出空字符串。`execute` 先验证 `approved-fp === planFp`、计划自洽、目标既有命令事实和 `targetBaseline`，然后把托管块动作逐项交给 `managed_blocks.mjs snapshot/write`，再执行缺省种子动作。目标路径已经按同一计划完整落地时允许幂等重跑；部分漂移仍退出 1 并保持不写。`verify` 与验证结果文件尚未迁入。
+`render --plan` 先校验 `planFp` 完整性与动作白名单，不渲染篡改或越权计划；全部动作为 `noop`/`preserve` 或空动作时输出空字符串，否则列出目标仓、`planFp`、每个动作的具体目标路径/参数/命令预览、`paused` 暂停项与 `aiItems`。`execute` 依次验证 `plan.repoRoot === repoRoot`、`approved-fp === planFp`、计划自洽、动作白名单、包内模板/种子源哈希、`factsFp` 及 `targetBaseline`（且对全部路径做符号链接与目标类型预检），再复用 `--baseline` 或校验内部快照后委托 `managed_blocks.mjs write` 并顺序执行种子动作。完整已应用状态（含块外字节与种子内容完全吻合）允许幂等重跑；部分漂移或中途失败保留临时证据目录并在错误信息输出目录路径及已完成动作。`verify` 与验证结果文件尚未迁入。
 
 ### `slots` 的每一项
 
 | 字段 | 含义 |
 |---|---|
 | `slot` | `format`、`lint`、`type`、`test` 之一 |
-| `origin` | `existing`（项目已有的命令）或 `none`（这个槽没有既有命令）。配方补槽的动作由 `actions` 单独描述，不混入既有命令分槽 |
+| `origin` | `existing`（项目已有的命令）或 `none`（这个槽没有既有命令）；配方只针对 `none` 槽在 `actions` 生成 Hook 写入配置，不向 `slots` 写入虚假既有来源 |
 | `command` | 要写进 Hook 的完整命令。读回记录只采信 Hook 状态为 `wired` 的命令；`missing`、`install-failed`、`n/a` 槽里即使记着命令串，那也只是当时渲染的推荐命令，不作既有命令，`command` 为 `null` |
 | `cwd` | 工作目录；命令来自 Hook 记录时为 `.`（原样按仓根执行），没有命令时为 `null` |
 | `from` | 出处：既有命令写事实 `id`；读回覆盖时写 hook 槽事实 `id`（即使该槽 `origin` 为 `none`，也指向记录「未接线」的 hook 槽事实）；其余 `none` 为 `null` |
@@ -249,9 +251,10 @@ AI 只写 `judgments` 段，不改 `facts`，不改 `machineFp`。AI 对某条�
 
 - `scan` 在第 2 步第 4 项运行；随后 AI 读事实里每条聚合脚本的 `definition`，按 §3.3 写 `coverage` 判断。
 - `readback` 在第 2 步第 7 项运行；结果文件必须写在目标仓外。它是只读的：不执行 Hook，不读 PATH、`.venv/` 或锁文件去改写来源。
-- `plan` 在第 3 步回答之后、第 4 步草案之前运行，并带上 `--readback`；若回答含 `answers.setup`，同时生成 `actions` 与目标基线。第 4 步的槽位解释取自 `slots[].command`，托管块 spec 不再由 AI 手工组装。
-- `render --plan` 在整体确认时输出机械动作和 AI 判断依赖；用户确认的计划指纹作为 `execute --approved-fp` 的唯一批准凭据。
-- `execute` 在第 5 步写入时运行；若计划、既有命令或目标基线发生变化，先停下重出清单。`docs/ARTIFACTS.md` Section 3 仍按第 6 项专用流程执行。
+- `plan` 在第 3 步回答之后、第 4 步草案之前运行，并带上 `--readback`；若回答含 `answers.setup`，同时生成 `actions` 与目标基线。第 4 步的槽位解释取自 `slots[].command`，托管块 spec 不再由 AI 手工组装。若第 5.1–5.4 步修改了 `package.json` 或得出 `install-failed`，必须以最新仓库事实与实测槽位状态重新运行 `scan`、`plan` 与 `render`，待用户确认新 `planFp` 后再调用 `execute`。
+- 同轮运行第 5.6 步写入 `docs/ARTIFACTS.md` 时，第 5.5 步应使用 `stage: "layer0"` 先写 Layer 0 与种子；完成 §5.6 登记册写入与核验后，再以 `stage: "resident"` 运行一次 `plan`/`execute` 采样最新盘面生成常驻入口的四行固定指针。
+- `render --plan` 在整体确认时输出机械动作、暂停项与 AI 判断依赖（无变更重跑输出空串）；用户确认的计划指纹作为 `execute --approved-fp` 的唯一批准凭据。
+- `execute` 在第 5 步写入时运行（建议传入第 2 步以 `managed_blocks.mjs snapshot` 采集的原始 `--baseline`，以便末尾 `managed_blocks.mjs verify` 校验写前块外字节）；若目标仓、计划完整性、包内源、既有命令或目标基线发生变化，先停下重出清单。`docs/ARTIFACTS.md` Section 3 仍按第 6 项专用流程执行。
 - **重跑**：`plan --readback` 会自己重跑一遍读回做核对，读回文件本身仍由第 2 步第 7 项的 `readback` 产出。目标仓已有 lazypack 装好且验证过的 Hook 时，`SKILL.md` 第 2 步第 7 项优先。已有槽的命令和出处以 Hook 记录为准，不因计划把 `preset` 改成 `existing`。两者不一致时 `plan` 退出码 1 停下，重新向用户确认。
 - **怎么解释读回结果**：
   - `valid`：说明恢复了哪个配方 `id`、`version`，每个槽的 `<state>:<source>:<reason>`、状态与命令，并指出这些值取自 Hook 字节；本轮扫描只用于核对，不改写来源。

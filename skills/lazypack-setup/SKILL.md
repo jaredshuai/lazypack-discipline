@@ -365,15 +365,15 @@ description: >-
      * **TypeScript 配方**：执行卡规定的 `pnpm run` 四槽只读检查（`format` -> `pnpm run format`，`lint` -> `pnpm run lint`，`type` -> `pnpm run type`，`test` -> `pnpm run test`）；测试基线若存在未知副作用允许标为 `not-run`；Vitest 零测试用例收集按官方真实退出码（1）如实记录为 `wired`（接线状态）+ `failed (ExitCode 1: no test files found)`（实跑结果），并在报告中作为 `not-ready` 补充摘要，严禁将 `not-ready` 作为 Hook 门禁接线状态，亦不造 dummy 测试强行获取通过；
      * **已有门禁项与部分采纳**：被拒绝的槽位（`missing`）与未采用配方的槽位不执行配方基线；既有命令保持既有基线或 `not-run` 策略。
 5. **按真实状态渲染并写入新建独立产物**：
-   - 托管块与缺省种子动作由 `setup_helper.mjs` 的 `plan → render → execute` 负责；本节只保留业务边界与未迁入的运行时核验。具体 action 顺序、目标基线、固定三行指针、Hook 出处/命令转义、计划指纹和漂移阻断见 [references/setup-pipeline.md](references/setup-pipeline.md) §6。
+   - 托管块与缺省种子动作由 `setup_helper.mjs` 的 `plan → render → execute` 负责；本节只保留业务边界与未迁入的运行时核验。具体 action 顺序、目标基线、四行固定指针、Hook 出处/命令转义、计划指纹和漂移阻断见 [references/setup-pipeline.md](references/setup-pipeline.md) §5。
    - `.githooks/pre-commit`（或对应管理器入口）：
      * **首行 shebang 固定（块外内容，仅限本技能新建的原生 Hook）**：新建 `.githooks/pre-commit` 文件时，文件第一行必须固定为 `#!/bin/sh`，**且整份新文件（含受管正文）必须只有 LF，不得混入 CRLF**，位于 `# lazypack:start` 标记行之前的块外区域（模板 `templates/pre-commit.sh` 首行即该行），写盘时照抄不得省略；该行属块外内容，不纳入 `fp` 计算；既有合法解释器入口（如 `#!/bin/bash`）与管理器入口（如 `.husky/pre-commit`）不适用本条，按各自契约保留；
      * **写后首行读回校验（按来源分支）**：本技能**新建**的原生 Hook 及历史**确实没有解释器**的修复，首行必须是 `#!/bin/sh` 加 LF；对既有合法解释器（如 `#!/usr/bin/env bash`）的 CRLF 修复，仅允许在取得确认后把该行结尾变为 LF，读回须验证**解释器字符串不变**，绝不强行改为 `#!/bin/sh`。对既有合法解释器 Hook 的正常追加/升级不触发固定解释器断言。任何读回不符均暂停报告；
      * **既有 Hook 首行缺陷探测与修复**：探测阶段检查受管原生 `.githooks/pre-commit` 的首行及 BOM/CRLF；缺少解释器、CRLF 或首行损坏必须单独列为待确认修复，即使 `fp` 未变也不得按 NO-OP 跳过。**写前检查** `.githooks` 父目录及文件不为符号链接/Junction，真实路径须位于目标 Git 根内，否则暂停、不得写盘或触发 Hook。已有合法解释器（如 `#!/bin/bash`、`#!/usr/bin/env bash`）必须原样保留，仅需 CRLF→LF 时不得换解释器，且文件任何位置的 CR 行尾都要一并转为 LF（静态检查器对 `existing` 模式同样拒绝 shebang 之后的 CR 字节）；BOM 必须经用户确认后安全移除，不得移至 shebang 后。无法安全修复则 `PAUSE`，块外修复不得修改受管块内 `fp`；
      * 若处于全拒绝分支且无任何已有门禁：**零创建 Hook 文件，绝对不执行 `git config core.hooksPath`**；
      * 若处于未变重跑（NO-OP）：**完全不写盘**（首行缺陷修复场景除外，见上条）；
-     * 上述出处行、Hook `input`、四槽命令/状态与安全退出后的重算均由 `setup_helper.mjs` 按回答文件、扫描/读回事实和配方卡片确定性派生；执行器只接受已确认的 `planFp`，不以语义等价替代逐字命令。
-     * 若安装失败或某槽未接线，状态按 `install-failed` / `missing` / `n/a` 原样写入并在执行前阻断不可信动作；混合 Hook 保留既有命令。
+     * 第 5.1–5.4 步的清单补缺、安装与核验尚未迁入管线；若第 5.1 步修改了 `package.json` 或第 5.2–5.3 步得出 `install-failed`，须按实测结果重新运行 `scan`、`plan`、`render` 并经用户确认新 `planFp` 后再 `execute`；执行器绑定目标仓、`planFp`、包内源、既有命令与目标基线，不以语义等价替代逐字命令。
+     * 确认后由 `setup_helper.mjs` 按解析槽位合并既有命令与配方补槽（不覆盖既有命令），将 `wired` / `missing` / `install-failed` / `n/a` 原样写入 Hook 令提交时 fail-closed，`execute` 仅在写前阻断未批准、被篡改、越界或漂移的计划；混合与无配方既有 Hook 均保留既有命令。
    - `CODING_STANDARDS.md`（若未暂停）；
    - `RELEASE.md`（若未暂停）：
      * 托管块 `release-discipline` 只写入固定发版纪律；`fp` 仅覆盖 start/end 标记之间的固定段正文。
@@ -409,7 +409,7 @@ description: >-
        - 协作区 (Section 3)：四类登记对象（本地文件/章节存在且非空、存在的目录索引入口、声明的外部 URL 不抓取、留存协作种子与私有绑定维持原有 session-auth 契约）经确认后按 5 列推荐表头（或既有兼容排版）与 POSIX 规范相对路径/章节锚点（`path#anchor`）去重追加；绝不覆盖已有旧表头与人工行；
      * **单次原子写盘 (Single Atomic Write)**：将合并后的完整文档一次性写入磁盘，写后立即读回核验；托管块 NO-OP 与 Section 3 追加完全正交（即使受管块 NO-OP，若有经确认的协作区条目，单次写入仅更新协作区内容，块外与块内字节均精确受控）；原生换行格式（CRLF 或 LF）、BOM 状态及缺失末尾换行时的单换行分隔符严格保持。
 7. **后改既有入口 (F07)**：
-   - 常驻入口（`CLAUDE.md` 或 `AGENTS.md`）：由 `setup_helper.mjs` 按 Layer 0/1 依赖状态决定三行固定指针的保留或省略，随后由 `managed_blocks.mjs` 以目标文件原始换行和块外字节保护写入；不再由 AI 自由撰写指针或指纹。
+   - 常驻入口（`CLAUDE.md` 或 `AGENTS.md`）：由 `setup_helper.mjs` 按 Layer 0/1 依赖真实状态决定四行固定指针的保留或省略（同轮若经第 5.6 步写入 `docs/ARTIFACTS.md`，须按 `stage: "layer0"` → §5.6 → `stage: "resident"` 两阶段生成与执行），随后由 `managed_blocks.mjs` 以目标文件原始换行和块外字节保护写入；不再由 AI 自由撰写指针或指纹。
    - 若有既有 Hook 管理器：按既有约定追加受控调用行。
 8. **生效副作用**：
    - 执行 `git config core.hooksPath .githooks`（若使用原生受控 Hook、无冲突且非全拒绝分支）；
@@ -478,4 +478,4 @@ description: >-
 - [templates/changelog.mjs](templates/changelog.mjs)：CHANGELOG 播种（`init`）、结构校验（`check`）与发版编译（`release`）工具；判定口径唯一正文为 lazypack-discipline 仓 `docs/agents/changelog-tool.md`。
 - [templates/check_report_layers.mjs](templates/check_report_layers.mjs)：交付报告「用户体验与证据分层」段落播种（`init`）与结构校验（`check`）工具；判定口径唯一正文为 lazypack-discipline 仓 `docs/agents/report-layers.md`。
 - [scripts/doc_helper.mjs](scripts/doc_helper.mjs)：文档扫描、计划生成、迁移执行与物证校验辅助工具。
-- [scripts/setup_helper.mjs](scripts/setup_helper.mjs) 与 [references/setup-pipeline.md](references/setup-pipeline.md)：setup 管线入口（`scan`、`plan`）及其事实、回答、计划文件的格式；目前只迁入第 2 步第 4 项，其余步骤仍按本文执行。
+- [scripts/setup_helper.mjs](scripts/setup_helper.mjs) 与 [references/setup-pipeline.md](references/setup-pipeline.md)：setup 管线入口（`scan`、`readback`、`plan`、`render`、`execute`）及其事实、回答、计划文件的格式；当前已迁入第 2 步第 4、7 项与第 5 步第 5、7 项，第 5 步第 6 项登记册与 `verify` 仍按本文执行。

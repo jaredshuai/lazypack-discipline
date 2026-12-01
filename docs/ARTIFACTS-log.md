@@ -8,13 +8,21 @@
 - 本文件的相对链接由 [文档关系声明](agents/doc-pairs.md) 的 P4 覆盖。
 
 ## 每轮记录
+### 2026-12-01 #142 多模型评审 P1/P2 问题修复与收口
+
+- 检查范围：P4、P5、P9、P10；人工核对 `setup_helper.mjs` 执行边界与语义修复、`test_clean_room_install.mjs` 原始基线保留、`test_setup_helper.mjs` P1/P2 回归用例、5 份配套文档与 `MANIFEST.json`，确认未修改 `docs/DECISIONS.md`。
+- 依据版本：开工 `ea79fb8`；收尾为本轮工作区；声明文件 `docs/agents/doc-pairs.md`，检查器 `node scripts/check_doc_pairs.mjs`。
+- 处理结果：已同步；`check_doc_pairs.mjs` 检查范围 P4、P5、P9、P10（及全量 9/9）均为未发现差异；代码侧补齐目标仓强绑定、动作白名单、路径/符号链接/类型安全检查、包内 `changelog.mjs` 与独占种子复制、resolved 槽与无 preset 既有接线、独立文件 PAUSE、`retention` 严格校验与派生、两阶段 `stage` 与失败证据路径输出。
+- 未覆盖范围：仍未迁入 `verify`、`docs/ARTIFACTS.md` Section 3 专用写入、依赖安装与真实 Hook 运行时验证；Windows 权限 EACCES 用例按平台跳过；远端 PR #142 CI 与二次审查需推送后核验。
+- 未决事项：需在本地 7 项门禁全绿后提交并推送至 `feat/setup-pipeline-managed-block-spec`，完成 PR #142 更新与 CI 复核。
+
 ### 2026-12-01 #113 / Item #97 第一切片：托管块 spec 与 actions/render/execute 迁入
 
 - 检查范围：P4、P5；人工核对第 5 步第 5、7 项的 setup_helper 入口、setup-pipeline 契约、净室消费路径与固定层边界，确认未修改 `docs/DECISIONS.md`。
-- 依据版本：开工 `1c3d465`；收尾为本轮工作区；原规格为 Orca 工作材料 `item-97-slice1-managed-block-spec.md`；声明文件 `docs/agents/doc-pairs.md`，检查器 `node scripts/check_doc_pairs.mjs`。
-- 处理结果：确定性生成托管块 spec、固定三行指针、出处行、命令转义、依赖采样与缺省种子 actions；plan 绑定 `planFp`，render 输出机械动作与 AI 判断依赖，execute 校验批准指纹/事实/目标基线后委托 `managed_blocks.mjs` 并支持幂等重跑；同步 setup-pipeline、SKILL、登记册、净室测试与 MANIFEST。
+- 依据版本：开工 `1c3d465`；收尾为 `ea79fb8`；声明文件 `docs/agents/doc-pairs.md`，检查器 `node scripts/check_doc_pairs.mjs`。
+- 处理结果：已同步；P4、P5 均未发现差异；确定性生成托管块 spec、四行固定指针、出处行、命令转义、依赖采样与缺省种子 actions；plan 绑定 `planFp`，render 输出机械动作与 AI 判断依赖，execute 校验后委托 `managed_blocks.mjs` 并支持幂等重跑；同步 setup-pipeline、SKILL、登记册、净室测试与 MANIFEST。
 - 未覆盖范围：本切片未迁入 `verify`、`docs/ARTIFACTS.md` Section 3 专用写入、依赖安装与真实 Hook 运行时验证；`doc_helper.mjs` 保持并列不动。
-- 未决事项：本地门禁已完成后，仍需提交、推送分支并创建 PR 到 `main`，随后看护当前 HEAD 的 CI Checks 与高优先级评审意见。
+- 未决事项：本地门禁完成后已提交推送并创建 PR #142，后续高优先级评审意见转入下一条修复收口。
 
 ### 2026-11-30：Item #96 回填两个门禁配方 Linux 实跑证据
 

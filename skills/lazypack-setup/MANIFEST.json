@@ -3,7 +3,7 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "de0507e18467172b24a457241642c799f98ee452d70ca82d96d05c2de71f79b9"
+      "sha256": "b1e1e1148719cb617f5789e9ce54e4978be1308dd76271b887a15da6a634a1a8"
     },
     {
       "path": "assets/mutation/config/crontab.example",
@@ -263,7 +263,7 @@
     },
     {
       "path": "references/setup-pipeline.md",
-      "sha256": "21d2e5dc0a4be2f920bf47343d22771187b8b2741c6f06c85cf0b0d6c0e882cd"
+      "sha256": "2bad14b924f31ee3229bd46e26255809ea8108c7326abe077120f3a6cf5755a9"
     },
     {
       "path": "references/unit-matrix.md",
@@ -303,7 +303,7 @@
     },
     {
       "path": "scripts/setup_helper.mjs",
-      "sha256": "c019afa195e0da1847120c71375f8d871a77ea0366a3552b31e6fe23f76a6a26"
+      "sha256": "c4e83796299b772cb2f7b6ee220b588ea49cf2b89a486d2b0ceb1e6df745dcbb"
     },
     {
       "path": "scripts/unit_contracts.mjs",
