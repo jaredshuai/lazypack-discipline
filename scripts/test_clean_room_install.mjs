@@ -34,7 +34,9 @@ const FIXTURES = path.join(REPO_ROOT, 'scripts', 'fixtures', 'clean-room');
 const COVERAGE_DOC = path.join(REPO_ROOT, 'docs', 'agents', 'clean-room-install.md');
 const IS_WINDOWS = process.platform === 'win32';
 
-const SLOTS = ['format', 'lint', 'test', 'type'];
+const SLOTS = ['format', 'lint', 'type', 'test'];
+/** Hook 出处行字段固定按 format/lint/test/type 顺序（managed-blocks.md §3.2、presets/*.md §6.1）；执行槽顺序 SLOTS 为 format/lint/type/test。 */
+const PROVENANCE_SLOTS = ['format', 'lint', 'test', 'type'];
 const HOOK_PATH = '.githooks/pre-commit';
 
 /** 受管产物：目标路径、所用模板、托管块名。顺序即写入顺序（Layer 0 在前，常驻入口最后）。 */
@@ -47,10 +49,10 @@ const LAYER0 = [
 
 /** 常驻入口托管块的固定依赖（references/managed-blocks.md §3.1.2）与各自的指针占位符。 */
 const RESIDENT_DEPENDENCIES = [
-  { path: 'CODING_STANDARDS.md', token: '__STANDARDS_POINTER__', answerKey: 'standards' },
-  { path: 'RELEASE.md', token: '__RELEASE_POINTER__', answerKey: 'release' },
-  { path: 'docs/ARTIFACTS.md', token: '__ARTIFACTS_POINTER__', answerKey: null },
-  { path: 'docs/agents/roles.md', token: '__ROLES_POINTER__', answerKey: null }
+  { path: 'CODING_STANDARDS.md', token: '__STANDARDS_POINTER__', block: 'coding-standards' },
+  { path: 'RELEASE.md', token: '__RELEASE_POINTER__', block: 'release-discipline' },
+  { path: 'docs/ARTIFACTS.md', token: '__ARTIFACTS_POINTER__', block: 'artifacts-register' },
+  { path: 'docs/agents/roles.md', token: '__ROLES_POINTER__', block: 'agent-roles' }
 ];
 
 /** 步骤覆盖表里唯一不带 SKILL.md 编号的行：第 5 步末尾的最终产物检查在 SKILL.md 里没有编号。 */
@@ -153,45 +155,6 @@ function readSkillText(workspace, ...segments) {
   return fs.readFileSync(path.join(workspace.skill, ...segments), 'utf8');
 }
 
-/** 模板生成标识 gen（references/managed-blocks.md §4）。 */
-function computeGen(workspace) {
-  const dir = path.join(workspace.skill, 'templates');
-  const names = fs
-    .readdirSync(dir, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile())
-    .map((entry) => path.relative(dir, path.join(entry.parentPath, entry.name)).split(path.sep).join('/'))
-    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  const hash = createHash('sha256');
-  for (const name of names) {
-    hash.update(`${name}\0${normalizeText(fs.readFileSync(path.join(dir, name), 'utf8'))}\0`);
-  }
-  return hash.digest('hex').slice(0, 16);
-}
-
-/** 规范序列化：键按码点升序、紧凑 JSON（references/managed-blocks.md §3.2）。 */
-function canonicalJson(value) {
-  if (Array.isArray(value)) {
-    return `[${value.map(canonicalJson).join(',')}]`;
-  }
-  if (value !== null && typeof value === 'object') {
-    const keys = Object.keys(value).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-    return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(',')}}`;
-  }
-  return JSON.stringify(value);
-}
-
-/** 输入摘要 input。 */
-function computeInput(dictionary) {
-  return digest16(Buffer.from(canonicalJson(dictionary), 'utf8'));
-}
-
-/** 从模板的 start 标记行读出固定层来源戳，例如 DECISIONS.md@0.7.0。 */
-function templateSrc(template) {
-  const match = /lazypack:start block=\S+ src=(\S+) /.exec(template);
-  assert.ok(match, '模板的 start 标记行应带 src 字段');
-  return match[1];
-}
-
 /** 由第 3 步的留存选择得到留存策略字典（references/managed-blocks.md §3.1.1）。 */
 function buildRetention(workspace) {
   const { step3_answers: answers, assumed } = workspace.answers;
@@ -240,34 +203,35 @@ function buildPreset(workspace) {
   return { id, version, presetSrc: digest16(Buffer.from(normalizeText(card), 'utf8')), slots };
 }
 
-/** 门禁命令写进单引号赋值前的转义（references/managed-blocks.md §5.4）。 */
-function shellSingleQuoted(command) {
-  return command.replaceAll("'", "'\\''");
-}
-
-/** 从磁盘事实得到依赖状态词（references/managed-blocks.md §3.1.2 第 2 点）。 */
-function sampleArtifactState(repo, rel) {
-  const abs = path.join(repo, rel);
+/** 严格校验依赖产物的托管状态（references/managed-blocks.md §1.1 & §3.1.2）。 */
+function sampleArtifactState(repo, rel, expectedBlock) {
+  const abs = path.join(repo, ...rel.split('/'));
   if (!fs.existsSync(abs)) {
     return 'missing';
   }
-  const text = fs.readFileSync(abs, 'utf8');
-  const hasStart = /lazypack:start block=/.test(text);
-  const hasEnd = /lazypack:end block=/.test(text);
-  if (hasStart && hasEnd) {
-    return 'managed';
+  const stat = fs.lstatSync(abs);
+  if (stat.isSymbolicLink() || !stat.isFile()) {
+    return 'broken';
   }
-  return hasStart || hasEnd ? 'broken' : 'paused';
-}
-
-/** 目标不存在时原样复制，已存在则保留本地副本。 */
-function copyIfAbsent(source, target) {
-  if (fs.existsSync(target)) {
-    return 'preserved';
+  const text = normalizeText(fs.readFileSync(abs, 'utf8'));
+  const lines = text.split('\n');
+  const startMatches = lines.filter((line) => /^<!--\s*lazypack:start\b/.test(line.trimStart()));
+  const endMatches = lines.filter((line) => /^<!--\s*lazypack:end\b/.test(line.trimStart()));
+  if (startMatches.length === 0 && endMatches.length === 0) {
+    return 'paused';
   }
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.copyFileSync(source, target);
-  return 'copied';
+  if (startMatches.length !== 1 || endMatches.length !== 1) {
+    return 'broken';
+  }
+  const startMatch = /^<!-- lazypack:start block=(\S+) src=DECISIONS\.md@\d+\.\d+\.\d+ gen=[0-9a-f]{16} input=[0-9a-f]{16} fp=[0-9a-f]{16} -->$/.exec(startMatches[0]);
+  const endMatch = /^<!-- lazypack:end block=(\S+) -->$/.exec(endMatches[0]);
+  if (!startMatch || !endMatch || startMatch[1] !== endMatch[1] || startMatch[1] !== expectedBlock) {
+    return 'broken';
+  }
+  if (/__[A-Z][A-Z0-9_]*__/.test(text)) {
+    return 'broken';
+  }
+  return 'managed';
 }
 
 // ---------------------------------------------------------------------------
@@ -308,111 +272,46 @@ function install(workspace, pass) {
     baseline
   ]);
 
-  const gen = computeGen(workspace);
   const preset = buildPreset(workspace);
   const retention = buildRetention(workspace);
-  const commands = Object.fromEntries(SLOTS.map((slot) => [slot, preset.slots[slot].command]));
-
-  /** 组装一份 spec 并调用 write，记录工具返回的状态。 */
-  const write = (target, template, block, extraInput, replacements) => {
-    const input = { commands, gen, platform: 'generic', src: templateSrc(template), ...extraInput };
-    const spec = {
-      path: target,
-      block,
-      template,
-      replacements: { __GEN__: gen, __INPUT__: computeInput(input), ...replacements }
-    };
-    const specFile = writeArtifact(artifacts, `spec-${block}.json`, spec);
-    const result = managedBlocks(workspace, [
-      'write',
-      '--cwd',
-      workspace.repo,
-      '--baseline',
-      baseline,
-      '--spec',
-      specFile
-    ]);
-    record.writes[target] = result.status;
-  };
-
-  // 第 5 步第 5 项：Layer 0 的四份受管产物。
-  for (const item of LAYER0) {
-    const template = readSkillText(workspace, 'templates', item.template);
-    if (item.block === 'pre-commit-hook') {
-      const provenanceLine =
-        `lazypack:preset id=${preset.id} version=${preset.version} ` +
-        SLOTS.map((slot) => `${slot}=${preset.slots[slot].provenance}`).join(' ');
-      const replacements = { __PRESET_PROVENANCE_LINE__: provenanceLine };
-      for (const slot of SLOTS) {
-        replacements[`__${slot.toUpperCase()}_STATUS__`] = preset.slots[slot].state;
-        replacements[`__${slot.toUpperCase()}_CMD__`] = shellSingleQuoted(preset.slots[slot].command);
+  const pipelineAnswers = {
+    schema: 'lazypack-answers/1',
+    origin: 'preset',
+    answers: {
+      setup: {
+        residentEntry,
+        retention,
+        preset
       }
-      const extraInput = {
-        preset: { id: preset.id, version: preset.version },
-        presetSrc: preset.presetSrc,
-        provenance: Object.fromEntries(SLOTS.map((slot) => [slot, preset.slots[slot].provenance]))
-      };
-      write(item.path, template, item.block, extraInput, replacements);
-    } else if (item.block === 'agent-roles') {
-      const policy = writeArtifact(artifacts, 'retention.json', retention);
-      const section = runSkillScript(workspace, 'managed_blocks.mjs', ['render-retention', '--retention-json', policy], {
-        cwd: workspace.repo,
-        expect: [0]
-      }).stdout;
-      write(item.path, template, item.block, { retention }, {
-        __INTERVIEW_RETENTION_SECTION__: section.replace(/\n$/, '')
-      });
-    } else {
-      write(item.path, template, item.block, {}, {});
-    }
-  }
+    },
+    rulings: []
+  };
+  const factsFile = path.join(artifacts, 'facts.json');
+  runSkillScript(workspace, 'setup_helper.mjs', ['scan', '--cwd', workspace.repo, '--out', factsFile], { cwd: workspace.repo, expect: [0] });
+  const answersFile = writeArtifact(artifacts, 'answers.json', pipelineAnswers);
+  const planFile = path.join(artifacts, 'setup-plan.json');
+  runSkillScript(workspace, 'setup_helper.mjs', [
+    'plan', '--cwd', workspace.repo, '--facts', factsFile, '--answers', answersFile, '--out', planFile
+  ], { cwd: workspace.repo, expect: [0] });
+  const setupPlan = JSON.parse(fs.readFileSync(planFile, 'utf8'));
+  record.render = runSkillScript(workspace, 'setup_helper.mjs', ['render', '--plan', planFile], { cwd: workspace.repo, expect: [0] });
+  record.plan = setupPlan;
 
-  // 第 5 步第 5 项：非受管种子。
-  for (const seed of SEED_COPIES) {
-    record.seeds[seed.path] = copyIfAbsent(
-      path.join(workspace.skill, 'templates', seed.template),
-      path.join(workspace.repo, ...seed.path.split('/'))
-    );
+  const execution = runSkillScript(workspace, 'setup_helper.mjs', [
+    'execute', '--cwd', workspace.repo, '--plan', planFile, '--approved-fp', setupPlan.planFp, '--baseline', baseline
+  ], { cwd: workspace.repo, expect: [0] });
+  const executionResult = lastJsonLine(execution.stdout);
+  assert.ok(executionResult, 'setup_helper execute 应输出 JSON 结果');
+  assert.equal(executionResult.status, 'applied', 'setup_helper execute 状态应为 applied');
+  for (const action of executionResult.actions) {
+    if (action.action === 'managed-block-write') record.writes[action.path] = action.status;
+    else if (action.action === 'seed-copy-if-absent' || action.action === 'directory-create-if-absent') record.seeds[action.path] = action.action === 'seed-copy-if-absent' && action.status === 'created' ? 'copied' : action.status;
+    // SKILL.md 第 6 步与 changelog-tool.md 约定用 exists-kept 表示既有 CHANGELOG 原位保留
+    else if (action.action === 'changelog-init-if-absent') record.changelogInit = action.status === 'created' ? 'created' : 'exists-kept';
   }
-  if (retention.dimensions.includes('ideas')) {
-    record.seeds[retention.paths.ideas] = copyIfAbsent(
-      path.join(workspace.skill, 'templates', 'ideas-inbox.md'),
-      path.join(workspace.repo, ...retention.paths.ideas.split('/'))
-    );
-  }
-  if (retention.dimensions.includes('minutes')) {
-    const minutesDir = path.join(workspace.repo, ...retention.paths.minutes.split('/'));
-    record.seeds[retention.paths.minutes] = fs.existsSync(minutesDir) ? 'preserved' : 'created';
-    fs.mkdirSync(minutesDir, { recursive: true });
-  }
-  const changelog = run(process.execPath, [path.join('scripts', 'changelog.mjs'), 'init'], {
-    cwd: workspace.repo,
-    expect: [0, 1]
-  });
-  record.changelogInit = /^changelog init: (\S+)$/m.exec(changelog.stdout)?.[1] ?? null;
-
-  // 第 5 步第 6 项（登记册 docs/ARTIFACTS.md）没有确定性入口，这里不写。
-
-  // 第 5 步第 7 项：Layer 0 写完后重新从磁盘采样依赖状态，再写常驻入口。
-  const artifactStates = Object.fromEntries(
-    RESIDENT_DEPENDENCIES.map((item) => [item.path, sampleArtifactState(workspace.repo, item.path)])
+  record.artifactStates = Object.fromEntries(
+    RESIDENT_DEPENDENCIES.map((item) => [item.path, sampleArtifactState(workspace.repo, item.path, item.block)])
   );
-  record.artifactStates = artifactStates;
-  let residentTemplate = readSkillText(workspace, 'templates', 'resident-entry.md');
-  const pointerReplacements = {};
-  for (const dependency of RESIDENT_DEPENDENCIES) {
-    if (artifactStates[dependency.path] !== 'managed') {
-      // 依赖未受管时整行省略，不留空行。
-      residentTemplate = residentTemplate.replace(new RegExp(`^${dependency.token}\\r?\\n`, 'm'), '');
-    } else if (dependency.token === '__ROLES_POINTER__') {
-      pointerReplacements[dependency.token] = ROLES_POINTER;
-    } else if (dependency.answerKey) {
-      pointerReplacements[dependency.token] = assumed.resident_pointers[dependency.answerKey];
-    } else {
-      throw new Error(`${dependency.path} 已受管，但净室测试没有它的指针行文字`);
-    }
-  }
-  write(residentEntry, residentTemplate, 'resident-discipline', { artifacts: artifactStates }, pointerReplacements);
 
   // 第 5 步第 8 项：生效副作用。SKILL.md 写的是直接执行 git config，这里照做，不先读后写；
   // git 每次都会重写 .git/config，所以重跑的不变断言对它只比字节（见 describeTree）。
@@ -537,24 +436,37 @@ for (const fixtureName of ['ts-new', 'py-new', 'mixed-language', 'doc-stale']) {
     );
     assertHookVerified(first);
 
-    // Hook 里的槽位状态、命令和出处行来自回答文件。
+    assert.match(first.render.stdout, new RegExp(`计划指纹：${first.plan.planFp}`), '首遍 render 应输出确认清单');
+
+    // Hook 里的槽位状态、命令和出处行：既有扫描槽保留既有命令与出处，空槽由配方补齐。
     const hookText = hookBytes.toString('utf8');
+    const expectedSlots = fixtureName === 'mixed-language'
+      ? {
+          format: { state: 'wired', command: 'pnpm run format', provenance: 'wired:preset:recommended' },
+          lint: { state: 'wired', command: 'pnpm run lint', provenance: 'wired:existing:pre-existing' },
+          test: { state: 'wired', command: 'pnpm test', provenance: 'wired:existing:pre-existing' },
+          type: { state: 'wired', command: 'pnpm run type', provenance: 'wired:existing:pre-existing' }
+        }
+      : Object.fromEntries(SLOTS.map((slot) => [slot, {
+          state: assumed.slot_results[slot].state,
+          command: assumed.slot_results[slot].command,
+          provenance: `${assumed.slot_results[slot].state}:preset:recommended`
+        }]));
     for (const slot of SLOTS) {
-      const { state, command } = assumed.slot_results[slot];
+      const { state, command } = expectedSlots[slot];
       assert.ok(hookText.includes(`${slot.toUpperCase()}_STATUS='${state}'\n`), `${slot} 槽位状态应写进 Hook`);
       assert.ok(hookText.includes(`${slot.toUpperCase()}_CMD='${command}'\n`), `${slot} 槽位命令应写进 Hook`);
     }
-    // 出处行整行核对：配方身份取自回答文件与配方卡，四槽出处都是「状态:preset:recommended」。
     const presetId = answers['3.B.preset'].id;
     const presetVersion = /^version: (\S+)\s*$/m.exec(readSkillText(workspace, 'presets', `${presetId}.md`))?.[1];
     assert.ok(presetVersion, '配方卡应带 version');
     const provenanceLine =
       `# lazypack:preset id=${presetId} version=${presetVersion} ` +
-      SLOTS.map((slot) => `${slot}=${assumed.slot_results[slot].state}:preset:recommended`).join(' ');
+      PROVENANCE_SLOTS.map((slot) => `${slot}=${expectedSlots[slot].provenance}`).join(' ');
     assert.deepEqual(
       hookText.split('\n').filter((line) => line.startsWith('# lazypack:preset')),
       [provenanceLine],
-      'Hook 应恰有一行出处行，且四个槽位的出处都与回答文件一致'
+      'Hook 应恰有一行出处行，且四个槽位的出处都与解析后的槽计划一致'
     );
 
     if (fixtureName === 'mixed-language') {
@@ -566,37 +478,28 @@ for (const fixtureName of ['ts-new', 'py-new', 'mixed-language', 'doc-stale']) {
         1,
         '净室装配的混合语言夹具仍只写单配方出处行，单配方格式不应提前升级'
       );
+      const rb = JSON.parse(runSkillScript(workspace, 'setup_helper.mjs', ['readback', '--cwd', workspace.repo], { cwd: workspace.repo, expect: [0] }).stdout);
+      assert.equal(rb.facts.find((fact) => fact.kind === 'hook-managed-block').value.state, 'valid');
     }
     if (fixtureName === 'doc-stale') {
-      const releaseText = fs.readFileSync(path.join(workspace.repo, 'RELEASE.md'), 'utf8');
-      let insideManagedRelease = false;
-      const releaseOutside = releaseText
-        .split('\n')
-        .filter((line) => {
-          if (line.includes('lazypack:start block=release-discipline')) {
-            insideManagedRelease = true;
-            return false;
-          }
-          if (line.includes('lazypack:end block=release-discipline')) {
-            insideManagedRelease = false;
-            return false;
-          }
-          return !insideManagedRelease;
-        })
-        .join('\n');
-      assert.match(releaseOutside, /docs\/missing-build\.md/, '过时文档夹具的死链文字应保留在受管块外');
-      assert.match(releaseOutside, /scripts\/retired-release\.mjs/, '过时文档夹具的脚本路径文字应保留');
+      const releaseAfter = fs.readFileSync(path.join(workspace.repo, 'RELEASE.md'));
+      const releaseFixture = fs.readFileSync(path.join(workspace.fixtureRepo, 'RELEASE.md'));
+      assert.ok(releaseAfter.equals(releaseFixture), '既有无标记 RELEASE.md 应保持 PAUSE 逐字节不变');
+      assert.ok(!releaseAfter.toString('utf8').includes('lazypack:start'), 'PAUSE 的 RELEASE.md 不得被追加托管块');
       assert.ok(fs.existsSync(path.join(workspace.repo, 'docs', 'README.md')), '过时文档夹具的文档目录应保留');
     }
 
-    // 托管产物：新文件走 create，已有的常驻入口走 append 且块外字节不变。
-    const expectedWrites = Object.fromEntries(
-      LAYER0.map((item) => [item.path, fs.existsSync(path.join(workspace.fixtureRepo, ...item.path.split('/'))) ? 'append' : 'create'])
-    );
+    // 托管产物：新文件走 create，已有的常驻入口走 append 且块外字节不变；独立无标记文件保持 PAUSE 跳过写入。
+    const expectedWrites = {};
+    for (const item of LAYER0) {
+      if (fixtureName === 'doc-stale' && item.path === 'RELEASE.md') continue;
+      expectedWrites[item.path] = fs.existsSync(path.join(workspace.fixtureRepo, ...item.path.split('/'))) ? 'append' : 'create';
+    }
     expectedWrites[residentEntry] = 'append';
     assert.deepEqual(first.writes, expectedWrites);
     assertBlocksVerified(first);
     for (const rel of first.managedPaths) {
+      if (fixtureName === 'doc-stale' && rel === 'RELEASE.md') continue;
       const text = fs.readFileSync(path.join(workspace.repo, ...rel.split('/')), 'utf8');
       assert.doesNotMatch(text, /__[A-Z][A-Z0-9_]*__/, `${rel} 不应残留占位符`);
     }
@@ -606,16 +509,18 @@ for (const fixtureName of ['ts-new', 'py-new', 'mixed-language', 'doc-stale']) {
       `${residentEntry} 原有内容应逐字节保留在托管块之前`
     );
 
-    // 常驻入口的指针行跟随依赖的真实状态：登记册没写，所以没有它的指针行。
-    assert.deepEqual(first.artifactStates, {
+    // 常驻入口的指针行跟随依赖的真实状态：登记册没写，PAUSE 产物省略指针。
+    const expectedStates = {
       'CODING_STANDARDS.md': 'managed',
-      'RELEASE.md': 'managed',
+      'RELEASE.md': fixtureName === 'doc-stale' ? 'paused' : 'managed',
       'docs/ARTIFACTS.md': 'missing',
       'docs/agents/roles.md': 'managed'
-    });
+    };
+    assert.deepEqual(first.artifactStates, expectedStates);
     const residentText = residentAfter.toString('utf8');
     assert.ok(residentText.includes(ROLES_POINTER), '常驻入口应带角色指针行');
     assert.ok(!residentText.includes('docs/ARTIFACTS.md'), '登记册未生成时常驻入口不应指向它');
+    assert.equal(residentText.includes('RELEASE.md'), fixtureName !== 'doc-stale', 'PAUSE 的 RELEASE.md 不应写入常驻指针');
     assert.ok(
       readSkillText(workspace, 'references', 'managed-blocks.md').includes(`\`${ROLES_POINTER}\``),
       '测试里的角色指针行文字应与 references/managed-blocks.md 规定的一致'
@@ -641,13 +546,14 @@ for (const fixtureName of ['ts-new', 'py-new', 'mixed-language', 'doc-stale']) {
     assert.equal(first.changelogInit, 'created');
     assert.ok(fs.statSync(path.join(workspace.repo, 'CHANGELOG.md')).size > 0, 'CHANGELOG.md 应非空');
 
-    // 原样重跑：每份托管产物都是 noop，种子不覆盖；工作树文件的字节和修改时间不变，
-    // .git/config 的字节不变。
+    // 原样重跑：render 输出空串（零确认），每份已写入托管产物都是 noop，种子不覆盖；
+    // 工作树文件的字节和修改时间不变，.git/config 的字节不变。
     const treeBefore = describeTree(workspace.repo);
     const second = install(workspace, 'pass-2');
+    assert.equal(second.render.stdout, '', '未变更重跑 render 应输出空串（零确认）');
     assert.deepEqual(
       second.writes,
-      Object.fromEntries(first.managedPaths.map((rel) => [rel, 'noop']))
+      Object.fromEntries(Object.keys(first.writes).map((rel) => [rel, 'noop']))
     );
     assert.ok(
       Object.values(second.seeds).every((action) => action === 'preserved'),

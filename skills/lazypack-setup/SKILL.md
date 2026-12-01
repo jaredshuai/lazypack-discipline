@@ -328,7 +328,7 @@ description: >-
 
 用户整体确认后，按以下严格顺序安全写盘（写入规则遵循 [references/managed-blocks.md](references/managed-blocks.md)）：
 
-**统一托管块写入入口**：角色、常驻入口、编码标准、发布纪律与 Hook 的新建、追加、升级以及后续 `gen` / `input` / `fp` 修正，均通过 `scripts/managed_blocks.mjs write` 的字节范围合并；不得改用文本 Edit 或临时手写指纹算法。写入 spec 的 `path`、`block`、完整 `template` 与 `replacements` 取自本轮已批准草案。登记册因含独立获批的 Section 3 写入，继续按第 6 项的专用执行及核验契约，不纳入通用写入基线；工具拒绝其他路径漂移时暂停，不能重采样绕过。
+**确定性托管块入口（第 5 步第 5、7 项）**：角色、常驻入口、编码标准、发布纪律与 Hook 的托管块 spec、固定指针、`gen` / `input` / `fp`、出处行、命令转义、依赖状态和缺省种子动作，统一由 `node scripts/setup_helper.mjs plan` 生成；整体确认时运行 `render --plan`，确认后以 `execute --approved-fp <planFp>` 执行。AI 不手写这些机械字段，也不得改用文本 Edit 或临时指纹算法。入口的字段、漂移阻断和幂等契约以 [references/setup-pipeline.md](references/setup-pipeline.md) 为准；`docs/ARTIFACTS.md` Section 3 仍按第 6 项专用契约处理。
 
 0. **先执行受控迁移与文档登记单批次顺序执行与补偿保护 (Deterministic Execution with Single Atomic Write & Rollback Defense)**：
    - 先完成下文第 6 项的前置保护及零写入门禁裁决；若登记册受保护或对应项仍待答/拒绝，本步及后续相关写入均暂停。以下第 6 项的保护规则在执行迁移前即适用。
@@ -365,17 +365,15 @@ description: >-
      * **TypeScript 配方**：执行卡规定的 `pnpm run` 四槽只读检查（`format` -> `pnpm run format`，`lint` -> `pnpm run lint`，`type` -> `pnpm run type`，`test` -> `pnpm run test`）；测试基线若存在未知副作用允许标为 `not-run`；Vitest 零测试用例收集按官方真实退出码（1）如实记录为 `wired`（接线状态）+ `failed (ExitCode 1: no test files found)`（实跑结果），并在报告中作为 `not-ready` 补充摘要，严禁将 `not-ready` 作为 Hook 门禁接线状态，亦不造 dummy 测试强行获取通过；
      * **已有门禁项与部分采纳**：被拒绝的槽位（`missing`）与未采用配方的槽位不执行配方基线；既有命令保持既有基线或 `not-run` 策略。
 5. **按真实状态渲染并写入新建独立产物**：
+   - 托管块与缺省种子动作由 `setup_helper.mjs` 的 `plan → render → execute` 负责；本节只保留业务边界与未迁入的运行时核验。具体 action 顺序、目标基线、四行固定指针、Hook 出处/命令转义、计划指纹和漂移阻断见 [references/setup-pipeline.md](references/setup-pipeline.md) §5。
    - `.githooks/pre-commit`（或对应管理器入口）：
      * **首行 shebang 固定（块外内容，仅限本技能新建的原生 Hook）**：新建 `.githooks/pre-commit` 文件时，文件第一行必须固定为 `#!/bin/sh`，**且整份新文件（含受管正文）必须只有 LF，不得混入 CRLF**，位于 `# lazypack:start` 标记行之前的块外区域（模板 `templates/pre-commit.sh` 首行即该行），写盘时照抄不得省略；该行属块外内容，不纳入 `fp` 计算；既有合法解释器入口（如 `#!/bin/bash`）与管理器入口（如 `.husky/pre-commit`）不适用本条，按各自契约保留；
      * **写后首行读回校验（按来源分支）**：本技能**新建**的原生 Hook 及历史**确实没有解释器**的修复，首行必须是 `#!/bin/sh` 加 LF；对既有合法解释器（如 `#!/usr/bin/env bash`）的 CRLF 修复，仅允许在取得确认后把该行结尾变为 LF，读回须验证**解释器字符串不变**，绝不强行改为 `#!/bin/sh`。对既有合法解释器 Hook 的正常追加/升级不触发固定解释器断言。任何读回不符均暂停报告；
      * **既有 Hook 首行缺陷探测与修复**：探测阶段检查受管原生 `.githooks/pre-commit` 的首行及 BOM/CRLF；缺少解释器、CRLF 或首行损坏必须单独列为待确认修复，即使 `fp` 未变也不得按 NO-OP 跳过。**写前检查** `.githooks` 父目录及文件不为符号链接/Junction，真实路径须位于目标 Git 根内，否则暂停、不得写盘或触发 Hook。已有合法解释器（如 `#!/bin/bash`、`#!/usr/bin/env bash`）必须原样保留，仅需 CRLF→LF 时不得换解释器，且文件任何位置的 CR 行尾都要一并转为 LF（静态检查器对 `existing` 模式同样拒绝 shebang 之后的 CR 字节）；BOM 必须经用户确认后安全移除，不得移至 shebang 后。无法安全修复则 `PAUSE`，块外修复不得修改受管块内 `fp`；
      * 若处于全拒绝分支且无任何已有门禁：**零创建 Hook 文件，绝对不执行 `git config core.hooksPath`**；
      * 若处于未变重跑（NO-OP）：**完全不写盘**（首行缺陷修复场景除外，见上条）；
-     * 若采纳了配方（全量或部分）：渲染严格字典序的三段式出处注释行（`# lazypack:preset id=... version=...`），并在 Hook input 中包含 `preset`, `presetSrc` 与规范化 `provenance` 字典；
-     * 若全部为既有工具且未采用配方（样例 C）：**完全省略 `# lazypack:preset` 出处行**，Hook input 中省略 `preset`/`presetSrc`/`provenance`；
-     * **聚合调用接线与核对**：按 verification §3.3 的完整调用映射渲染，受覆盖槽均 wired 并保存同一原串；本次 Hook 只跳过后续精确同串槽，不同命令仍各自执行；混合配方时保持各槽 existing 出处。写后逐字比对有效命令与探测时冻结调用，差异须先停下展示，不以覆盖语义等价冒充字面量未变；
-     * 若安装失败，脚本明确写入 `install-failed` 状态，确保在提交前能够被阻断；
-     * 若执行安全退出：重置配方槽位、移除出处行并重算 Hook `fp` 与 `input`；仅当满足三重整文件删除条件时物理删除；混合 Hook 绝对保留文件与 existing 命令；
+     * 第 5.1–5.4 步的清单补缺、安装与核验尚未迁入管线；若第 5.1 步修改了 `package.json` 或第 5.2–5.3 步得出 `install-failed`，须按实测结果重新运行 `scan`、`plan`、`render` 并经用户确认新 `planFp` 后再 `execute`；执行器绑定目标仓、`planFp`、包内源、既有命令与目标基线，不以语义等价替代逐字命令。
+     * 确认后由 `setup_helper.mjs` 按解析槽位合并既有命令与配方补槽（不覆盖既有命令），将 `wired` / `missing` / `install-failed` / `n/a` 原样写入 Hook 令提交时 fail-closed，`execute` 仅在写前阻断未批准、被篡改、越界或漂移的计划；混合与无配方既有 Hook 均保留既有命令。
    - `CODING_STANDARDS.md`（若未暂停）；
    - `RELEASE.md`（若未暂停）：
      * 托管块 `release-discipline` 只写入固定发版纪律；`fp` 仅覆盖 start/end 标记之间的固定段正文。
@@ -395,7 +393,7 @@ description: >-
      * **ideas 种子 (P4)**：若确认启用了想法池，目标路径读取自 `retention.paths.ideas`（默认 `docs/ideas/inbox.md`）。写盘前严格遵循“先审查再落盘 (Pre-write Inspection & Sanitization)”，剔除密钥与敏感数据。若磁盘上该文件已存在，触发既有文件保护，绝对不覆盖已有正文；若不存在，写入非受管种子文件并校验非空；
      * **minutes 入口 (P8)**：若确认启用了纪要归档，目标目录读取自 `retention.paths.minutes`（默认 `docs/interviews`）。若磁盘上该目录不存在，经整体确认后在目标路径建立空目录或入口索引，**严禁虚构伪造任何虚假访谈纪要会议记录**；若已存在则保护引用；
      * **raw_qa 绑定与核验 (P3, P8, R2)**：若确认启用了原始问答片段，按 `paths.raw_qa` 的形态分支：仓外安全引用别名（`private-storage`）必须在写前通过当前可见会话检查别名到宿主私有物理路径的显式授权映射（`session-authorized`）。若已在当前会话安全绑定，仅在授权私有位置写入初始引导/片段，公开产物仅存安全别名（如 `vault:raw-qa`），严禁落绝对私有路径或凭据；若当前会话未提供安全绑定映射，状态严格保持为 `unbound`（待绑定），不向任何地方写入文件，不虚报已可用，不预登记。仓内规范相对路径（`private-repo`，规范路径为 `docs/raw-qa/`，文件名同纪要 `YYYY-MM-DD-<主题>.md`）无需会话授权映射，但写前必须重新核实仓库本身为私有——核验每个推送目标均经其托管平台报告为 `PRIVATE` 并把解析出的主机绑定到查询命令（不能绑定主机即视为无法核实），任一目标 `INTERNAL`/`PUBLIC`/无法查询/无远端/查询失败则不写盘、如实报告并按未给出私有存储位置处理；仓内路径须为不含 `..` 且非仓根本身（非 `.`）的 POSIX 相对路径，写入前逐项校验解析后的真实路径位于仓库根内、各级路径组件非符号链接/Junction、目标所在的 Git 顶层就是本仓根（不在 submodule 或其他嵌套 worktree 内）、该目录与每次待写入的具体文件路径（含最终文件名）均未被忽略规则覆盖（`git check-ignore` 命中即不可用）、且不在仓库对外发布的站点内容范围内（如托管平台报告 GitHub Pages 从该路径或其祖先目录发布），任一项不满足则不写盘、告知用户并按未给出位置处理；核实通过则按与 ideas 相同的先审查再落盘、脱敏与既有文件保护写入该相对路径。两种形态均严禁写入宿主绝对路径；
-   - `docs/agents/roles.md`（若未暂停）：若留存策略已明确（非 pending 待确认），用 `scripts/managed_blocks.mjs render-retention --retention-json <临时策略JSON>` 从 [references/retention-sections.md](references/retention-sections.md) 唯一正文源选择并展开对应段落，把结果作为 `__INTERVIEW_RETENTION_SECTION__` 的替换值；再用统一写入入口生成角色文件，input 仍按原契约包含规范 `retention` 与 `retentionSrc`。工具非零则暂停，不用自行拼接正文兜底；若留存策略处于 pending 状态，则不渲染 §3 亦不写入留存 input，杜绝生成假 header。
+   - `docs/agents/roles.md`（若未暂停）：留存段由 `setup_helper.mjs` 调用 `managed_blocks.mjs render-retention` 从 [references/retention-sections.md](references/retention-sections.md) 唯一正文源展开；工具非零则暂停，不自行拼接正文。留存策略处于 pending 时不渲染 §3，也不写入留存 input。
    - `docs/agents/section9-discussion-protocol.md`（§9 多 AI 讨论执行规程）：
      * **条件**：总是生成（与 AGENTS.md 同级）
      * **来源**：`templates/section9-discussion-protocol.md`（原样复制，不做变量替换）
@@ -411,7 +409,7 @@ description: >-
        - 协作区 (Section 3)：四类登记对象（本地文件/章节存在且非空、存在的目录索引入口、声明的外部 URL 不抓取、留存协作种子与私有绑定维持原有 session-auth 契约）经确认后按 5 列推荐表头（或既有兼容排版）与 POSIX 规范相对路径/章节锚点（`path#anchor`）去重追加；绝不覆盖已有旧表头与人工行；
      * **单次原子写盘 (Single Atomic Write)**：将合并后的完整文档一次性写入磁盘，写后立即读回核验；托管块 NO-OP 与 Section 3 追加完全正交（即使受管块 NO-OP，若有经确认的协作区条目，单次写入仅更新协作区内容，块外与块内字节均精确受控）；原生换行格式（CRLF 或 LF）、BOM 状态及缺失末尾换行时的单换行分隔符严格保持。
 7. **后改既有入口 (F07)**：
-   - 常驻入口（`CLAUDE.md` 或 `AGENTS.md`）：基于上述产物的真实受管/写入结果条件渲染指针行（包含直接可见的双角色门禁要求，且角色指针采用 P7 稳定文本），重新从磁盘采样 Layer 0/1 依赖状态生成最终 `header.input` 并计算 `fp`；探测文件已有主流换行符（CRLF 或 LF），在文件末尾追加或更新唯一托管块时沿用该换行符，严格保证块外字节完全不变；
+   - 常驻入口（`CLAUDE.md` 或 `AGENTS.md`）：由 `setup_helper.mjs` 按 Layer 0/1 依赖真实状态决定四行固定指针的保留或省略（同轮若经第 5.6 步写入 `docs/ARTIFACTS.md`，须按 `stage: "layer0"` → §5.6 → `stage: "resident"` 两阶段生成与执行），随后由 `managed_blocks.mjs` 以目标文件原始换行和块外字节保护写入；不再由 AI 自由撰写指针或指纹。
    - 若有既有 Hook 管理器：按既有约定追加受控调用行。
 8. **生效副作用**：
    - 执行 `git config core.hooksPath .githooks`（若使用原生受控 Hook、无冲突且非全拒绝分支）；
@@ -480,4 +478,4 @@ description: >-
 - [templates/changelog.mjs](templates/changelog.mjs)：CHANGELOG 播种（`init`）、结构校验（`check`）与发版编译（`release`）工具；判定口径唯一正文为 lazypack-discipline 仓 `docs/agents/changelog-tool.md`。
 - [templates/check_report_layers.mjs](templates/check_report_layers.mjs)：交付报告「用户体验与证据分层」段落播种（`init`）与结构校验（`check`）工具；判定口径唯一正文为 lazypack-discipline 仓 `docs/agents/report-layers.md`。
 - [scripts/doc_helper.mjs](scripts/doc_helper.mjs)：文档扫描、计划生成、迁移执行与物证校验辅助工具。
-- [scripts/setup_helper.mjs](scripts/setup_helper.mjs) 与 [references/setup-pipeline.md](references/setup-pipeline.md)：setup 管线入口（`scan`、`plan`）及其事实、回答、计划文件的格式；目前只迁入第 2 步第 4 项，其余步骤仍按本文执行。
+- [scripts/setup_helper.mjs](scripts/setup_helper.mjs) 与 [references/setup-pipeline.md](references/setup-pipeline.md)：setup 管线入口（`scan`、`readback`、`plan`、`render`、`execute`）及其事实、回答、计划文件的格式；当前已迁入第 2 步第 4、7 项与第 5 步第 5、7 项，第 5 步第 6 项登记册与 `verify` 仍按本文执行。
