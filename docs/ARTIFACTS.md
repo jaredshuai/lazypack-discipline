@@ -84,7 +84,7 @@
 | [../skills/lazypack-setup/lazypack-core.unit.json](../skills/lazypack-setup/lazypack-core.unit.json) | setup 执行辅助 | current | #111 单元契约，共六份：本文件管通用纪律产物，另五份在 presets/、recipes/ 的卡片旁。只放可判定事实，装配口径以卡片正文为准 |
 | [../skills/lazypack-setup/references/unit-matrix.md](../skills/lazypack-setup/references/unit-matrix.md) | setup 执行辅助 | current | #111 「单元 × 操作系统」验证记录表，由契约证据生成，不手改。「未验证」表示没有可公开核对的记录；不含文档迁移引擎 |
 | [../skills/lazypack-setup/scripts/setup_helper.mjs](../skills/lazypack-setup/scripts/setup_helper.mjs) | setup 执行辅助 | current | #114/#128/#113 管线入口：覆盖 Step 5.1–5.4（清单、安装、核验、基线）与 5.5/5.7/5.8/verify，离线不宣称完全回滚 |
-| [../skills/lazypack-setup/references/setup-pipeline.md](../skills/lazypack-setup/references/setup-pipeline.md) | setup 执行辅助 | current | 管线格式与用法：覆盖 facts、readback、声明式配方、actions、execute（5.1–5.8）与 verify；明确 5.6 尚未迁入 |
+| [../skills/lazypack-setup/references/setup-pipeline.md](../skills/lazypack-setup/references/setup-pipeline.md) | setup 执行辅助 | current | 管线格式与用法：覆盖 facts、readback、声明式配方、actions、execute（5.1–5.5、5.7–5.8）与 verify；明确 5.6 尚未迁入 |
 | [../scripts/test_setup_helper.mjs](../scripts/test_setup_helper.mjs) | 本仓执行辅助 | current | 管线与 5.1–5.4/verify 隔离回归：离线桩测清单、安装归因、核验、基线、权限、防伪造，不连外网 |
 | [../scripts/test_doc_retention.mjs](../scripts/test_doc_retention.mjs) | 本仓执行辅助 | current | #84 留存策略的隔离回归，含 Junction 与硬链接实际夹具；经 tests.yml 在 PR 与 main 上运行。未执行真实 setup 顺序 |
 | [../scripts/test_verify_hook_install.mjs](../scripts/test_verify_hook_install.mjs) | 本仓执行辅助 | current | #85 Hook 静态验收的隔离 Git 回归，只在临时无害夹具执行，不调用真实 Hook；经 tests.yml 三系统作业运行，末尾 CR 用例随 Git 实际读回值断言。完整 Windows 安装仍未验证 |

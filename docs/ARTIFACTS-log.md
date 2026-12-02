@@ -9,12 +9,20 @@
 
 ## 每轮记录
 
+### 2026-12-03 PR #146 首轮三路评审修复收口
+
+- 检查范围：P1–P5、P8–P11 全部 9 条；逐条核对 Factory-Droid（33 项）、Cubic（11 项）与 Codex（3 项）对 `setup_helper.mjs`、`setup-pipeline.md`、`SKILL.md`、`clean-room-install.md`、`test_setup_helper.mjs`、`test_clean_room_install.mjs`、`docs/ARTIFACTS.md` 与 `MANIFEST.json` 的审校意见，确认 `docs/DECISIONS.md` 与 `skills/lazypack-setup/references/DECISIONS.md` 零改动，本条不写任何仓外本地路径。
+- 依据版本：开工 `54c62ce`；收尾为本轮 `feat/setup-pipeline-install-baseline` 工作区；声明文件 `docs/agents/doc-pairs.md`，检查器 `node scripts/check_doc_pairs.mjs`。
+- 处理结果：已同步；`setup_helper.mjs` 修复清单与配方边界（禁止 `pyproject.toml` `newProject: true` 自动生成并在缺失时干净退出配方保留通用纪律；检测 `[tool.poetry]`/`[tool.pdm]` 与隐式 `npm` 管理器冲突；阻断暂停/排除槽位自动 `accept`；workspace 暂停时前置阻止孤立写入与装包；无源码新仓 TS 在 Phase 0 创建 `src`；`package.json` 无损修补保留大整数；`pnpm-workspace.yaml` 支持引号键与 flow YAML 暂停；跳过已声明包并支持 `install-failed:preset:install-error` 读回重跑恢复；绑定非依赖摘要 `expectedNonDepFp`/`expectedProjectHeaderFp`；`pytest --version` 核验隔离插件与 conftest；收紧 `validateExecutionMatchesPlan`、有界递归残留扫描、`RUNTIME_PREREQUISITE_FAILED` `blocking: true`、隐式保留产物覆盖防护及 `assertSafeOutput` 非文件拒绝；清除死字段并对齐单一事实源派生）；补齐 `test_clean_room_install.mjs` 核验/恢复闭环回归与 `test_setup_helper.mjs` 专项回归；同步更新 `setup-pipeline.md`、`SKILL.md`、`docs/agents/clean-room-install.md`、`docs/ARTIFACTS.md`（收敛为 `5.1–5.5、5.7–5.8` 并明确 `real-toolchains` 为 Linux 独立作业）及 `MANIFEST.json`。
+- 未覆盖范围：本地离线测试使用零外网跨平台工具桩，不连接远端 npm/PyPI；真实联网安装由 CI 仅运行于 Linux 的 `real-toolchains` 作业覆盖；Windows 本机跳过 3 项 POSIX 权限与硬链接用例；`Step 5.6`（`docs/ARTIFACTS.md`）、`Step 5.9`（三态恢复）与第 6 步完成报告渲染尚未迁入管线；未新建 worktree、未使用 Docker、未改任何仓外全局配置。
+- 未决事项：待本轮全量 6 项本地门禁校验通过并提交推送至 `feat/setup-pipeline-install-baseline` 后，在远端核验三平台 CI 与复审状态（关联 PR #146）。
+
 ### 2026-12-03 Item #97 切片 3 / #113 迁移第 5 项（Step 5.1–5.4）与退场 `assumed.slot_results`
 
 - 检查范围：P1–P5、P8–P11 全部 9 条；人工核对 `setup_helper.mjs`、`setup-pipeline.md`、`SKILL.md`、`clean-room-install.md`、`test_setup_helper.mjs`、`test_clean_room_install.mjs`、`test_execution_playbooks.mjs`、四份净室 `answers.json`、`docs/ARTIFACTS.md` 与 `MANIFEST.json` 的一致性，确认 `docs/DECISIONS.md` 与 `skills/lazypack-setup/references/DECISIONS.md` 零改动，本条不写任何仓外本地路径。
 - 依据版本：开工 `d93b1cd`；收尾为本轮 `feat/setup-pipeline-install-baseline` 工作区；声明文件 `docs/agents/doc-pairs.md`，检查器 `node scripts/check_doc_pairs.mjs`。
-- 处理结果：已同步；`setup_helper.mjs` 新增声明式 `answers.setup.preset` 支持，从随包 `presets/*.md` 与 `presets/*.unit.json` 单一事实源派生最小新仓初始化与按字段补缺（`manifest-init`/`manifest-patch`）、单次去重批量依赖安装（`dep-install`，最多重试 1 次、保留真实 `residualFiles` 且 `rollbackClaim: false`）、逐项可调用核验（`callable-check`，失败精确隔离并标 `install-failed` 且不降级既有 `existing` 槽）、只读基线检查（`baseline-check`，覆盖 Python `pytest` 退出 5 与 TS 零测试 `not-ready` 与 `wired` 解耦）及 `conditional`/`execution`（`--execution-out`/`--execution`）条件物化 Hook 写入、`postManifestFactsFp` 授权复核与防伪造校验；彻底退场四份净室夹具中的 `assumed.slot_results` 占位并移除 `buildPreset` 胶水，改由跨平台离线 `pnpm`/`uv` 工具桩驱动完整 Step 5.1–5.8 管线并补充 `no-install`、安装失败残留归因与幂等重跑零外部调用测试；同步更新 `setup-pipeline.md`、`SKILL.md`、`docs/agents/clean-room-install.md`、`docs/ARTIFACTS.md` 并重生成 `MANIFEST.json`。
-- 未覆盖范围：净室与 `test_setup_helper.mjs` 使用零外网跨平台离线工具桩，不连接远端 npm/PyPI 真实安装依赖；三平台真实工具链集成仍由独立 `test_preset_real_toolchains.mjs`（CI `real-toolchains`）覆盖，`--fast` 本地门禁按分类跳过该集成测试；第 5 步第 6 项 `docs/ARTIFACTS.md` 自动装配、第 5 步第 9 项三态恢复与第 6 步完成报告渲染尚未迁入管线；未新建 worktree、未使用 Docker、未改任何仓外全局配置。
+- 处理结果：已同步；`setup_helper.mjs` 新增声明式 `answers.setup.preset` 支持，从随包 `presets/*.md` 与 `presets/*.unit.json` 单一事实源派生最小新仓初始化与按字段补缺（`manifest-init`/`manifest-patch`）、单次去重批量依赖安装（`dep-install`，最多重试 1 次、保留真实 `residualFiles` 且 `rollbackClaim: false`）、逐项可调用核验（`callable-check`，失败精确隔离并标 `install-failed` 且不降级既有 `existing` 槽）、只读基线检查（`baseline-check`，覆盖 Python `pytest` 退出 5 与 TS 零测试 `not-ready` 与 `wired` 解耦）及 `conditional`/`execution`（`--execution-out`/`--execution`）条件物化 Hook 写入、`postManifestFactsFp` 授权复核与防伪造校验；彻底退场四份净室夹具中的 `assumed.slot_results` 占位并移除 `buildPreset` 胶水，改由跨平台离线 `pnpm`/`uv` 工具桩驱动完整 Step 5.1–5.5、5.7–5.8 管线并补充 `no-install`、安装失败残留归因与幂等重跑零外部调用测试；同步更新 `setup-pipeline.md`、`SKILL.md`、`docs/agents/clean-room-install.md`、`docs/ARTIFACTS.md` 并重生成 `MANIFEST.json`。
+- 未覆盖范围：净室与 `test_setup_helper.mjs` 使用零外网跨平台离线工具桩，不连接远端 npm/PyPI 真实安装依赖；真实工具链集成仍由独立 Linux `test_preset_real_toolchains.mjs`（CI `real-toolchains`）覆盖，`--fast` 本地门禁按分类跳过该集成测试；第 5 步第 6 项 `docs/ARTIFACTS.md` 自动装配、第 5 步第 9 项三态恢复与第 6 步完成报告渲染尚未迁入管线；未新建 worktree、未使用 Docker、未改任何仓外全局配置。
 - 未决事项：完成本轮全量 6 项本地门禁校验、提交推送并开 PR 后，待远端三系统 CI 与自动评审结果核验（关联 `#113` / `#104`）。
 
 ### 2026-12-03 Issue #135：新增 execution-playbooks 执行方法层按需配方单元

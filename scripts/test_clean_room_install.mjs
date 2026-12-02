@@ -631,6 +631,26 @@ for (const fixtureName of ['ts-new', 'py-new', 'mixed-language', 'doc-stale']) {
       assert.deepEqual(installCall[0].argv, ['add', '--dev', 'ruff', 'ty', 'pytest']);
     }
 
+    const callableCalls = presetId === 'ts-biome-vitest'
+      ? first.stubCalls.filter((call) => call.bin === 'pnpm' && call.argv[0] === 'exec' && call.argv[2] === '--version').map((call) => call.argv[1])
+      : first.stubCalls.filter((call) => call.bin === 'uv' && call.argv[0] === 'run' && call.argv[1] === '--no-sync' && call.argv[3] === '--version').map((call) => call.argv[2]);
+    const expectedCallable = presetId === 'python-uv-ruff'
+      ? ['ruff', 'ty', 'pytest']
+      : fixtureName === 'mixed-language'
+        ? ['biome']
+        : ['biome', 'tsc', 'vitest'];
+    assert.deepEqual(callableCalls, expectedCallable, `${fixtureName} 应按去重工具顺序完成可调用核验`);
+
+    const baselineCalls = presetId === 'ts-biome-vitest'
+      ? first.stubCalls.filter((call) => call.bin === 'pnpm' && call.argv[0] === 'run').map((call) => call.argv[1])
+      : first.stubCalls.filter((call) => call.bin === 'uv' && call.argv[0] === 'run' && call.argv[1] === '--no-sync' && call.argv[3] !== '--version').map((call) => call.argv.slice(2).join(' '));
+    const expectedBaseline = presetId === 'python-uv-ruff'
+      ? ['ruff format --check', 'ruff check --no-fix', 'ty check', 'pytest']
+      : fixtureName === 'mixed-language'
+        ? ['format']
+        : ['format', 'lint', 'type', 'test'];
+    assert.deepEqual(baselineCalls, expectedBaseline, `${fixtureName} 应按已采纳槽位完成只读基线检查`);
+
     // Hook 里的槽位状态、命令和出处行：既有扫描槽保留既有命令与出处，空槽由管线 Step 5.1–5.4 真实产出。
     const hookText = hookBytes.toString('utf8');
     const expectedSlots = fixtureName === 'mixed-language'
@@ -936,4 +956,21 @@ test('mixed-language 安装失败：最多重试一次后记 failed 且如实列
   );
   assert.equal(failed.result.checks.find((c) => c.id === 'managed-blocks').status, 'passed');
   assert.equal(failed.result.checks.find((c) => c.id === 'hook-static').status, 'passed');
+
+  // 失败恢复闭环（Droid #4）：以健康桩重跑完整 scan -> readback -> plan --readback -> render -> execute -> verify，确认自动恢复为 wired
+  const recovered = install(ws, 'pass-2', { stubConfig: {} });
+  assert.equal(recovered.stoppedAt, null);
+  assert.equal(recovered.provision.install.status, 'installed');
+  assert.equal(recovered.provision.install.attempts, 1);
+  assert.equal(recovered.provision.callable.biome.ok, true);
+  assertVerified(recovered, 'partial', 'existing', /未实跑/);
+  const recoveredFormat = recovered.result.slots.find((s) => s.slot === 'format');
+  assert.equal(recoveredFormat.state, 'wired');
+  assert.equal(recoveredFormat.provenance, 'wired:preset:recommended');
+  const recoveredHook = fs.readFileSync(path.join(ws.repo, '.githooks', 'pre-commit'), 'utf8');
+  assert.ok(recoveredHook.includes("FORMAT_STATUS='wired'\n"));
+  assert.ok(
+    recoveredHook.includes('format=wired:preset:recommended lint=wired:existing:pre-existing test=wired:existing:pre-existing type=wired:existing:pre-existing'),
+    '恢复重跑后 Hook 应将失败槽位升级为 wired:preset:recommended'
+  );
 });

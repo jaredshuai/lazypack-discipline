@@ -87,9 +87,9 @@ node scripts/run_tests.mjs test_clean_room_install
 | 3.D | 执行方法层按需配方 | 入口 + 预置 | 四份基础夹具未传 `recipes`（默认未启用）；专项 `execution-playbooks` 净室用例通过 `answers.setup.recipes` 走完 `plan → render → execute → verify`（含 `playbooks-static`、常驻 +0 字节与二次重跑零改动） |
 | 4 | 草案展示与整体确认 | 入口 + 未覆盖 | 调用 `setup_helper.mjs render --plan` 生成固定确认清单（含 Step 5.1–5.4 动作、条件分支预览与生效动作；第二遍验证输出空串）；无人交互确认 |
 | 5.0 | 受控迁移与文档登记 | 未覆盖 | #109 不测迁移。`doc_helper.mjs execute` 有入口 |
-| 5.1 | 最小新仓配置与清单补缺 | 入口 | `setup_helper.mjs plan/execute/verify` 执行 `manifest-init` 与按字段补缺 `manifest-patch`（保留既有字段与脚本，建单包防护 `pnpm-workspace.yaml`） |
-| 5.2 | 批量依赖安装 | 入口 | `setup_helper.mjs execute` 执行去重单次批量安装；净室通过零外网跨平台离线 `pnpm`/`uv` 工具桩覆盖正常、部分采纳去重、`no-install` 与失败残留归因；真实联网安装由 `test_preset_real_toolchains.mjs` 覆盖 |
-| 5.3 | 可调用核验 | 入口 | `setup_helper.mjs execute` 按配方去重执行 `--version` 可调用核验，与 `verify` 校验 `execution.json` 防篡改，失败仅隔离对应槽并写 `install-failed:preset:install-error` |
+| 5.1 | 最小新仓配置与清单补缺 | 入口 | `setup_helper.mjs plan/execute/verify` 执行 `manifest-init`（TS 新仓 Phase 0 创建 `src`、`pyproject.toml` 仅 `preserve`）与无损按字段补缺 `manifest-patch`（保留既有字段与大整数精度，建单包防护 `pnpm-workspace.yaml`） |
+| 5.2 | 批量依赖安装 | 入口 | `setup_helper.mjs execute` 执行去重并剔除已声明包后的单次批量安装；净室通过零外网跨平台离线 `pnpm`/`uv` 工具桩覆盖正常、部分采纳去重、`no-install` 与失败残留归因及故障重跑恢复；真实联网安装由 Linux 独立 `test_preset_real_toolchains.mjs` 覆盖 |
+| 5.3 | 可调用核验 | 入口 | `setup_helper.mjs execute` 按配方去重执行 `--version` 可调用核验（`pytest --version` 隔离插件与 conftest），与 `verify` 校验 `execution.json` 防篡改，失败仅隔离对应槽并写 `install-failed:preset:install-error` |
 | 5.4 | 基线校验 | 入口 | `setup_helper.mjs execute` 对 `wired` 槽执行只读基线检查，验证 `pytest` 退出 5 记 `failed (no tests collected)` 不降级 `wired`、`verify` 汇总 `slots[].baseline` |
 | 5.5 | Hook、`CODING_STANDARDS.md`、`RELEASE.md`、`docs/agents/roles.md` 写入 | 入口 | `setup_helper.mjs plan` 生成 `gen`/`input`/出处行/转义/槽位合并 spec，`execute --baseline` 委托 `managed_blocks.mjs write` 写盘；无标记独立文件自动 PAUSE |
 | 5.5 | 留存段落 | 入口 | `setup_helper.mjs plan` 从 `references/retention-sections.md` 派生 `retentionSrc` 并委托 `managed_blocks.mjs render-retention` 渲染 |
@@ -131,7 +131,7 @@ node scripts/run_tests.mjs test_clean_room_install
 
 ## 测试中的发现
 
-1. **槽位状态现由管线实跑得出，净室用离线桩隔离外网。** 首遍装配的槽位状态与命令不再取自夹具假定：TS 仓由 `manifest-patch` 补齐 `package.json`（含 `detectTsSourcePaths` 动态目录），并经离线桩实际驱动去重批量安装、`--version` 核验与基线命令（含 `pytest` 退出 5 与 `mixed-language` 安装失败残留归因）。真实联网依赖与工具链行为由 CI `real-toolchains` 作业 `scripts/test_preset_real_toolchains.mjs` 独立覆盖。
+1. **槽位状态现由管线实跑得出，净室用离线桩隔离外网。** 首遍装配的槽位状态与命令不再取自夹具假定：TS 仓由 `manifest-patch` 补齐 `package.json`（含 `detectTsSourcePaths` 动态目录），并经离线桩实际驱动去重批量安装、`--version` 核验与基线命令（含 `pytest` 退出 5 与 `mixed-language` 安装失败残留归因及重跑恢复 `wired:preset:recommended`）。真实联网依赖与工具链行为由 CI 仅运行于 Linux 的 `real-toolchains` 作业 `scripts/test_preset_real_toolchains.mjs` 独立覆盖，三平台（Linux / Windows / macOS）均运行离线桩净室全管线回归。
 2. **四行固定指针已由 `setup_helper.mjs` 固化。** `templates/resident-entry.md` 中的 `__ARTIFACTS_POINTER__`、`__STANDARDS_POINTER__`、`__RELEASE_POINTER__` 与 `__ROLES_POINTER__` 现已统一由 `setup_helper.mjs` 的 `RESIDENT_POINTERS` 确定性生成并按依赖真实状态省略，不再由 AI 临场撰写，消除了重跑指纹漂移。
 3. **想法池与纪要的可见性取值没有判定规则。** `references/managed-blocks.md` 规定了 `visibility` 的取值范围，`SKILL.md` 只说明了 `raw_qa` 何时取 `private-repo` 或 `private-storage`。`ideas`、`minutes` 该填 `public-repo` 还是 `private-repo` 没有写；这个值进入 `input`，填法不同会让重跑误判为输入变化。
 4. **重跑只验证了一条路径。** 测试覆盖的是输入完全不变时 `write` 返回 `noop` 且不写盘（含第二遍零次外部桩调用）。`references/managed-blocks.md` §5 的升级、漂移、冲突各分支仍由 `scripts/test_setup_helper.mjs` 补全。

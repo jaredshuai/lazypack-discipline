@@ -165,7 +165,7 @@ AI 只写 `judgments` 段，不改 `facts`，不改 `machineFp`。AI 对某条�
 
 `plan` 校验这份文件的形状，把它的摘要记入 `answersFp`、把 `origin` 带进计划；若存在 `answers.setup`，还会校验其装配输入并从中生成 `actions`，但不把 AI 自由文本当成动作。预置回答只给测试用，报告必须如实显示「回答来自预置文件」。
 
-### `answers.setup`（第 5 步第 1–5、7 项）
+### `answers.setup`（第 5 步第 1–5、7、8 项）
 
 当本轮需要执行质量门禁/纪律产物装配时，回答文件可含 `answers.setup`：
 
@@ -173,9 +173,9 @@ AI 只写 `judgments` 段，不改 `facts`，不改 `machineFp`。AI 对某条�
 |---|---|
 | `residentEntry` | 常驻入口路径，默认 `AGENTS.md`；仅限 `AGENTS.md` 或 `CLAUDE.md`（防止与 Layer 0 路径冲突或破坏指针相对路径） |
 | `retention` | 已按留存正文裁定的对象、`null`，或待答态（`{pending: true}` / `{mode: "pending"}` / `{asked: false, ...}`）；非对象或缺少必填键的残缺对象直接退出 1。待答或 `null` 时省略 `roles.md` §3 与 `retention` input，不假定 `decisions-only`；已裁定对象的 `retentionSrc` 由工具从随包 `references/retention-sections.md` 派生 |
-| `preset` | 未采纳配方时为 `null`（若存在既有命令槽则仍生成无出处行的 Hook，否则不生成 Hook spec）。支持两种模式：① **声明式（Step 5.1–5.4 推荐）**：`{ mode: "declarative", id, newProject?, installPolicy?, testBaseline?, slots }`，其中 `id` 仅限 `python-uv-ruff` / `ts-biome-vitest`（从随包 `presets/<id>.md` 与 `presets/<id>.unit.json` 单一事实源加载），`slots` 四键取 `"accept"` / `"decline"` / `"n/a"`，`installPolicy` 默认 `"run"`（显式跳过安装可设 `"no-install"`），`testBaseline` 默认 `"run"`（未知副作用不授权测试基线时可设 `"not-run"`）；② **已解析模式（兼容既有调用方）**：`{ id, version, presetSrc?, slots }`，四槽直接给 `state/command/provenance` |
+| `preset` | 未采纳配方时为 `null`（若存在既有命令槽则仍生成无出处行的 Hook，否则不生成 Hook spec）。支持两种模式：① **声明式（Step 5.1–5.4 推荐）**：`{ mode?: "declarative", id, newProject?, installPolicy?, testBaseline?, slots }`（显式传 `mode` 时须与 `slots` 形态一致），其中 `id` 仅限 `python-uv-ruff` / `ts-biome-vitest`（从随包 `presets/<id>.md` 与 `presets/<id>.unit.json` 单一事实源加载），`slots` 四键取 `"accept"` / `"decline"` / `"n/a"`，`installPolicy` 默认 `"run"`（显式跳过安装可设 `"no-install"`），`testBaseline` 默认 `"not-run"`（需明确授权运行测试基线时可设 `"run"`）；`python-uv-ruff` 不支持 `newProject: true`（缺失 `pyproject.toml` 时退出配方保留通用纪律），TS 可设 `newProject: true`（空仓自动创建 `src`），`cli_bin` / `mcp_server` 暂不支持自动生成（设非 `false` 值报错并交由手工按配方 §5.3–5.4 装配）；② **已解析模式（兼容既有调用方）**：`{ mode?: "resolved", id, version, presetSrc?, slots }`，四槽直接给 `state/command/provenance` |
 | `hookManager` | 可选，`native`（默认）、`existing-manager`、`paused` 或 `none`；非 `native` 时不生成 `.githooks/pre-commit` 动作，保留既有管理器或暂停现状 |
-| `stage` | 可选，`all`（默认）、`layer0`（只生成清单/安装/基线、Layer 0 与种子动作）或 `resident`（只读取当前磁盘依赖状态并生成常驻入口动作） |
+| `stage` | 可选，`all`（默认）、`layer0`（只生成清单/安装/基线、Layer 0、种子与 `pre-commit` 对应生效动作 `git-config-set`/`chmod-exec`）或 `resident`（只读取当前磁盘依赖状态并生成常驻入口动作） |
 | `recipes` | 可选按需配方 ID 数组（当前支持 `["execution-playbooks"]`）；按契约生成非受管独占 `seed-copy-if-absent` 动作，常驻入口增量 +0 字节 |
 
 回答文件仍放目标仓之外；`setup` 只描述已确认的输入，不是可由 AI 自由扩展的动作清单。
@@ -192,7 +192,7 @@ AI 只写 `judgments` 段，不改 `facts`，不改 `machineFp`。AI 对某条�
 | `answersFp` | 回答文件整体的摘要 |
 | `answersOrigin` | 从回答文件带过来的 `origin` |
 | `docPlanFp` | 文档迁移计划的 `planFp`；目前恒为 `null`。文档迁移仍走 `doc_helper.mjs`，两份计划并列不合并 |
-| `covers` | 本计划覆盖的类别，固定顺序：`gate-slots` → `manifest` → `dep-install` → `callable-check` → `baseline-check` → `managed-blocks` → `seeds` → `hook-activation`（各段仅在计划含对应动作时出现） |
+| `covers` | 本计划覆盖的类别，固定顺序：`gate-slots`（始终包含）→ `manifest` → `dep-install` → `callable-check` → `baseline-check` → `managed-blocks` → `seeds` → `hook-activation`（`gate-slots` 之后的各段仅在计划含对应动作时出现） |
 | `readbackFp` | 读回文件的 `machineFp`；没传 `--readback` 时为 `null` |
 | `hooks` | 受管 Hook 状态事实的摘要 `[{from, path, state, preset|presets}]`；没传读回文件时为空数组 |
 | `slots` | 四个门禁槽各自的决定，顺序 `format`、`lint`、`type`、`test` |
@@ -211,11 +211,11 @@ AI 只写 `judgments` 段，不改 `facts`，不改 `machineFp`。AI 对某条�
 
 | 动作 | 额外字段与语义 |
 |---|---|
-| `manifest-init` | 新仓最小文件初始化或既有多协议文件原位保护；路径仅限白名单 `package.json`、`pnpm-workspace.yaml`、`tsconfig.json`、`tsconfig.build.json`、`pyproject.toml`（需匹配 `format` 与 `contentSha256`）。检测到 `yarn.lock`/`package-lock.json`/`bun.lock*`/`poetry.lock`/`pdm.lock`/`Pipfile` 或非目标包管理器字段时以 `MANIFEST_MANAGER_CONFLICT` 停下；新建独占写入（`wx`），不覆盖既有文件 |
-| `manifest-patch` | 仅对已有 `package.json`（只增缺失的 `packageManager` 与白名单门禁 `scripts`）或 `pnpm-workspace.yaml`（只增 `verifyDepsBeforeRun: error`）按字段补缺；绝不覆盖既有用户字段与脚本。执行前核对写前 sha256 与硬链接数 `1` |
-| `dep-install` | 唯一按配方去重后的单次批量安装命令（`uv add --dev` 或 `pnpm add -D <基线版本列表>`）；每份计划至多一条，`retries` 仅限 `0` 或 `1`（网络/离线失败最多重试 1 次）。`installPolicy: "no-install"` 时记 `effect: "skip"` 零执行；`installPolicy: "run"` 失败时前后对比仓内依赖产物写出真实 `residualFiles` 且固定 `rollbackClaim: false`、`partialWritePossible: true`——**绝不宣称自动完全回滚或完全未写入**，随后继续 fail-forward 将对应新增接入槽写为 `install-failed:preset:install-error` |
-| `callable-check` | 按配方 `callableSpec` 对去重工具执行 `--version` 核验（`uv run --no-sync <tool> --version` 或 `pnpm exec <tool> --version`），`path` 固定 `.`、`expectExit: 0`。若同轮 `dep-install`（`policy: "run"`）已失败则直接判 `install-failed`，不将残余或仓外同名命令当作 `wired`；失败仅隔离影响 `decides` 所列槽，既有 `existing` 槽绝不降级 |
-| `baseline-check` | 对 `wired` 槽分派只读基线命令（`ruff format --check`、`ruff check --no-fix`、`ty check`、`pytest` 或 `pnpm run <slot>`），`testBaseline: "not-run"` 时标 `effect: "skip"`。Python `pytest` 退出 5 记 `failed (no tests collected)`，TS 零测试记 `failed (ExitCode 1: no test files found)` 与补充 `summaryTag: "not-ready"`（绝不写入 Hook 状态）；基线检查失败如实记录但**不阻断核验也不将已接线槽改回 `install-failed`** |
+| `manifest-init` | 新仓最小文件初始化或既有清单文件原位保护；`effect: "create"` 仅限白名单 `package.json`、`pnpm-workspace.yaml`、`tsconfig.json`、`tsconfig.build.json`（均需匹配 `format`、`contentSha256` 及配方结构白名单，`package.json` 另附 `expectedNonDepFp`）；`pyproject.toml` 仅允许 `effect: "preserve"` 并附 `expectedProjectHeaderFp`（缺失时退出 `python-uv-ruff` 配方并记录 `paused`）。检测到 `yarn.lock`/`package-lock.json`/`bun.lock*`/`poetry.lock`/`pdm.lock`/`Pipfile`、`[tool.poetry]`/`[tool.pdm]`、带既有脚本却无 `packageManager`/`pnpm-lock.yaml` 的隐式管理器，或非目标包管理器字段时以 `MANIFEST_MANAGER_CONFLICT` 停下；新建独占写入（`wx`），不覆盖既有文件 |
+| `manifest-patch` | 仅对已有 `package.json`（只增缺失的 `packageManager` 与白名单门禁 `scripts`，不覆写既有字段与脚本；冲突脚本报 `MANIFEST_CONFLICT`；无损文本修补保留大整数精度与格式并附 `expectedNonDepFp`）或 `pnpm-workspace.yaml`（只增 `verifyDepsBeforeRun: error`；`packages:` / flow YAML / `---` / 多键等非安全形态自动进 `paused` 并阻断孤立写盘与安装）按字段补缺；执行前核对写前 sha256 与硬链接数 `1` |
+| `dep-install` | 唯一按配方去重并剔除已声明包（`dependencies`/`devDependencies`/`[project]`/`[dependency-groups]`）后的单次批量安装命令（`uv add --dev` 或 `pnpm add -D <基线版本列表>`）；每份计划至多一条（全部需求包已声明时省略），`retries` 仅限 `0` 或 `1`（网络/离线失败最多重试 1 次）。`installPolicy: "no-install"` 时记 `effect: "skip"` 零执行；`installPolicy: "run"` 失败时前后对比仓内依赖产物（受控有界递归扫描并在目录截断时标 `residualScanIncomplete: true`）写出真实 `residualFiles` 且固定 `rollbackClaim: false`、`partialWritePossible: true`——**绝不宣称自动完全回滚或完全未写入**，随后继续 fail-forward 将对应新增接入槽写为 `install-failed:preset:install-error` |
+| `callable-check` | 按配方 `callableSpec` 对去重工具执行 `--version` 核验（`uv run --no-sync <tool> --version` 或 `pnpm exec <tool> --version`，其中 `pytest --version` 隔离插件与 conftest 自动加载），`path` 固定 `.`、`expectExit: 0`。若同轮 `dep-install`（`policy: "run"`）已失败则直接判 `install-failed`，不将残余或仓外同名命令当作 `wired`；失败仅隔离影响 `decides` 所列槽，既有 `existing` 槽绝不降级 |
+| `baseline-check` | 对 `wired` 槽分派只读基线命令（从配方单源派生的 `uv run --no-sync ...` 或 `pnpm run <slot>`），`testBaseline: "not-run"` 时标 `effect: "skip"`。Python `pytest` 退出 5 记 `failed (no tests collected)`，TS 零测试仅在退出码为 `1` 且输出 `no test files found` 时记 `failed (ExitCode 1: no test files found)` 与补充 `summaryTag: "not-ready"`（绝不写入 Hook 状态）；基线检查失败如实记录但**不阻断核验也不将已接线槽改回 `install-failed`** |
 | `managed-block-write` | `block`（白名单限定对应路径）、完整 `template` 与 `replacements`；所有托管块 `input` 共享解析后的 `commands`，`replacements` 包含确定性 `__GEN__`、`__INPUT__`、Hook 出处/命令/状态或四行固定指针文字（带 `conditional` 时在 `execute` 内按 `resolvedSlots` 物化 `__INPUT__`、`__PRESET_PROVENANCE_LINE__` 与各槽命令/状态） |
 | `seed-copy-if-absent` | `source` 为包内 `templates/` 白名单路径或**本计划 `recipes` 明确启用**的按需配方 `assets/<recipe>/` 源路径及 `sourceSha256`；目标存在时只保留，不存在时校验无符号链接后独占创建 |
 | `directory-create-if-absent` | 规划与执行前核验路径安全且非已有文件/符号链接；目录存在时只保留，不覆盖内容 |
@@ -308,18 +308,18 @@ AI 只写 `judgments` 段，不改 `facts`，不改 `machineFp`。AI 对某条�
 
 - **`--baseline` 必须是 `execute` 用过的那一份。** 工具先核对基线里的原始快照（`exists`、`originalSha256`，`write` 从不改这两项）与计划的写前 `targetBaseline` 逐路径一致，不一致退出 1 且不出结果文件；`managed_blocks.mjs verify` 再用基线里的原始块外字节与写后预期哈希核对盘面。写后另取的快照、别的计划的基线都过不了，这就是「保留写前基线以防自证」。
 - **`hook-static` 的模式**由写前基线决定：基线里 Hook 原本不存在（本轮新建）用 `new`，否则 `existing`；没有基线时按计划里 Hook 写入动作的 `effect`（`create` 为 `new`）。`verify_hook_install.mjs` 本身不改：读原始字节查 shebang、CR、唯一完整起止标记与正文 `fp`、路径安全，非 Windows 查当前用户执行位，并以 `git config --null` 读实际生效的 Hook 路由。Windows 没有可执行位，`executableBit` 记 `skipped-windows`。
-- **`hook-runtime` 的触发与安全前置**按计划与基线判断：Hook 写入动作的 `effect` 不是 `noop`、本轮新建 Hook、`git-config-set` 不是 `noop`，或 `chmod-exec` 不是 `noop`。不满足时不跑（`触发条件不满足`），且不影响 unchanged 计划的 `noop`；满足但没带 `authorized` 时不跑并记 `partial`。带授权后仍先要求未处于 `degraded`（`dep-install`/`callable-check` 未通过时记 `RUNTIME_PREREQUISITE_FAILED` 拒绝实跑）、`managed-blocks` 与 `hook-static` 通过，重扫既有命令与 `postManifestFactsFp ?? factsFp` 一致，并读取有效 `hook.pre-commit.command` 列表；静态失败、命令定义漂移、额外 configured hooks 或路由漂移都记 `ran: false` 并禁止 Git 实跑。实跑时两路输出合并后只匹配模板真实的 Running、passed/failed、reuse、skip、block 及 fail-closed 记录（每槽最多 20 行），任意 `[lazypack] <slot>:` 前缀不算证据。退出码非 0 且有真实证据时 `invocation: verified`、`gate: failed`；Git 本身失败且没有真实证据时 `invocation`、`gate` 都是 `unverified`，并保留 stderr/stdout 诊断，不能写成门禁失败。退出 0 但四槽证据不全时两者都是 `unverified`，`outcome` 为 `partial`。超过 10 分钟未结束按失败记（`timedOut: true`）。CLI 摘要按各 check 的 `status` 分别统计通过、失败、未验证与未运行。
+- **`hook-runtime` 的触发与安全前置**按计划与基线判断：Hook 写入动作的 `effect` 不是 `noop`、本轮新建 Hook、`git-config-set` 不是 `noop`，或 `chmod-exec` 不是 `noop`。不满足时不跑（`触发条件不满足`），且不影响 unchanged 计划的 `noop`；满足但没带 `authorized` 时不跑并记 `partial`。带授权后仍先直接基于受验 `execution` 核验前置依赖安装与全部 `callable-check` 均通过（缺失 `execution` 或 `install`/`callable` 未通过时均以 `blocking: true` 记 `RUNTIME_PREREQUISITE_FAILED` 拒绝实跑）、`managed-blocks` 与 `hook-static` 通过（未通过时同样以 `blocking: true` 阻断）、重扫既有命令与 `postManifestFactsFp ?? factsFp` 一致，并读取有效 `hook.pre-commit.command` 列表；静态失败、命令定义漂移、额外 configured hooks 或路由漂移都记 `ran: false` 且 `blocking: true` 并禁止 Git 实跑。实跑时两路输出合并后只匹配模板真实的 Running、passed/failed、reuse、skip、block 及 fail-closed 记录（每槽最多 20 行），任意 `[lazypack] <slot>:` 前缀不算证据。退出码非 0 且有真实证据时 `invocation: verified`、`gate: failed`；Git 本身失败且没有真实证据时 `invocation`、`gate` 都是 `unverified`，并保留 stderr/stdout 诊断，不能写成门禁失败。退出 0 但四槽证据不全时两者都是 `unverified`，`outcome` 为 `partial`。超过 10 分钟未结束按失败记（`timedOut: true`）。CLI 摘要按各 check 的 `status` 分别统计通过、失败、未验证与未运行。
 - **`slots[].runtime`**：实跑过是 `{ran: true, reached, lines}`；没实跑是 `{ran: false, reached: null, lines: []}`。
 
 ### `actions[].status`
 
 | 动作 | 通过时的 `status` | 不通过的 `status` |
 |---|---|---|
-| `manifest-init` | `created`（匹配 `contentSha256`；同轮 `dep-install` 写入该文件时放宽核验必需头字段/脚本键）或 `preserved` | `absent`、`mismatch` |
-| `manifest-patch` | `patched`（匹配 `expectedSha256`；同轮 `dep-install` 修改同一清单时核对 `packageManager` 与已补齐 `scripts.*` 键逐字存在）或 `noop` | `absent`、`mismatch` |
+| `manifest-init` | `created`（匹配 `contentSha256`；同轮 `dep-install` 写入 `package.json` 时核对 `expectedNonDepFp` 保护全部非依赖字段）或 `preserved`（按写前 `sha256` 校验不变；`pyproject.toml` 经同轮 `uv add --dev` 修改时核对 `expectedProjectHeaderFp`） | `absent`、`mismatch` |
+| `manifest-patch` | `patched`（匹配 `expectedSha256`；同轮 `dep-install` 修改同一 `package.json` 时核对 `expectedNonDepFp` 保护全部非依赖字段）或 `noop`（按写前 `sha256` 校验不变；同轮 `dep-install` 运行时核对 `expectedNonDepFp`） | `absent`、`mismatch` |
 | `dep-install` | `installed`（`policy: "run"` 退出 0）或 `skipped`（`policy: "no-install"`） | `failed`（附真实 `residualFiles` 与 `rollbackClaim: false`、`partialWritePossible: true`）或 `not-executed` |
 | `callable-check` | `wired`（退出 0 且前序安装未失败） | `install-failed` 或 `not-executed` |
-| `baseline-check` | 已运行的真实结果 `passed` / `failed` / `failed (no tests collected)` / `failed (ExitCode 1: no test files found)`（不因门禁自身失败而阻断），或经授权/因工具未就绪的合法 `not-run` | 未运行且非预期跳过 `not-run`、`not-executed`，或超时/启动失败导致无退出码 |
+| `baseline-check` | 已运行的真实结果 `passed` / `failed` / `failed (no tests collected)` / `failed (ExitCode 1: no test files found)`（不因门禁自身失败而阻断），或因 `effect: "skip"` / 工具未就绪跳过的合法 `not-run` | 未运行且非预期跳过 `not-run`、`not-executed`，或超时/启动失败导致无退出码 |
 | `managed-block-write` | `applied`：块内容与按执行记录物化后的计划一致，块外字节与写前基线一致 | `mismatch` |
 | `seed-copy-if-absent` | `present`；`effect: create` 时必须仍与包内源逐字节相同，`preserve` 允许本地修改（`evidence.matchesSource` 如实记录） | `absent`；本轮新建后内容漂移为 `mismatch` |
 | `directory-create-if-absent`、`changelog-init-if-absent` | `present` | `absent` |

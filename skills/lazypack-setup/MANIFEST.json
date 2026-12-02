@@ -3,7 +3,7 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "284bf1445b19855eb76137d555e56516fbfeebca39550f4c74bbdfeda818009d"
+      "sha256": "f5f14adb221de1dbb4cf346625ff631b029ae2eb18fd097ebb082520f2099d52"
     },
     {
       "path": "assets/execution-playbooks/.agents/playbooks/autonomous-run.md",
@@ -343,7 +343,7 @@
     },
     {
       "path": "references/setup-pipeline.md",
-      "sha256": "517da38664d619a82c211776b25e3173df9e8960228cc3d599f5cd2f333b9b0f"
+      "sha256": "f30bb619f038e01bdb18d6c5b8486b64953d3e1742cb2ed033c82bad00f1638c"
     },
     {
       "path": "references/unit-matrix.md",
@@ -383,7 +383,7 @@
     },
     {
       "path": "scripts/setup_helper.mjs",
-      "sha256": "dbf88920f4cdc3058a4e61dfc87804afdeeaba28e9f31cd957448810edfac6ab"
+      "sha256": "d031f01544695648bce6654d83879510158c1a31c82818525723e791d906f53f"
     },
     {
       "path": "scripts/unit_contracts.mjs",
