@@ -13,9 +13,9 @@
 
 - 检查范围：P1–P5、P8–P11 全部 9 条；人工核对 `execution-playbooks` 的 L0–L4 分层边界、17 项随包资产、`check_playbooks.mjs` 静态校验及 `AGENTS.md` +0 字节增量，确认未修改 `docs/DECISIONS.md` 与 `skills/lazypack-setup/references/DECISIONS.md`，本条不写仓外本地路径。
 - 依据版本：开工 `2a95b6e`；收尾为本轮 `feat/recipe-execution-playbooks-135` 工作区；声明文件 `docs/agents/doc-pairs.md`，检查器 `node scripts/check_doc_pairs.mjs`。
-- 处理结果：已同步；新增 `skills/lazypack-setup/recipes/execution-playbooks.md`、`execution-playbooks.unit.json`（`evidence: []`）与 `assets/execution-playbooks/` 17 项资产（含双 MIT 许可 `NOTICE.md`、10 份 Playbook、24 条按需原则叶单文件、`subagent-contract.md`、`engine-tool-map.md`、`verify-app-template` 与 Node 标准库 `check_playbooks.mjs`），并最小扩展 `setup_helper.mjs`、`setup-pipeline.md`、`SKILL.md` 3.D、`clean-room-install.md`、`test_clean_room_install.mjs`、`test_execution_playbooks.mjs` 及 `docs/ARTIFACTS.md` 登记项；已重生成 `references/unit-matrix.md` 与 `MANIFEST.json` 并通过单元契约与包清单检查。
-- 未覆盖范围：跨宿主长会话接续、`verify-<app>` 真实外部业务仓实跑与实际 tokenizer 开销目前均为未验证（已在配方卡 §8 与契约空 `evidence` 如实标明）；本机未跑需夹具依赖与网络的三个集成测试，亦未建新 worktree、未使用 Docker、未改任何用户级全局 Skill 目录。
-- 未决事项：需在全部编辑结束后执行全量本地门禁（`run_tests.mjs --fast`、文档关系、包检查与 diff 检查），提交推送后在 PR 中核验三系统 CI 与自动评审意见。
+- 处理结果：已同步；新增 `skills/lazypack-setup/recipes/execution-playbooks.md`、`execution-playbooks.unit.json`（`evidence: []`）与 `assets/execution-playbooks/` 17 项资产，最小扩展 `setup_helper.mjs`、`setup-pipeline.md`、`SKILL.md` 3.D、`clean-room-install.md`、`test_clean_room_install.mjs`、`test_execution_playbooks.mjs` 及 `docs/ARTIFACTS.md` 并重生成 `references/unit-matrix.md` 与 `MANIFEST.json`，且已一次修清 PR #145 首轮 Cubic 19 条评审意见（含 `pause-safely`/`session-pickup`/`opening-a-pr`/`verify-app-template`/`engine-tool-map` 文档与规则、配方卡与洁净安装说明、`check_playbooks.mjs` 引号模型/符号链接/尖括号空格断链校验、`setup_helper.mjs` 绑定 `plan.recipes` 防偷渡未选配方种子，以及对应回归测试）。全量本地门禁已实跑通过：`node scripts/run_tests.mjs --fast` 为 19 passed、0 failed、3 skipped（含 `test_execution_playbooks.mjs` 25/25 与 `test_clean_room_install.mjs` 7/7），`check_doc_pairs.mjs` 为 9/9 PASS，包清单六项、单元契约、`DECISIONS.md` 零改动与 `git diff --check` 均通过。
+- 未覆盖范围：跨宿主长会话接续、`verify-<app>` 真实外部业务仓实跑与实际 tokenizer 开销目前均为未验证（已在配方卡 §8 与契约空 `evidence` 如实标明）；本机未跑按分类跳过的三个需夹具依赖与网络集成测试，亦未建新 worktree、未使用 Docker、未改任何用户级全局 Skill 目录。
+- 未决事项：提交推送到 PR #145 后，在远端核验三平台 CI 与 Cubic 自动复审跟进结果。
 
 ### 2026-12-03 PR #144 首轮评审修复收尾
 

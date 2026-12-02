@@ -18,7 +18,7 @@
 | 运行本地门禁与脚本 | `Bash` | `Shell` | `shell` | `run_command` |
 | 派生有界子任务 | `Agent` / `Task` | 子代理派发工具 | 子代理 / 协调派工原语 | `invoke_subagent` 或 `orca orchestration worker-start` |
 | 子代理禁止的人工弹窗 | `AskUserQuestion`（子代理禁用） | 人工交互确认框（子代理禁用） | 人工确认提示（子代理禁用） | `ask_question`（子代理禁用） |
-| 子代理向上报阻与交接 | 返回结构化结果给主会话 | 回传父代理结构化报告 | 返回协调者最终汇总 | `orca orchestration ask` / `send --type escalation` / `worker_done` |
+| 子代理上报阻塞与交接 | 返回结构化结果给主会话 | 回传父代理结构化报告 | 返回协调者最终汇总 | `orca orchestration ask` / `send --type escalation` / `worker_done` |
 | 定时/唤醒自动化原语 | 宿主定时或外部 CI 触发 | 宿主内置后台任务/触发器 | 外部 CI / 编排任务调度 | `schedule` 工具或协调者唤醒机制 |
 | 独立/异构代码评审 | 继承宿主默认评审或外部 PR Bot | 宿主默认独立会话或 PR Bot | 独立 `code-review` 会话或 PR Bot | 独立 `self` 会话 / 仓库既有 PR 审查工作流 |
 
@@ -42,8 +42,8 @@
 
 | 操作 | GitHub（`github.com`） | 企业 GitLab / 自建 GitLab |
 |---|---|---|
-| 判定方式 | `git remote get-url origin` 指向 GitHub 主机 | `git remote get-url origin` 指向 GitLab 主机 |
-| 创建评审请求 | `gh pr create` | `glab mr create` 或 `git push -o merge_request.create ...` |
+| 判定方式 | `git remote get-url --push --all origin` 指向 GitHub 主机 | `git remote get-url --push --all origin` 指向 GitLab 主机 |
+| 创建评审请求 | `gh pr create` | `glab mr create` 或 `git push -o merge_request.create -o merge_request.title=... -o merge_request.description=...` |
 | 查看状态与 CI（只读） | `gh pr view` / `gh pr checks` | `glab mr view` / `glab ci status` |
 | 读取与回复评审线程 | `gh api` / `gh pr comment` | `glab mr note` / GitLab API |
 | 合并与自动合并策略 | **严禁执行**（须维护者/协调者显式授权或锁 SHA） | **严禁执行**（须维护者/协调者显式授权或锁 SHA） |

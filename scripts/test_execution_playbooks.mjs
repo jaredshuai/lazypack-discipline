@@ -51,6 +51,20 @@ function run(command, args, { cwd, expect } = {}) {
   return { status: proc.status, stdout: proc.stdout, stderr: proc.stderr, out: `${proc.stdout}${proc.stderr}` };
 }
 
+function resignPlan(plan) {
+  const { planFp: _oldFp, ...withoutFp } = plan;
+  const canonical = (v) =>
+    Array.isArray(v)
+      ? `[${v.map(canonical).join(',')}]`
+      : v !== null && typeof v === 'object'
+        ? `{${Object.keys(v).sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b))).map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(',')}}`
+        : JSON.stringify(v);
+  return {
+    ...withoutFp,
+    planFp: crypto.createHash('sha256').update(Buffer.from(canonical(withoutFp), 'utf8')).digest('hex')
+  };
+}
+
 function makeTargetRepoFromUnit(t) {
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'lazypack-playbooks-target-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -170,6 +184,7 @@ test('bundled execution-playbooks assets contain all required files and pass sta
 
   const verifyTemplate = fs.readFileSync(path.join(ASSETS_SRC, '.agents', 'skills', 'verify-app-template', 'SKILL.md'), 'utf8');
   assert.match(verifyTemplate, /disable-model-invocation:\s*true/);
+  assert.match(verifyTemplate, /3\.\s*\*\*创建项目本地技能目录\*\*[\s\S]*disable-model-invocation:\s*true/);
   assert.match(verifyTemplate, /Existing harnesses first/);
   assert.match(verifyTemplate, /Never weaken the journey/);
   assert.match(verifyTemplate, /交付前未真实运行过只是草稿/);
@@ -186,9 +201,16 @@ test('bundled execution-playbooks assets contain all required files and pass sta
 
 test('installed target repository executes unit.verify commands with expected exit codes (0 and 1)', (t) => {
   const { root, unit } = makeTargetRepoFromUnit(t);
+  const realRoot = fs.realpathSync(root);
   for (const v of unit.verify) {
+    assert.equal(typeof v.cwd, 'string');
+    assert.notEqual(v.cwd.trim(), '');
+    const verifyCwd = v.cwd === 'target-root' ? root : path.resolve(root, ...v.cwd.split('/'));
+    assert.ok(fs.statSync(verifyCwd).isDirectory(), `verify cwd 不是目录：${v.cwd}`);
+    const realCwd = fs.realpathSync(verifyCwd);
+    assert.ok(realCwd === realRoot || realCwd.startsWith(realRoot + path.sep), `verify cwd 越界：${v.cwd}`);
     const [cmd, ...args] = v.command.split(' ');
-    const proc = run(cmd === 'node' ? process.execPath : cmd, args, { cwd: root });
+    const proc = run(cmd === 'node' ? process.execPath : cmd, args, { cwd: verifyCwd });
     assert.equal(proc.status, v.expect_exit, `${v.command} 预期退出 ${v.expect_exit}，实际 ${proc.status}\n${proc.out}`);
   }
 });
@@ -291,6 +313,59 @@ test('expected failures: missing extends, cycle, broken links/anchors, missing f
       code: 'FORBIDDEN_DIRECTIVE'
     },
     {
+      name: 'forbidden quoted vendor model in frontmatter exits non-zero',
+      mutate(root) {
+        const p = path.join(root, '.agents', 'playbooks', 'autonomous-run.md');
+        fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replace('when: ', 'model: "claude-opus-4"\nwhen: '));
+      },
+      code: 'FORBIDDEN_DIRECTIVE'
+    },
+    {
+      name: 'broken angle-bracket link with spaces exits non-zero without false positive on external angle links',
+      mutate(root) {
+        const p = path.join(root, '.agents', 'playbooks', 'feature.md');
+        fs.appendFileSync(p, '\n见 [外链](<https://example.com>) 与 [空格断链](<./does not exist.md>)。\n');
+      },
+      code: 'LINK_TARGET_MISSING',
+      assertResult(parsed) {
+        const linkErrors = parsed.errors.filter((e) => e.code === 'LINK_TARGET_MISSING');
+        assert.equal(linkErrors.length, 1);
+        assert.match(linkErrors[0].message, /does not exist\.md/);
+      }
+    },
+    {
+      name: 'symlinked playbook directory (or junction on Windows) exits non-zero',
+      mutate(root, t2) {
+        const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'lazypack-playbooks-outside-'));
+        t2.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+        fs.symlinkSync(
+          outside,
+          path.join(root, '.agents', 'playbooks', 'evil-link'),
+          process.platform === 'win32' ? 'junction' : 'dir'
+        );
+      },
+      code: 'SYMLINK_NOT_ALLOWED'
+    },
+    {
+      name: 'symlinked markdown file in playbooks exits non-zero',
+      mutate(root, t2) {
+        const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'lazypack-playbooks-outside-file-'));
+        t2.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+        const victim = path.join(outside, 'evil.md');
+        fs.writeFileSync(victim, '---\nname: evil\ndescription: x\nwhen: x\n---\n\n# Evil\n', 'utf8');
+        try {
+          fs.symlinkSync(victim, path.join(root, '.agents', 'playbooks', 'evil.md'), 'file');
+        } catch (err) {
+          if (err.code === 'EPERM' || err.code === 'EACCES') {
+            t2.skip('当前宿主不允许创建文件符号链接');
+            return false;
+          }
+          throw err;
+        }
+      },
+      code: 'SYMLINK_NOT_ALLOWED'
+    },
+    {
       name: 'forbidden SessionStart hook registration exits non-zero',
       mutate(root) {
         fs.appendFileSync(path.join(root, '.agents', 'playbooks', 'autonomous-run.md'), '\n"SessionStart": []\n');
@@ -302,12 +377,13 @@ test('expected failures: missing extends, cycle, broken links/anchors, missing f
   for (const tc of cases) {
     await t.test(tc.name, (t2) => {
       const { root } = makeTargetRepoFromUnit(t2);
-      tc.mutate(root);
+      if (tc.mutate(root, t2) === false) return;
       const r = run(process.execPath, [path.join(root, 'scripts', 'check_playbooks.mjs'), '--root', root, '--json'], { cwd: root });
       assert.equal(r.status, 1, `预期退出 1，实际 ${r.status}\n${r.out}`);
       const parsed = JSON.parse(r.stdout);
       assert.equal(parsed.ok, false);
       assert.ok(parsed.errors.some((e) => e.code === tc.code), `应含错误码 ${tc.code}，实际：${JSON.stringify(parsed.errors)}`);
+      tc.assertResult?.(parsed);
     });
   }
 });
@@ -332,6 +408,8 @@ test('setup_helper with execution-playbooks keeps resident AGENTS.md +0 bytes, p
 
   assert.equal(passWithout.verify.status, 0, passWithout.verify.out);
   assert.equal(passWith.verify.status, 0, passWith.verify.out);
+  assert.match(passWith.render.stdout, /按需配方：execution-playbooks/);
+  assert.doesNotMatch(passWithout.render.stdout, /按需配方：/);
 
   // 常驻 AGENTS.md 受管块及整文件字节数增量严格为 +0 字节
   const agentsWithout = fs.readFileSync(path.join(wsWithout.repo, 'AGENTS.md'));
@@ -406,27 +484,81 @@ test('setup_helper with execution-playbooks keeps resident AGENTS.md +0 bytes, p
     assert.equal(badPlan.status, 1);
     assert.match(badPlan.out, /answers\.answers\.setup\.recipes\[0\] 不支持/);
 
-    // 伪造 seed-copy-if-absent 目标路径（在合法计划中改掉 target path 并试跑 render/execute）
+    // 伪造 seed-copy-if-absent 目标路径（在合法计划中改掉 target path 并试跑 render 与 execute）
     const wsForge = makePipelineWorkspace(t2, { withRecipe: true });
     const passOk = runSetupPass(wsForge, 'pass-1');
     const forgedPlan = JSON.parse(fs.readFileSync(passOk.planPath, 'utf8'));
     const idx = forgedPlan.actions.findIndex((a) => a.source === 'assets/execution-playbooks/scripts/check_playbooks.mjs');
     assert.ok(idx >= 0);
     forgedPlan.actions[idx] = { ...forgedPlan.actions[idx], path: '.githooks/evil.mjs' };
-    const { planFp: _oldFp, ...withoutFp } = forgedPlan;
-    const canonical = (v) =>
-      Array.isArray(v)
-        ? `[${v.map(canonical).join(',')}]`
-        : v !== null && typeof v === 'object'
-          ? `{${Object.keys(v).sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b))).map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(',')}}`
-          : JSON.stringify(v);
-    forgedPlan.planFp = crypto.createHash('sha256').update(Buffer.from(canonical(withoutFp), 'utf8')).digest('hex');
+    const signedForged = resignPlan(forgedPlan);
     const forgedPath = path.join(wsForge.artifacts, 'forged-plan.json');
-    fs.writeFileSync(forgedPath, JSON.stringify(forgedPlan), 'utf8');
+    fs.writeFileSync(forgedPath, JSON.stringify(signedForged), 'utf8');
     const badRender = run(process.execPath, [path.join(wsForge.skill, 'scripts', 'setup_helper.mjs'), 'render', '--plan', forgedPath], {
       cwd: wsForge.repo
     });
     assert.equal(badRender.status, 1);
     assert.match(badRender.out, /PLAN_ACTION_UNAUTHORIZED/);
+    const badExec = run(
+      process.execPath,
+      [
+        path.join(wsForge.skill, 'scripts', 'setup_helper.mjs'),
+        'execute',
+        '--cwd',
+        wsForge.repo,
+        '--plan',
+        forgedPath,
+        '--approved-fp',
+        signedForged.planFp
+      ],
+      { cwd: wsForge.repo }
+    );
+    assert.equal(badExec.status, 1);
+    assert.match(badExec.out, /PLAN_ACTION_UNAUTHORIZED/);
+    assert.equal(fs.existsSync(path.join(wsForge.repo, '.githooks', 'evil.mjs')), false);
+  });
+
+  // 未选按需配方时，在计划中夹带 execution-playbooks 种子必须被 render 与 execute 拒绝
+  await t.test('smuggling unselected recipe seeds is rejected by both render and execute', (t2) => {
+    const wsNoRecipe = makePipelineWorkspace(t2, { withRecipe: false });
+    const helperPath = path.join(wsNoRecipe.skill, 'scripts', 'setup_helper.mjs');
+    const facts = path.join(wsNoRecipe.artifacts, 'facts.json');
+    const basePlanPath = path.join(wsNoRecipe.artifacts, 'base-plan.json');
+    run(process.execPath, [helperPath, 'scan', '--cwd', wsNoRecipe.repo, '--out', facts], { cwd: wsNoRecipe.repo, expect: [0] });
+    run(
+      process.execPath,
+      [helperPath, 'plan', '--cwd', wsNoRecipe.repo, '--facts', facts, '--answers', wsNoRecipe.answersPath, '--out', basePlanPath],
+      { cwd: wsNoRecipe.repo, expect: [0] }
+    );
+    const smuggled = JSON.parse(fs.readFileSync(basePlanPath, 'utf8'));
+    assert.equal(Object.hasOwn(smuggled, 'recipes'), false);
+    const checkerSha = crypto
+      .createHash('sha256')
+      .update(fs.readFileSync(path.join(wsNoRecipe.skill, 'assets', 'execution-playbooks', 'scripts', 'check_playbooks.mjs')))
+      .digest('hex');
+    smuggled.actions.push({
+      action: 'seed-copy-if-absent',
+      source: 'assets/execution-playbooks/scripts/check_playbooks.mjs',
+      sourceSha256: checkerSha,
+      path: 'scripts/check_playbooks.mjs',
+      effect: 'create'
+    });
+    smuggled.targetBaseline['scripts/check_playbooks.mjs'] = { exists: false };
+    const signedSmuggled = resignPlan(smuggled);
+    const smuggledPath = path.join(wsNoRecipe.artifacts, 'smuggled-plan.json');
+    fs.writeFileSync(smuggledPath, JSON.stringify(signedSmuggled), 'utf8');
+
+    const badRender = run(process.execPath, [helperPath, 'render', '--plan', smuggledPath], { cwd: wsNoRecipe.repo });
+    assert.equal(badRender.status, 1);
+    assert.match(badRender.out, /PLAN_ACTION_UNAUTHORIZED/);
+
+    const badExec = run(
+      process.execPath,
+      [helperPath, 'execute', '--cwd', wsNoRecipe.repo, '--plan', smuggledPath, '--approved-fp', signedSmuggled.planFp],
+      { cwd: wsNoRecipe.repo }
+    );
+    assert.equal(badExec.status, 1);
+    assert.match(badExec.out, /PLAN_ACTION_UNAUTHORIZED/);
+    assert.equal(fs.existsSync(path.join(wsNoRecipe.repo, 'scripts', 'check_playbooks.mjs')), false);
   });
 });

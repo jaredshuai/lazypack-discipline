@@ -1234,15 +1234,34 @@ function loadBundledRecipeFiles(recipeId) {
   });
 }
 
-function allowedRecipeSeedMap() {
+function allowedRecipeSeedMap(recipes = []) {
   const map = new Map();
-  for (const recipeId of ALLOWED_RECIPES) {
-    if (!lstatOrNull(path.join(RECIPES_DIR, `${recipeId}.unit.json`), `recipes/${recipeId}.unit.json`)) continue;
+  for (const recipeId of recipes) {
     for (const entry of loadBundledRecipeFiles(recipeId)) {
       map.set(entry.source, entry.target);
     }
   }
   return map;
+}
+
+function validatePlanRecipes(raw) {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) {
+    throw new CliError(EXIT.ERROR, 'PLAN_INTEGRITY_BLOCKED: 计划的 recipes 必须是字符串数组');
+  }
+  const seen = new Set();
+  const out = [];
+  for (const [index, recipeId] of raw.entries()) {
+    if (typeof recipeId !== 'string' || !ALLOWED_RECIPES.includes(recipeId)) {
+      throw new CliError(EXIT.ERROR, `PLAN_ACTION_UNAUTHORIZED: plans.recipes[${index}] 包含未支持配方 ${JSON.stringify(recipeId)}`);
+    }
+    if (seen.has(recipeId)) {
+      throw new CliError(EXIT.ERROR, `PLAN_ACTION_INVALID: plans.recipes 含重复项：${recipeId}`);
+    }
+    seen.add(recipeId);
+    out.push(recipeId);
+  }
+  return out;
 }
 
 function validateSetupRecipes(raw) {
@@ -1265,7 +1284,7 @@ function validateSetupRecipes(raw) {
   return out;
 }
 
-function resolveBundledTemplate(source) {
+function resolveBundledTemplate(source, { recipes = [] } = {}) {
   if (typeof source !== 'string') {
     throw new CliError(EXIT.ERROR, `UNAUTHORIZED_TEMPLATE_SOURCE: 非白名单包内源 ${JSON.stringify(source)}`);
   }
@@ -1274,7 +1293,7 @@ function resolveBundledTemplate(source) {
   if (Object.hasOwn(ALLOWED_SEED_SOURCES, source) || source === BUNDLED_CHANGELOG_SCRIPT) {
     baseDir = TEMPLATE_ROOT;
     relParts = source.slice('templates/'.length).split('/');
-  } else if (allowedRecipeSeedMap().has(source)) {
+  } else if (allowedRecipeSeedMap(recipes).has(source)) {
     baseDir = SKILL_ROOT;
     relParts = source.split('/');
   } else {
@@ -1539,8 +1558,9 @@ function computeManagedEffect(repoRoot, currentState, action) {
   return 'replace';
 }
 
-function validatePlanActions(actions) {
+function validatePlanActions(actions, { recipes = [] } = {}) {
   if (!Array.isArray(actions)) throw new CliError(EXIT.ERROR, 'PLAN_INTEGRITY_BLOCKED: 计划缺少 actions 数组');
+  const recipeSeeds = allowedRecipeSeedMap(recipes);
   const seenPaths = new Set();
   const dirPaths = [];
   const filePaths = [];
@@ -1606,9 +1626,8 @@ function validatePlanActions(actions) {
       if (Object.hasOwn(ALLOWED_SEED_SOURCES, action.source)) {
         fixedTarget = ALLOWED_SEED_SOURCES[action.source];
       } else {
-        const recipeSeeds = allowedRecipeSeedMap();
         if (!recipeSeeds.has(action.source)) {
-          throw new CliError(EXIT.ERROR, `PLAN_ACTION_UNAUTHORIZED: 非白名单种子源 ${JSON.stringify(action.source)}`);
+          throw new CliError(EXIT.ERROR, `PLAN_ACTION_UNAUTHORIZED: 非白名单或未启用配方的种子源 ${JSON.stringify(action.source)}`);
         }
         fixedTarget = recipeSeeds.get(action.source);
       }
@@ -1665,7 +1684,7 @@ function validatePlanActions(actions) {
 /** 从 setup.answers 与已解析槽位派生唯一的托管块 spec 与缺省种子动作。没有 setup 时返回空动作，兼容旧计划。 */
 export function buildSetupActions({ cwd, answers, plannedSlots = [] }) {
   const setup = answers.answers?.setup;
-  if (setup === undefined) return { actions: [], paused: [], targetBaseline: {} };
+  if (setup === undefined) return { actions: [], paused: [], targetBaseline: {}, recipes: [] };
   if (!isPlainObject(setup)) throw new CliError(EXIT.ERROR, '回答文件的 answers.setup 必须是对象');
   const repoRoot = realRepoRoot(cwd);
   const gen = computeTemplateGen();
@@ -1684,6 +1703,7 @@ export function buildSetupActions({ cwd, answers, plannedSlots = [] }) {
     throw new CliError(EXIT.ERROR, `answers.answers.setup.stage 必须是 ${ALLOWED_SETUP_STAGES.join('、')} 之一`);
   }
   const recipes = validateSetupRecipes(setup.recipes);
+  const effectiveRecipes = (stage === 'all' || stage === 'layer0') ? recipes : [];
 
   const slotMap = new Map((plannedSlots ?? []).map((slot) => [slot.slot, slot]));
   const hasExistingSlot = SLOTS.some((slot) => slotMap.get(slot)?.origin === 'existing');
@@ -1835,8 +1855,8 @@ export function buildSetupActions({ cwd, answers, plannedSlots = [] }) {
   }
 
   if (stage === 'all' || stage === 'layer0') {
-    const seedSource = (source, targetPath) => {
-      const bundled = resolveBundledTemplate(source);
+    const seedSource = (source, targetPath, { recipes: seedRecipes = [] } = {}) => {
+      const bundled = resolveBundledTemplate(source, { recipes: seedRecipes });
       const { safeRel, stat } = resolveSafeRepoTarget(repoRoot, targetPath, { expectedKind: 'file' });
       actions.push({
         action: 'seed-copy-if-absent',
@@ -1850,9 +1870,9 @@ export function buildSetupActions({ cwd, answers, plannedSlots = [] }) {
     seed('changelog.mjs', 'scripts/changelog.mjs');
     seed('check_report_layers.mjs', 'scripts/check_report_layers.mjs');
     seed('section9-discussion-protocol.md', 'docs/agents/section9-discussion-protocol.md');
-    for (const recipeId of recipes) {
+    for (const recipeId of effectiveRecipes) {
       for (const entry of loadBundledRecipeFiles(recipeId)) {
-        seedSource(entry.source, entry.target);
+        seedSource(entry.source, entry.target, { recipes: [recipeId] });
       }
     }
     if (retention.status === 'configured' && retention.policy.dimensions.includes('ideas')) {
@@ -1881,8 +1901,8 @@ export function buildSetupActions({ cwd, answers, plannedSlots = [] }) {
   if (actions.some((action) => action.action === 'managed-block-write' && action.block === 'pre-commit-hook')) {
     actions.push(...buildActivationActions(repoRoot));
   }
-  validatePlanActions(actions);
-  return { actions, paused, targetBaseline: actionTargetSnapshot(repoRoot, actions) };
+  validatePlanActions(actions, { recipes: effectiveRecipes });
+  return { actions, paused, targetBaseline: actionTargetSnapshot(repoRoot, actions), recipes: effectiveRecipes };
 }
 
 const octal3 = (mode) => mode.toString(8).padStart(3, '0');
@@ -2069,7 +2089,8 @@ function assertPlanIntegrity(plan) {
 
 export function renderPlan(plan) {
   assertPlanIntegrity(plan);
-  validatePlanActions(plan.actions);
+  const selectedRecipes = validatePlanRecipes(plan.recipes);
+  validatePlanActions(plan.actions, { recipes: selectedRecipes });
   if (plan.actions.length === 0) return '';
   const hasPendingWrites = plan.actions.some((action) => action.effect !== 'noop' && action.effect !== 'preserve');
   if (!hasPendingWrites) return '';
@@ -2078,6 +2099,7 @@ export function renderPlan(plan) {
     '# setup 确认清单',
     `目标仓：${plan.repoRoot}`,
     `计划指纹：${plan.planFp}`,
+    ...(selectedRecipes.length > 0 ? [`按需配方：${selectedRecipes.join('、')}`] : []),
     '',
     '机械动作（由工具执行，不可手改）：'
   ];
@@ -2291,7 +2313,8 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null }) {
   if (approvedFp !== plan.planFp) {
     throw new CliError(EXIT.ERROR, `PLAN_DRIFT_BLOCKED: approved-fp ${approvedFp} 与当前计划 ${plan.planFp} 不一致`);
   }
-  validatePlanActions(plan.actions);
+  const selectedRecipes = validatePlanRecipes(plan.recipes);
+  validatePlanActions(plan.actions, { recipes: selectedRecipes });
   if (plan.actions.some((action) => ACTIVATION_ACTIONS.has(action.action))) assertGitWorktreeRoot(repoRoot);
 
   const actions = plan.actions;
@@ -2305,7 +2328,7 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null }) {
       }
     } else if (action.action === 'seed-copy-if-absent' || action.action === 'changelog-init-if-absent') {
       const source = action.action === 'seed-copy-if-absent' ? action.source : action.script;
-      const bundled = resolveBundledTemplate(source);
+      const bundled = resolveBundledTemplate(source, { recipes: selectedRecipes });
       if (bundled.sha256 !== action.sourceSha256) {
         throw new CliError(EXIT.ERROR, `PLAN_SOURCE_DRIFT_BLOCKED: 包内源 ${source} 自出计划后已变更`);
       }
@@ -2395,7 +2418,7 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null }) {
         } else if (stat) {
           throw new CliError(EXIT.ERROR, `TARGET_BASELINE_DRIFT_BLOCKED: 种子目标在执行期间意外出现：${action.path}`);
         } else {
-          const bundled = resolveBundledTemplate(action.source);
+          const bundled = resolveBundledTemplate(action.source, { recipes: selectedRecipes });
           fs.mkdirSync(path.dirname(abs), { recursive: true });
           resolveSafeRepoTarget(repoRoot, action.path, { expectedKind: 'file' });
           try {
@@ -2802,6 +2825,7 @@ export function buildPlan({ cwd, factsFile, answersFile, readbackFile = null }) 
     unassigned,
     aiItems: usedJudgmentIds,
     paused: setupActions.paused,
+    ...(setupActions.recipes.length > 0 ? { recipes: setupActions.recipes } : {}),
     actions: setupActions.actions,
     targetBaseline: setupActions.targetBaseline
   };
@@ -2961,7 +2985,8 @@ export function verifyPlan({ cwd, plan, baselinePath = null, hookRun = 'never' }
   if (!HOOK_RUN_MODES.includes(hookRun)) {
     throw new CliError(EXIT.USAGE, `--hook-run 只接受 ${HOOK_RUN_MODES.join(' 或 ')}，收到 ${JSON.stringify(hookRun)}`);
   }
-  validatePlanActions(plan.actions);
+  const selectedRecipes = validatePlanRecipes(plan.recipes);
+  validatePlanActions(plan.actions, { recipes: selectedRecipes });
   if (plan.actions.some((action) => ACTIVATION_ACTIONS.has(action.action))) assertGitWorktreeRoot(repoRoot);
   const scriptDir = path.dirname(fileURLToPath(import.meta.url));
   const checks = [];
@@ -3100,11 +3125,11 @@ export function verifyPlan({ cwd, plan, baselinePath = null, hookRun = 'never' }
   }
 
   // 3b. 若本轮启用了 execution-playbooks，调用包内受信任静态校验器核验目标仓 playbooks 盘面
-  const hasPlaybooksSeed = plan.actions.some(
+  const hasPlaybooksSeed = selectedRecipes.includes('execution-playbooks') && plan.actions.some(
     (action) => action.action === 'seed-copy-if-absent' && action.source === PLAYBOOKS_CHECKER_SOURCE
   );
   if (hasPlaybooksSeed) {
-    const checkerBundled = resolveBundledTemplate(PLAYBOOKS_CHECKER_SOURCE);
+    const checkerBundled = resolveBundledTemplate(PLAYBOOKS_CHECKER_SOURCE, { recipes: selectedRecipes });
     const proc = runCheck(process.execPath, [checkerBundled.abs, '--root', repoRoot, '--json'], {
       cwd: repoRoot,
       timeout: 60_000

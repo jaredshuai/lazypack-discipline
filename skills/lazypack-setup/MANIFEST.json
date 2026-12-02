@@ -31,11 +31,11 @@
     },
     {
       "path": "assets/execution-playbooks/.agents/playbooks/opening-a-pr.md",
-      "sha256": "9a000649f1124f57233e41cb0b441f11898114a84465a4ece5365d3616cef387"
+      "sha256": "45b90de27ebf8580c4de8a67d552565a4ea1bdb02d9bf10d703b81ac21a5062e"
     },
     {
       "path": "assets/execution-playbooks/.agents/playbooks/pause-safely.md",
-      "sha256": "4638ebec31068cd15381a036cea206d32b1b04b153ff56d93702c64a9f20e25e"
+      "sha256": "333b8ed1560953ee0983cc87207458d231cca078d8601e636415fe68ee99b81f"
     },
     {
       "path": "assets/execution-playbooks/.agents/playbooks/refactoring.md",
@@ -43,11 +43,11 @@
     },
     {
       "path": "assets/execution-playbooks/.agents/playbooks/session-pickup.md",
-      "sha256": "bcbf18b2af6bbeaf4a1ead7ca0e87bfb2dba48832a13d8185cfeb697c88022ad"
+      "sha256": "dba0187d50d2b359067e1a521c150ba8de053564c83a104036da240c0225ff69"
     },
     {
       "path": "assets/execution-playbooks/.agents/skills/verify-app-template/SKILL.md",
-      "sha256": "cc051166ec946e75ee233e719feb8b0f1ba45c8b2164bfe9735536128f0cfe97"
+      "sha256": "0cf2b4d8819fa342bdc10e7db62b02ee279d3494ecacbddba4266d704b65e66a"
     },
     {
       "path": "assets/execution-playbooks/.agents/skills/verify-app-template/features/README.md",
@@ -59,7 +59,7 @@
     },
     {
       "path": "assets/execution-playbooks/docs/agents/engine-tool-map.md",
-      "sha256": "a5b712d86dfd368ad7074d1f71f5c00ebd77ebe1fa8063013392f68d3273cbe6"
+      "sha256": "39e6589032a48cea0f22e7c8754cfcb392febb59c1d41ad99ba9e52bc8a8cfbc"
     },
     {
       "path": "assets/execution-playbooks/docs/agents/execution-principles.md",
@@ -71,7 +71,7 @@
     },
     {
       "path": "assets/execution-playbooks/scripts/check_playbooks.mjs",
-      "sha256": "588e77459bd197214ad4f5aaaa8572360475e6efc2ff4b95c12b2f0a7662b317"
+      "sha256": "2e3c1fa48bceba00600fac86ec89f997f3f33bdb8125d5295f92520b3ca58504"
     },
     {
       "path": "assets/mutation/config/crontab.example",
@@ -299,7 +299,7 @@
     },
     {
       "path": "recipes/execution-playbooks.md",
-      "sha256": "3675fd531359754fb5223a8b8b2c726c78075ba6008161714216fff22998ae5d"
+      "sha256": "60b7430fbf7f444fe53b810cbc7100484eb4e5b439277cbf98b8902a6b699b11"
     },
     {
       "path": "recipes/execution-playbooks.unit.json",
@@ -343,7 +343,7 @@
     },
     {
       "path": "references/setup-pipeline.md",
-      "sha256": "9a2b6be0ce5c8d49ed47a3d738b23a9f68477f0f0d170f0394f280269e08192d"
+      "sha256": "8196848f637d14ad0d4e47164c9eea923cf753bb0edc0df4283af41a5d156739"
     },
     {
       "path": "references/unit-matrix.md",
@@ -383,7 +383,7 @@
     },
     {
       "path": "scripts/setup_helper.mjs",
-      "sha256": "40503fccd13c7056c2a6688cd5f738bf4b032bfb66a35122881158eff8e747a4"
+      "sha256": "a599205921d12798e9c92739e91798080fff09386062a52c9cbec8ecf85d6df5"
     },
     {
       "path": "scripts/unit_contracts.mjs",

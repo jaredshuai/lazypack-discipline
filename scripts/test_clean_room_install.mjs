@@ -687,6 +687,9 @@ test('ts-new 启用 execution-playbooks：净室全管线装配 17 项资产、�
   const treeBefore = describeTree(wsWith.repo);
   const second = install(wsWith, 'pass-2', { recipes: ['execution-playbooks'] });
   assert.equal(second.render.stdout, '');
+  for (const entry of unit.files) {
+    assert.equal(second.seeds[entry.target], 'preserved', `${entry.target} 在净室二遍应为 preserved`);
+  }
   assert.ok(Object.values(second.seeds).every((action) => action === 'preserved'));
   assertVerified(second, 'noop', 'existing', /触发条件不满足/, { extraCheckIds: ['playbooks-static'] });
   assert.deepEqual(describeTree(wsWith.repo), treeBefore);

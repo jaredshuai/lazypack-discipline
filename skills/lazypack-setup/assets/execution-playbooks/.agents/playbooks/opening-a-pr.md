@@ -24,7 +24,7 @@ when: Finalize verified local changes and submit a Pull Request on GitHub or Mer
 ## 1. 提交前最终核对
 
 1. **检查工作区干净度与范围**：
-   - 运行 `git status` 与 `git diff --check`，确认无空白尾随、无调试残留、无误入的临时或敏感文件。
+   - 运行 `git status`、`git diff --check` 与 `git diff --cached --check`，确认工作区与暂存区均无空白尾随、冲突标记、调试残留或误入的临时/敏感文件。
    - 确认未越权改动受保护文件（如固定层条文或非本轮范围模块）。
 2. **重跑最终门禁**：
    - 确认**最后一次编辑之后**，项目适用的全部本地门禁（测试、lint、类型、静态检查及适用文档关系检查）均已真实执行且退出码为 `0`。
@@ -38,9 +38,9 @@ when: Finalize verified local changes and submit a Pull Request on GitHub or Mer
 
 ## 3. 识别托管平台并推送建单
 
-1. **判定远端平台**：运行 `git remote get-url origin`：
+1. **判定远端平台**：运行 `git remote get-url --push --all origin` 检查推送 URL（若未单独配置 `pushurl`，该命令自动返回 fetch URL）：
    - **GitHub**：推送分支 `git push -u origin <branch>` 后，使用 `gh pr create --title "..." --body "..."` 创建 PR（不附带任何自动合入选项）。
-   - **企业 GitLab**：推送分支时可直接使用 GitLab CLI `glab mr create --title "..." --description "..."`，或使用受支持的推送选项 `git push -u origin <branch> -o merge_request.create -o merge_request.title="..."`（同样严禁携带自动合并相关 option）。
+   - **企业 GitLab**：推送分支时优先使用 GitLab CLI `glab mr create --title "..." --description "<按 §4 生成的描述>"`；若改用 `git push` 推送选项，必须通过 `-o merge_request.description="<按 §4 生成的描述>"` 携带符合 §4 的完整正文（`git push -u origin <branch> -o merge_request.create -o merge_request.title="..." -o merge_request.description="..."`；多行或较长描述优先用 `glab mr create`，同样严禁携带自动合并相关 option）。
    - 若远端认证或 CLI 缺失导致建单失败，保留已推送分支信息并按 [pause-safely](./pause-safely.md) 如实上报阻塞原因，不伪造链接。
 
 ## 4. PR / MR 正文必含内容
@@ -48,6 +48,6 @@ when: Finalize verified local changes and submit a Pull Request on GitHub or Mer
 1. **变更摘要**：对应工单/规格及按层次列出的新增/修改资产；
 2. **实跑验证证据**：最终 HEAD 提交下真实运行过的命令、通过数/失败数/预期失败数与退出码；
 3. **未验证与未覆盖边界**：诚实注明当前运行环境未测平台、未接入的真实宿主或尚未在外部仓实测的范围；
-4. **工单关联脚注**：按规范写 `Refs #<n>` 或 `Closes #<n>`。
+4. **工单关联脚注（有对应 Issue 时）**：仅在存在关联 Issue 时按规范写 `Refs #<n>` 或 `Closes #<n>`；对于无关联 Issue 的独立变更，明确省略该尾注，严禁编造不存在的 Issue 编号。
 
 建单成功后，如需跟进 CI 或自动审查评论，按需切换至 [babysit](./babysit.md)。

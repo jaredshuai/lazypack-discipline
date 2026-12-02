@@ -62,7 +62,8 @@ const FORBIDDEN_LINE_RULES = Object.freeze([
   }
 ]);
 
-const FORBIDDEN_FRONTMATTER_MODEL_RE = /^model\s*:\s*(?:claude-|gpt-|o[134]-|gemini-|sonnet|opus)/i;
+const FORBIDDEN_MODEL_VALUE_RE = /^(?:claude-|gpt-|o[134]-|gemini-|sonnet|opus)/i;
+const FORBIDDEN_FRONTMATTER_MODEL_RE = /^model\s*:\s*['"]?(?:claude-|gpt-|o[134]-|gemini-|sonnet|opus)/i;
 
 function toPosix(p) {
   return p.split(path.sep).join('/');
@@ -94,28 +95,52 @@ function safeExistingFile(rootReal, rel) {
   return real;
 }
 
-function safeListMarkdownFiles(rootReal, relDir, { recursive = false } = {}) {
+function safeListMarkdownFiles(rootReal, relDir, { recursive = false, addError = null } = {}) {
   const absDir = path.resolve(rootReal, relDir);
   const dirStat = lstatOrNull(absDir);
-  if (!dirStat || dirStat.isSymbolicLink() || !dirStat.isDirectory()) return [];
+  if (!dirStat) return [];
+  if (dirStat.isSymbolicLink()) {
+    addError?.('SYMLINK_NOT_ALLOWED', relDir, `禁止符号链接目录：${relDir}`);
+    return [];
+  }
+  if (!dirStat.isDirectory()) return [];
   let dirReal;
   try {
     dirReal = fs.realpathSync(absDir);
   } catch {
+    addError?.('PATH_ESCAPE_ROOT', relDir, `无法解析目录真实路径：${relDir}`);
     return [];
   }
-  if (!isInside(rootReal, dirReal)) return [];
+  if (!isInside(rootReal, dirReal)) {
+    addError?.('PATH_ESCAPE_ROOT', relDir, `目录真实路径越出根目录：${relDir}`);
+    return [];
+  }
   const out = [];
   const walk = (cur) => {
     const entries = fs.readdirSync(cur, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     for (const entry of entries) {
       const abs = path.join(cur, entry.name);
-      if (entry.isSymbolicLink()) continue;
+      const entryRel = toPosix(path.relative(rootReal, abs));
+      const entryStat = lstatOrNull(abs);
+      if (entry.isSymbolicLink() || entryStat?.isSymbolicLink()) {
+        addError?.('SYMLINK_NOT_ALLOWED', entryRel, `禁止符号链接条目：${entryRel}`);
+        continue;
+      }
       if (entry.isDirectory()) {
         if (recursive && entry.name !== 'node_modules' && entry.name !== '.git') walk(abs);
       } else if (entry.isFile() && entry.name.endsWith('.md')) {
-        const real = fs.realpathSync(abs);
-        if (isInside(rootReal, real)) out.push(toPosix(path.relative(rootReal, real)));
+        let real;
+        try {
+          real = fs.realpathSync(abs);
+        } catch {
+          addError?.('PATH_ESCAPE_ROOT', entryRel, `无法解析文件真实路径：${entryRel}`);
+          continue;
+        }
+        if (isInside(rootReal, real)) {
+          out.push(toPosix(path.relative(rootReal, real)));
+        } else {
+          addError?.('PATH_ESCAPE_ROOT', entryRel, `文件真实路径越出根目录：${entryRel}`);
+        }
       }
     }
   };
@@ -344,8 +369,8 @@ function checkLinksInFiles(rootReal, files, addError) {
 
   const verifyLinkTarget = (fromRel, lineNo, targetRaw) => {
     const target = targetRaw.trim();
-    if (!target || /^[a-z][a-z0-9+.-]*:/i.test(target)) return;
-    const stripped = target.replace(/^<|>$/g, '');
+    const stripped = target.replace(/^<|>$/g, '').trim();
+    if (!stripped || /^[a-z][a-z0-9+.-]*:/i.test(stripped)) return;
     const hashIdx = stripped.indexOf('#');
     const pathPartRaw = hashIdx >= 0 ? stripped.slice(0, hashIdx) : stripped;
     const fragPartRaw = hashIdx >= 0 ? stripped.slice(hashIdx + 1) : '';
@@ -409,15 +434,15 @@ function checkLinksInFiles(rootReal, files, addError) {
     const defs = new Set();
     const uses = [];
     for (const { line, no } of lines) {
-      const def = line.match(/^ {0,3}\[([^\]]+)\]:\s*(\S+)/);
+      const def = line.match(/^ {0,3}\[([^\]]+)\]:\s*(?:<([^>\r\n]+)>|(\S+))/);
       if (def) {
         defs.add(normLabel(def[1]));
-        verifyLinkTarget(rel, no, def[2]);
+        verifyLinkTarget(rel, no, def[2] ?? def[3]);
         continue;
       }
       const prose = stripInlineCode(line);
-      for (const m of prose.matchAll(/\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)) {
-        verifyLinkTarget(rel, no, m[1]);
+      for (const m of prose.matchAll(/\]\((?:\s*<([^>\r\n]+)>|\s*([^)\s<>]+))(?:\s+(?:"[^"]*"|'[^']*'|\([^)\r\n]*\)))?\s*\)/g)) {
+        verifyLinkTarget(rel, no, m[1] ?? m[2]);
       }
       for (const m of prose.matchAll(/\[([^\]]+)\]\[([^\]]*)\]/g)) {
         uses.push({ label: normLabel(m[2] || m[1]), no });
@@ -603,10 +628,22 @@ export function validatePlaybooks(rootDir) {
   const skillsDirAbs = path.resolve(rootReal, '.agents/skills');
   const skillsDirStat = lstatOrNull(skillsDirAbs);
   let verifySkillFiles = [];
-  if (skillsDirStat && !skillsDirStat.isSymbolicLink() && skillsDirStat.isDirectory() && isInside(rootReal, fs.realpathSync(skillsDirAbs))) {
-    for (const entry of fs.readdirSync(skillsDirAbs, { withFileTypes: true })) {
-      if (entry.isDirectory() && entry.name.startsWith('verify-')) {
-        verifySkillFiles.push(...safeListMarkdownFiles(rootReal, `.agents/skills/${entry.name}`, { recursive: true }));
+  if (skillsDirStat?.isSymbolicLink()) {
+    addError('SYMLINK_NOT_ALLOWED', '.agents/skills', '禁止符号链接目录：.agents/skills');
+  } else if (skillsDirStat && skillsDirStat.isDirectory()) {
+    if (!isInside(rootReal, fs.realpathSync(skillsDirAbs))) {
+      addError('PATH_ESCAPE_ROOT', '.agents/skills', '目录真实路径越出根目录：.agents/skills');
+    } else {
+      for (const entry of fs.readdirSync(skillsDirAbs, { withFileTypes: true })) {
+        const entryAbs = path.join(skillsDirAbs, entry.name);
+        const entryStat = lstatOrNull(entryAbs);
+        if (entry.isSymbolicLink() || entryStat?.isSymbolicLink()) {
+          addError('SYMLINK_NOT_ALLOWED', `.agents/skills/${entry.name}`, `禁止符号链接条目：.agents/skills/${entry.name}`);
+          continue;
+        }
+        if (entry.isDirectory() && entry.name.startsWith('verify-')) {
+          verifySkillFiles.push(...safeListMarkdownFiles(rootReal, `.agents/skills/${entry.name}`, { recursive: true, addError }));
+        }
       }
     }
   }
@@ -615,7 +652,7 @@ export function validatePlaybooks(rootDir) {
   }
 
   // 2. Playbooks Frontmatter 与 extends 校验
-  const allPlaybookDirMd = safeListMarkdownFiles(rootReal, '.agents/playbooks', { recursive: false });
+  const allPlaybookDirMd = safeListMarkdownFiles(rootReal, '.agents/playbooks', { recursive: false, addError });
   const playbookFiles = allPlaybookDirMd.filter((rel) => !IGNORED_PLAYBOOK_FILES.has(path.posix.basename(rel)));
   if (playbookFiles.length === 0) {
     addError('PLAYBOOKS_EMPTY', '.agents/playbooks/', '.agents/playbooks/ 下未找到任何 Playbook（.md）');
@@ -633,10 +670,15 @@ export function validatePlaybooks(rootDir) {
       continue;
     }
 
+    let flaggedModel = false;
     for (const rawLine of fm.rawLines) {
       if (FORBIDDEN_FRONTMATTER_MODEL_RE.test(rawLine.trim())) {
         addError('FORBIDDEN_DIRECTIVE', rel, `禁止在 frontmatter 中硬编码厂商模型：${rawLine.trim()}`);
+        flaggedModel = true;
       }
+    }
+    if (!flaggedModel && typeof fm.data.model === 'string' && FORBIDDEN_MODEL_VALUE_RE.test(fm.data.model.trim())) {
+      addError('FORBIDDEN_DIRECTIVE', rel, `禁止在 frontmatter 中硬编码厂商模型：${fm.data.model.trim()}`);
     }
 
     for (const reqField of ['name', 'description', 'when']) {

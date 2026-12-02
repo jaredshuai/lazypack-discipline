@@ -197,6 +197,7 @@ AI 只写 `judgments` 段，不改 `facts`，不改 `machineFp`。AI 对某条�
 | `unassigned` | 没有分到任何槽的既有命令：`{from, reason}`，`reason` 为 `hook-pause`、`judged-no-slot:<判断 id>`、`no-slot-name` 或 `unsafe-name` |
 | `aiItems` | 依赖 AI 判断的条目：全部 `coverage` 判断的 `id`，仅用于清单解释，不得增删机械动作 |
 | `paused` | 被保护跳过未入 `actions` 的受管目标 `[{path, block, state}]`（无标记独立文件为 `paused`，标记损坏或符号链接为 `broken`） |
+| `recipes` | 可选，已通过 `answers.setup.recipes`（在含 Layer 0/种子的阶段）启用的按需配方 ID 数组（未启用时省略）；纳入 `planFp` 并在 `render` / `execute` / `verify` 阶段约束按需配方种子白名单 |
 | `actions` | 确定性动作数组，见下方动作契约；路径唯一无冲突，动作顺序即写入顺序，纳入 `planFp` |
 | `targetBaseline` | 动作目标路径的写前快照（缺失、文件 sha256 与块外期待摘要、目录）；纳入 `planFp` 并直接用于执行前整表比对 |
 | `planFp` | 除 `planFp` 自身以外全部字段的摘要 |
@@ -208,13 +209,13 @@ AI 只写 `judgments` 段，不改 `facts`，不改 `machineFp`。AI 对某条�
 | 动作 | 额外字段与语义 |
 |---|---|
 | `managed-block-write` | `block`（白名单限定对应路径）、完整 `template` 与 `replacements`；所有托管块 `input` 共享解析后的 `commands`，`replacements` 包含确定性 `__GEN__`、`__INPUT__`、Hook 出处/命令/状态或四行固定指针文字 |
-| `seed-copy-if-absent` | `source` 为包内 `templates/` 白名单路径或白名单按需配方 `assets/<recipe>/` 源路径及 `sourceSha256`；目标存在时只保留，不存在时校验无符号链接后独占创建 |
+| `seed-copy-if-absent` | `source` 为包内 `templates/` 白名单路径或**本计划 `recipes` 明确启用**的按需配方 `assets/<recipe>/` 源路径及 `sourceSha256`；目标存在时只保留，不存在时校验无符号链接后独占创建 |
 | `directory-create-if-absent` | 规划与执行前核验路径安全且非已有文件/符号链接；目录存在时只保留，不覆盖内容 |
 | `changelog-init-if-absent` | `path` 固定为 `CHANGELOG.md`，`script` 固定为包内 `templates/changelog.mjs` 与 `sourceSha256`；目标缺失时直接调用受信任包内工具初始化，绝不执行目标仓自有脚本 |
 | `git-config-set` | `path` 固定 `.githooks`，`key` 固定 `core.hooksPath`、`value` 固定 `.githooks`、`scope` 固定 `local`；`current` 是出计划时以 `--local --no-includes` 读到的直接本地值，`effectiveCurrent` 是包含 Git includes 与其他作用域后的有效值（未设置均为 `null`）。任一为其他自定义值时 `plan` 退出 1。有效值已是 `.githooks` 时 `effect: noop`，否则 `apply`；计划与执行都要求 `--cwd` 是 Git 实际 worktree 根。必须排在同一计划 `pre-commit-hook` 写入之后，每个计划至多一条 |
 | `chmod-exec` | 只在 POSIX 生成，`path` 固定 `.githooks/pre-commit`；`current` 是出计划时的权限位（文件尚不存在为 `null`，新建文件按 `0644` 估算），`mode` 是预计结果（在当前权限位上加 x），目标基线另记权限位与硬链接数。已有执行位时 `effect: noop`。执行 no-op 前也复核权限，多硬链文件一律拒绝。只改权限位，所以允许与同路径的托管块写入并存，但必须排在其后，每个路径至多一条 |
 
-`render --plan` 先校验 `planFp` 完整性与动作白名单，不渲染篡改或越权计划；全部动作为 `noop`/`preserve` 或空动作时输出空字符串，否则列出目标仓、`planFp`、每个动作的具体目标路径/参数/命令预览（生效动作写出当前值与将写入的值）、`paused` 暂停项与 `aiItems`。`execute` 依次验证 `plan.repoRoot === repoRoot`、`approved-fp === planFp`、计划自洽、动作白名单、包内模板/种子源哈希、`factsFp` 及 `targetBaseline`（且对全部路径做符号链接与目标类型预检），再复用 `--baseline` 或校验内部快照后委托 `managed_blocks.mjs write` 并顺序执行种子动作与生效动作。完整已应用状态（含块外字节与种子内容完全吻合）允许幂等重跑；部分漂移或中途失败保留临时证据目录并在错误信息输出目录路径及已完成动作。生效动作的执行语义见 §7，`verify` 与验证结果文件见 §8。
+`render --plan` 先校验 `planFp` 完整性、可选 `recipes` 与动作白名单，不渲染篡改或越权计划；全部动作为 `noop`/`preserve` 或空动作时输出空字符串，否则列出目标仓、`planFp`、已启用的 `recipes`（若有）、每个动作的具体目标路径/参数/命令预览（生效动作写出当前值与将写入的值）、`paused` 暂停项与 `aiItems`。`execute` 依次验证 `plan.repoRoot === repoRoot`、`approved-fp === planFp`、计划自洽、动作白名单、包内模板/种子源哈希、`factsFp` 及 `targetBaseline`（且对全部路径做符号链接与目标类型预检），再复用 `--baseline` 或校验内部快照后委托 `managed_blocks.mjs write` 并顺序执行种子动作与生效动作。完整已应用状态（含块外字节与种子内容完全吻合）允许幂等重跑；部分漂移或中途失败保留临时证据目录并在错误信息输出目录路径及已完成动作。生效动作的执行语义见 §7，`verify` 与验证结果文件见 §8。
 
 ### `slots` 的每一项
 

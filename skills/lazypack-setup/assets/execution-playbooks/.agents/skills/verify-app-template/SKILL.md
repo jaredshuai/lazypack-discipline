@@ -38,7 +38,7 @@ disable-model-invocation: true
 2. **识别核心用户旅程与失败边界**：
    结合项目文档与核心模块入口，列出 3–7 条端到端关键旅程（例如 CLI 子命令冷启动、Web 主流程渲染与状态持久化、API 读写与权限拦截），明确每条旅程的成功判据与禁止削弱的断言点。
 3. **创建项目本地技能目录**：
-   在目标仓库建立 `.agents/skills/verify-<app>/SKILL.md`（`<app>` 取简洁小写短横线名）及 `.agents/skills/verify-<app>/features/`；**绝不写入用户级全局 Skill 目录**。
+   在目标仓库建立 `.agents/skills/verify-<app>/SKILL.md`（`<app>` 取简洁小写短横线名）及 `.agents/skills/verify-<app>/features/`；所有派生出来的 `verify-<app>/SKILL.md` **必须在 YAML frontmatter 中保留 `disable-model-invocation: true`**，确保真实旅程验证仅在显式点名授权时触发而不被隐式自动调用，且**绝不写入用户级全局 Skill 目录**。
 4. **编写 `features/<feature-slug>.md` 映射**：
    按 [features 映射结构说明](./features/README.md) 为每条核心旅程建立单页映射，写明：入口地址/命令、复用的既有夹具、前置条件、不可削弱的旅程步骤、断言与清理步骤。
 5. **标注「草稿」状态并首次真实运行**：

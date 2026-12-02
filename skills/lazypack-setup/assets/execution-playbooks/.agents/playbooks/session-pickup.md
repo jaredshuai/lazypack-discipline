@@ -22,7 +22,7 @@ when: Pick up work after context compaction, handoff from another agent, or resu
 在修改任何文件之前，先按顺序采集当前工作区的第一手事实：
 
 1. **Git 状态与分支**：运行 `git status`、`git branch --show-current`、`git log -n 5 --oneline`，确认所处分支、是否有未提交改动、以及远端跟踪状态。
-2. **实际差异核对**：若有未暂存或已暂存修改，查看 `git diff --stat` 与关键片段，分清哪些属于当前任务推进成果，哪些属于外部未预期变更（遇外部改动严禁静默覆盖或用重置命令清除）。
+2. **实际差异核对**：若有未暂存或已暂存修改，分别运行 `git diff --stat` 与 `git diff --cached --stat`，并查看对应的关键差异片段（`git diff` 与 `git diff --cached`），分清哪些属于当前任务推进成果，哪些属于外部未预期变更（遇外部改动严禁静默覆盖或用重置命令清除）。
 3. **对照交接声明**：如果存在来自 [pause-safely](./pause-safely.md) 的交接记录或工单评论，逐项核实其声称的文件是否存在、已提交 SHA 是否匹配、所述门禁是否能在本会话重新复现。
 
 ## 2. 最小按需上下文加载

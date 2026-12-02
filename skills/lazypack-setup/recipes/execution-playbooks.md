@@ -37,7 +37,7 @@ upstream_sources: "cursor/plugins (pstack 0.15.49, MIT); michael-denyer/pstack-c
 | 优先级 | 条件 | 分支行为 |
 |---|---|---|
 | 1 | 用户在 `/lazypack-setup` 3.D 明确选择启用 `execution-playbooks` | **支持装配**：复制 17 个随包资产文件（已有文件原位保留），并可运行 Node 静态校验 |
-| 2 | 目标仓仅有部分或已有同名自定义 `.agents/playbooks/*.md` | **保留既有**：`seed-copy-if-absent` 仅对缺失目标执行独占创建，已有文件标为 `preserved` 不覆盖 |
+| 2 | 目标仓仅有部分或已有同名自定义 `.agents/playbooks/*.md` | **保留既有**：`seed-copy-if-absent` 仅对缺失目标执行独占创建，已有文件标为 `preserved` 不覆盖（注意：`check_playbooks.mjs` 会校验 `.agents/playbooks/` 下除 `NOTICE.md` / `README.md` 外的全部 `.md` 文件，被保留的既有/自定义 Playbook 若缺必填 frontmatter 或含违规链接/指令同样会导致 `verify` 阻断，须先补齐或移除） |
 | 3 | 用户选择不启用（或跳过 3.D） | **退出本配方**：记录 `playbooks-recipe-declined`，零写入 |
 
 ### 2.2 触发方式
@@ -113,10 +113,10 @@ upstream_sources: "cursor/plugins (pstack 0.15.49, MIT); michael-denyer/pstack-c
 
 | 命令 | 期望退出码 | 覆盖内容 |
 |---|---|---|
-| `node scripts/check_playbooks.mjs` | `0` | 校验 10 份 Playbook frontmatter（`name` / `description` / `when`）、`extends` 目标与无环、相对链接与标题锚点存在、24 条原则短索引与叶正文 1:1 对应、无禁止词与越界指令 |
+| `node scripts/check_playbooks.mjs` | `0` | 校验目标仓 `.agents/playbooks/` 下全部 Playbook（仅排除 `NOTICE.md` / `README.md`，含随包 10 份及保留的既有/自定义 `.agents/playbooks/*.md`）frontmatter（`name` / `description` / `when`）、`extends` 目标与无环、相对链接与标题锚点存在、无符号链接、24 条原则短索引与叶正文 1:1 对应、无禁止词与越界指令 |
 | `node scripts/check_playbooks.mjs --check-invalid-fixture` | `1` | 隔离临时目录运行同一套 `validatePlaybooks` 校验违规夹具（缺 `when`、缺失 `extends`、循环继承、断链、原则失配、越界自动合并命令），验证拦截真实生效 |
 
-当启用本配方走 `setup_helper.mjs verify` 时，系统运行包内受信任校验脚本对目标仓盘面执行只读 `playbooks-static` 核验；任一违规使 `outcome` 置为 `blocked` 并退出 `1`。
+当启用本配方走 `setup_helper.mjs verify` 时，系统运行包内受信任校验脚本对目标仓盘面执行只读 `playbooks-static` 核验；无论违规来自随包副本还是保留的既有 `.agents/playbooks/*.md` 自定义/遗留文件，任一违规都会使 `outcome` 置为 `blocked` 并退出 `1`（须先修复或移除后再核验）。
 
 ---
 
