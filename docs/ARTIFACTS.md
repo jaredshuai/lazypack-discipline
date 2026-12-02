@@ -83,7 +83,7 @@
 | [../skills/lazypack-setup/scripts/unit_contracts.mjs](../skills/lazypack-setup/scripts/unit_contracts.mjs) | setup 执行辅助 | current | #111 单元契约校验与矩阵生成：查字段、包内引用、版本、覆盖和矩阵是否过期。不运行验证命令，不联网核对出处链接 |
 | [../skills/lazypack-setup/lazypack-core.unit.json](../skills/lazypack-setup/lazypack-core.unit.json) | setup 执行辅助 | current | #111 单元契约，共五份：本文件管通用纪律产物，另四份在 presets/、recipes/ 的卡片旁。只放可判定事实，装配口径以卡片正文为准 |
 | [../skills/lazypack-setup/references/unit-matrix.md](../skills/lazypack-setup/references/unit-matrix.md) | setup 执行辅助 | current | #111 「单元 × 操作系统」验证记录表，由契约证据生成，不手改。「未验证」表示没有可公开核对的记录；不含文档迁移引擎 |
-| [../skills/lazypack-setup/scripts/setup_helper.mjs](../skills/lazypack-setup/scripts/setup_helper.mjs) | setup 执行辅助 | current | 管线入口：计划、写入与生效动作先读后写；verify 保留原始基线，授权实跑前复核静态结果、命令事实、有效路由与 Hook 列表 |
+| [../skills/lazypack-setup/scripts/setup_helper.mjs](../skills/lazypack-setup/scripts/setup_helper.mjs) | setup 执行辅助 | current | #114/#128/#113 管线入口：计划、写入与生效动作先读后写；verify 保留原始基线且默认不实跑 Hook，授权实跑前复核静态结果、命令事实、路由与 Hook 列表 |
 | [../skills/lazypack-setup/references/setup-pipeline.md](../skills/lazypack-setup/references/setup-pipeline.md) | setup 执行辅助 | current | 管线事实、回答、计划与验证结果文件格式及入口用法，随迁移步骤增补；当前登记 actions、render、execute、生效动作与 verify，明确本册第 3 节登记尚未迁入 |
 | [../scripts/test_setup_helper.mjs](../scripts/test_setup_helper.mjs) | 本仓执行辅助 | current | 管线与 verify 隔离回归：含 Git 根/includes、权限/硬链接、输出保护、真实门禁证据、运行时安全前置与含空格路径。夹具不改本仓 |
 | [../scripts/test_doc_retention.mjs](../scripts/test_doc_retention.mjs) | 本仓执行辅助 | current | #84 留存策略的隔离回归，含 Junction 与硬链接实际夹具；经 tests.yml 在 PR 与 main 上运行。未执行真实 setup 顺序 |

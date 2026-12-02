@@ -8,6 +8,14 @@
 - 本文件的相对链接由 [文档关系声明](agents/doc-pairs.md) 的 P4 覆盖。
 
 ## 每轮记录
+### 2026-12-02 PR #143 Cubic 复审四条意见收口
+
+- 检查范围：P1–P5、P8–P11 全部 9 条；人工核对 Cubic 提出的 3 条 P2 与 1 条 P3，覆盖 execute 幂等重放基线、Git 多值配置恢复、运行时前置失败与 blind-Git 未验证语义、登记表边界说明，确认未修改 `docs/DECISIONS.md`。
+- 依据版本：开工 `5a4d4e6`；收尾为本轮工作区；声明文件 `docs/agents/doc-pairs.md`，检查器 `node scripts/check_doc_pairs.mjs`。
+- 处理结果：已同步；幂等 `execute` 已为无外部基线（内部保留）与经校验外部基线两条路径保留/返回 `baselinePath` 并拦截伪造或未写盘基线，恢复规则改为 `--get-all` 恰好唯一值，补充 `RUNTIME_PREREQUISITE_FAILED` 注释更新与端到端 blind-Git `verify` 回归，恢复 `#114/#128/#113` 及 `verify` 保留基线与默认不实跑 Hook 边界；重新生成 `MANIFEST.json`，7 项本地门禁全绿。
+- 未覆盖范围：Windows 本机未执行 POSIX 权限与硬链接专项，留待 Linux/macOS CI；未使用 Docker、未新建 worktree，远端 CI 与仓外真实目标仓安装不在本轮本地范围。
+- 未决事项：提交推送后的 PR #143 新 HEAD、远端 Tests CI 与自动复审仍待核验。
+
 ### 2026-12-02 Item #97：PR #143 门禁与防腐收尾
 
 - 检查范围：P1–P5、P8–P11 全部 9 条；复核本轮评审修复涉及的实现、回归测试、文档关系与随包清单，确认未修改 `docs/DECISIONS.md`；依次运行任务列出的本地门禁，并复跑收尾检查。

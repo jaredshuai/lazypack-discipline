@@ -255,7 +255,7 @@
     },
     {
       "path": "references/managed-blocks.md",
-      "sha256": "125a2f0b557b3ce6b519e52744f6694b0d12df89cc1b7031dce7d468f66e524b"
+      "sha256": "bf6410c91356c0460e4cb46d0bcddec864ca133bf34d2e8d34cd94ea26df35fd"
     },
     {
       "path": "references/retention-sections.md",
@@ -303,7 +303,7 @@
     },
     {
       "path": "scripts/setup_helper.mjs",
-      "sha256": "ae60f9a0254c72dbe532e3b86e09617b3e58cea222a514c10e01942ee824e297"
+      "sha256": "a4c74599a21209e1d78fb2d9fc27a164e178fc49b65e9bbbc515504c2728c4ba"
     },
     {
       "path": "scripts/unit_contracts.mjs",

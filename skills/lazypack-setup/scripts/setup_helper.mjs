@@ -2099,6 +2099,95 @@ function assertBaselineOriginMatchesPlan(base, managedPaths, targetBaseline) {
   }
 }
 
+function assertBaselineExpectedMatchesCurrent(base, managedPaths, currentBaseline) {
+  for (const rel of new Set(managedPaths)) {
+    if (!Object.hasOwn(base.files, rel)) {
+      throw new CliError(EXIT.ERROR, `TARGET_BASELINE_DRIFT_BLOCKED: 基线缺少受管目标 ${rel}`);
+    }
+    const entry = base.files[rel];
+    const live = currentBaseline[rel];
+    if (Boolean(entry.expectedExists) !== Boolean(live?.exists) || (entry.expectedSha256 ?? null) !== (live?.sha256 ?? null)) {
+      throw new CliError(EXIT.ERROR, `TARGET_BASELINE_DRIFT_BLOCKED: 基线的写后预期与当前盘面不一致（${rel}）；幂等重放基线不可用于 verify`);
+    }
+  }
+}
+
+function retainedBaselineDir(repoRoot, planFp) {
+  const base = fs.realpathSync.native(os.tmpdir());
+  const key = sha256Hex(Buffer.from(`${repoRoot}\0${planFp}`, 'utf8')).slice(0, 32);
+  return path.join(base, `lazypack-setup-baseline-${key}`);
+}
+
+function isOwnedPrivateDir(dir) {
+  const stat = lstatOrNull(dir, dir);
+  if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) return false;
+  if (process.platform !== 'win32' && typeof process.getuid === 'function') {
+    return stat.uid === process.getuid() && (stat.mode & 0o077) === 0;
+  }
+  return true;
+}
+
+function isOwnedRegularFile(file) {
+  const stat = lstatOrNull(file, file);
+  if (!stat || stat.isSymbolicLink() || !stat.isFile() || stat.nlink !== 1) return false;
+  if (process.platform !== 'win32' && typeof process.getuid === 'function') {
+    return stat.uid === process.getuid();
+  }
+  return true;
+}
+
+function retainInternalBaseline(repoRoot, planFp, tempBaseline) {
+  try {
+    const dir = retainedBaselineDir(repoRoot, planFp);
+    if (isInside(repoRoot, dir)) return tempBaseline;
+    try {
+      fs.mkdirSync(dir, { mode: 0o700 });
+    } catch (err) {
+      if (err?.code !== 'EEXIST') return tempBaseline;
+    }
+    if (!isOwnedPrivateDir(dir)) return tempBaseline;
+    const dest = path.join(dir, 'baseline.json');
+    if (lstatOrNull(dest, dest) && !isOwnedRegularFile(dest)) return tempBaseline;
+    const tmp = path.join(dir, `.baseline-${process.pid}-${crypto.randomBytes(6).toString('hex')}.tmp`);
+    let created = false;
+    let committed = false;
+    try {
+      const fd = fs.openSync(tmp, 'wx', 0o600);
+      created = true;
+      try {
+        fs.writeFileSync(fd, fs.readFileSync(tempBaseline));
+      } finally {
+        fs.closeSync(fd);
+      }
+      fs.renameSync(tmp, dest);
+      committed = true;
+    } finally {
+      if (created && !committed) {
+        try { fs.unlinkSync(tmp); } catch { /* 仅清理本调用创建的临时文件 */ }
+      }
+    }
+    return dest;
+  } catch {
+    return tempBaseline;
+  }
+}
+
+function findRetainedBaseline(repoRoot, plan, managedPaths, currentBaseline) {
+  try {
+    const dir = retainedBaselineDir(repoRoot, plan.planFp);
+    if (isInside(repoRoot, dir) || !isOwnedPrivateDir(dir)) return null;
+    const candidate = path.join(dir, 'baseline.json');
+    if (!isOwnedRegularFile(candidate)) return null;
+    const abs = resolveExternalBaselinePath(repoRoot, candidate);
+    const base = loadDelegatedBaseline(repoRoot, abs);
+    assertBaselineOriginMatchesPlan(base, managedPaths, plan.targetBaseline);
+    assertBaselineExpectedMatchesCurrent(base, managedPaths, currentBaseline);
+    return abs;
+  } catch {
+    return null;
+  }
+}
+
 export function executePlan({ cwd, plan, approvedFp, baselinePath = null }) {
   const repoRoot = realRepoRoot(cwd);
   assertPlanIntegrity(plan);
@@ -2144,10 +2233,22 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null }) {
     if (!alreadyApplied) {
       throw new CliError(EXIT.ERROR, 'TARGET_BASELINE_DRIFT_BLOCKED: 目标动作路径已变化，请重新生成计划');
     }
+    let replayBaselinePath = null;
+    if (managedPaths.length > 0) {
+      if (activeBaselineInput) {
+        const base = loadDelegatedBaseline(repoRoot, activeBaselineInput);
+        assertBaselineOriginMatchesPlan(base, managedPaths, plan.targetBaseline);
+        assertBaselineExpectedMatchesCurrent(base, managedPaths, currentBaseline);
+        replayBaselinePath = activeBaselineInput;
+      } else {
+        replayBaselinePath = findRetainedBaseline(repoRoot, plan, managedPaths, currentBaseline);
+      }
+    }
     return {
       schema: 'lazypack-execution/1',
       status: 'applied',
       planFp: plan.planFp,
+      ...(replayBaselinePath ? { baselinePath: replayBaselinePath } : {}),
       actions: actions.map((action) => ({
         path: action.path,
         action: action.action,
@@ -2312,11 +2413,17 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null }) {
   } finally {
     if (succeeded && (activeBaselineInput || managedPaths.length === 0)) fs.rmSync(tempRoot, { recursive: true, force: true });
   }
+  const returnedBaseline = managedPaths.length > 0 && !activeBaselineInput
+    ? retainInternalBaseline(repoRoot, plan.planFp, activeBaseline)
+    : null;
+  if (returnedBaseline && returnedBaseline !== activeBaseline) {
+    try { fs.rmSync(tempRoot, { recursive: true, force: true }); } catch { /* 内部基线已持久化到稳定路径 */ }
+  }
   return {
     schema: 'lazypack-execution/1',
     status: 'applied',
     planFp: plan.planFp,
-    ...(managedPaths.length > 0 && !activeBaselineInput ? { baselinePath: activeBaseline } : {}),
+    ...(returnedBaseline ? { baselinePath: returnedBaseline } : {}),
     actions: results
   };
 }

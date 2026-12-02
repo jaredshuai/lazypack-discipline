@@ -918,7 +918,31 @@ test('setup actions：确定性 spec、resolved 槽保留聚合命令、换行�
   const second = helper(workspace, ['execute', '--cwd', workspace.repo, '--plan', planFile, '--approved-fp', planned.planFp], { expect: EXIT.OK });
   const secondResult = JSON.parse(second.stdout.trim().split(/\r?\n/).at(-1));
   assert.equal(secondResult.status, 'applied');
+  assert.equal(secondResult.baselinePath, firstResult.baselinePath, '无外部基线的幂等重放也必须返回可复用的内部 baselinePath');
+  assert.equal(fs.existsSync(secondResult.baselinePath), true);
   assert.deepEqual(snapshotRepo(workspace), beforeSecond, '幂等二次执行不得改变目标仓字节或目录');
+  const internalReplayVerify = verify(workspace, planFile, { baseline: secondResult.baselinePath });
+  assert.equal(internalReplayVerify.report.outcome, 'partial');
+  assert.equal(checkOf(internalReplayVerify.report, 'managed-blocks').status, 'passed');
+  assert.equal(checkOf(internalReplayVerify.report, 'hook-static').status, 'passed');
+
+  // 同一计划在带外部写前基线的幂等重放，必须继续返回该基线供 verify 直接使用；
+  // 事后另采基线或未经过 write 更新写后预期的旧基线均必须被拒绝。
+  const replay = makeSetupWorkspace(t);
+  const replayPlan = planNamed(replay, scan(replay).file, 'replay-plan.json');
+  const replayBaseline = snapshotBaseline(replay, replayPlan.plan, 'replay');
+  const unusedPreBaseline = snapshotBaseline(replay, replayPlan.plan, 'replay-unused-pre');
+  execute(replay, replayPlan.file, replayPlan.plan, { baseline: replayBaseline });
+  const replayed = execute(replay, replayPlan.file, replayPlan.plan, { baseline: replayBaseline });
+  assert.equal(replayed.baselinePath, path.resolve(replayBaseline));
+  assert.equal(fs.existsSync(replayed.baselinePath), true);
+  const replayVerify = verify(replay, replayPlan.file, { baseline: replayed.baselinePath });
+  assert.equal(replayVerify.report.outcome, 'partial');
+  const foreignReplayBaseline = snapshotBaseline(replay, replayPlan.plan, 'replay-foreign');
+  for (const badBaseline of [foreignReplayBaseline, unusedPreBaseline]) {
+    const badReplay = helper(replay, ['execute', '--cwd', replay.repo, '--plan', replayPlan.file, '--approved-fp', replayPlan.plan.planFp, '--baseline', badBaseline], { expect: EXIT.ERROR });
+    assert.match(badReplay.stderr, /TARGET_BASELINE_DRIFT_BLOCKED/);
+  }
 
   // 新计划无变更重跑：render 返回空串（零确认）
   const { file: facts2 } = scan(workspace);
@@ -2426,7 +2450,7 @@ test('hook-runtime：默认不实跑（partial）；--hook-run authorized 经 gi
   assert.ok(authorized.report.slots.find((slot) => slot.slot === 'format').runtime.lines.includes('[lazypack] Running format: echo format-out'));
   assert.ok(authorized.report.slots.every((slot) => slot.runtime.lines.some((line) => /\[lazypack\] \w+ check passed\./.test(line))));
   assert.ok(authorized.report.slots.every((slot) => slot.runtime.lines.every((line) => line.includes('[lazypack]'))), '只收 [lazypack] 行，不把命令自身输出当证据');
-  // 块前 exit 0 使受管块不可达：git 退出 0 但没有 [lazypack] 输出 → 运行时未验证，不写成通过。
+  // 篡改受管块外的 Hook 字节后，静态前置核验失败；即使请求授权实跑，也必须以 RUNTIME_PREREQUISITE_FAILED 阻止运行时。
   const hookBytes = fs.readFileSync(hookFile(ws));
   fs.writeFileSync(hookFile(ws), Buffer.concat([Buffer.from('#!/bin/sh\nexit 0\n'), hookBytes.subarray('#!/bin/sh\n'.length)]));
   const blindFile = path.join(ws.out, 'blind.json');
@@ -2437,7 +2461,7 @@ test('hook-runtime：默认不实跑（partial）；--hook-run authorized 经 gi
     { ran: blindRuntime.ran, exit: blindRuntime.exit, status: blindRuntime.status, code: blindRuntime.code },
     { ran: false, exit: null, status: 'not-run', code: 'RUNTIME_PREREQUISITE_FAILED' }
   );
-  assert.equal(blind.outcome, 'blocked', '块外字节被改，托管块与静态验收同时失败');
+  assert.equal(blind.outcome, 'blocked', 'Hook 字节被改后，托管块与静态验收同时失败');
   fs.writeFileSync(hookFile(ws), hookBytes);
 
   // 触发条件不满足（原样重跑的全 noop 计划）：即使授权也不实跑。
@@ -2678,6 +2702,50 @@ test('verify 输出不能覆盖计划或基线；新建 seed 漂移阻断而保�
   const preservedSeed = preservedResult.report.actions.find((action) => action.action === 'seed-copy-if-absent' && action.path === 'scripts/changelog.mjs');
   assert.deepEqual({ status: preservedSeed.status, ok: preservedSeed.ok, matchesSource: preservedSeed.evidence.matchesSource }, { status: 'present', ok: true, matchesSource: false });
   assert.equal(preservedResult.report.outcome, 'partial');
+});
+
+test('Git 退出 0 但无 [lazypack] 输出时记运行时未验证', async (t) => {
+  const ws = makeSetupWorkspace(t);
+  const helperModule = await import(pathToFileURL(path.join(ws.skill, 'scripts', 'setup_helper.mjs')).href);
+  const recorded = helperModule.recordHookRun(ws.repo, {
+    exit: 0,
+    timedOut: false,
+    spawnError: null,
+    stdout: '',
+    stderr: ''
+  });
+  const runtime = recorded.check;
+  assert.deepEqual(
+    { exit: runtime.exit, invocation: runtime.invocation, gate: runtime.gate, status: runtime.status },
+    { exit: 0, invocation: 'unverified', gate: 'unverified', status: 'unverified' }
+  );
+  assert.ok(recorded.runtimeEvidence.every((slot) => slot.reached === false));
+  assert.deepEqual(helperModule.checkStatusCounts([{ ran: true, status: 'passed' }, { ran: true, status: 'passed' }, runtime]), {
+    passed: 2,
+    failed: 0,
+    unverified: 1,
+    notRun: 0
+  });
+
+  // 端到端 blind-Git 路径：受管块前的条件分支使受管门禁不可达，静态验收合法放行后，
+  // 真实 `git hook run pre-commit` 退出 0 且无 [lazypack] 输出 → 运行时记为 unverified，outcome 为 partial。
+  const blindWs = makeSetupWorkspace(t, { scripts: {}, judgments: [], setup: { preset: echoPreset() } });
+  fs.mkdirSync(path.dirname(hookFile(blindWs)), { recursive: true });
+  fs.writeFileSync(hookFile(blindWs), '#!/bin/sh\nif true; then exit 0; fi\n', 'utf8');
+  if (!IS_WINDOWS) fs.chmodSync(hookFile(blindWs), 0o755);
+  const blindPlan = planNamed(blindWs, scan(blindWs).file, 'blind-plan.json');
+  const blindBaseline = snapshotBaseline(blindWs, blindPlan.plan, 'blind-pre');
+  execute(blindWs, blindPlan.file, blindPlan.plan, { baseline: blindBaseline });
+  const blindVerified = verify(blindWs, blindPlan.file, { baseline: blindBaseline, hookRun: 'authorized', expect: EXIT.OK });
+  assert.equal(blindVerified.report.outcome, 'partial');
+  assert.equal(checkOf(blindVerified.report, 'managed-blocks').status, 'passed');
+  assert.equal(checkOf(blindVerified.report, 'hook-static').status, 'passed');
+  const blindRuntime = checkOf(blindVerified.report, 'hook-runtime');
+  assert.deepEqual(
+    { ran: blindRuntime.ran, exit: blindRuntime.exit, invocation: blindRuntime.invocation, gate: blindRuntime.gate, status: blindRuntime.status },
+    { ran: true, exit: 0, invocation: 'unverified', gate: 'unverified', status: 'unverified' }
+  );
+  assert.ok(blindVerified.report.slots.every((slot) => slot.runtime.ran === true && slot.runtime.reached === false));
 });
 
 test('Git 调用失败保留诊断并记未验证，不冒充已观察到的门禁失败', async (t) => {
