@@ -121,10 +121,11 @@ description: >-
 
 ### 第 3 步：必要未知澄清 (拆分为通用澄清与门禁配置)
 
-**执行顺序说明**：本步骤拆分为三个子阶段，按顺序执行：
+**执行顺序说明**：本步骤拆分为四个子阶段，按顺序执行：
 - **3.A 通用纪律澄清**：语言无关，总是执行（访谈留存、文档归属）
 - **3.B 语言与质量门禁配置**：语言相关，按探测结果条件触发（仅当探测到语言或用户显式选择配置时）
 - **3.C 项目层 UI 装配（按需）**：语言无关，独立于 3.B；即使 3.B 被跳过（含空仓拒绝质量门禁）也要询问一次
+- **3.D 执行方法层（按需）**：语言无关，独立于 3.B/3.C；引导用户按需启用 [execution-playbooks](recipes/execution-playbooks.md)
 
 ---
 
@@ -246,6 +247,17 @@ description: >-
 
 ---
 
+#### 3.D 执行方法层（按需）
+
+本子阶段决定是否装配项目级执行方法层模板，与语言门禁（3.B）及 UI 模板（3.C）彼此独立，可单独启用或跳过：
+
+- **询问内容**：询问用户是否装配 `execution-playbooks`（含 10 份任务执行 Playbook、24 条按需原则单文件、子代理契约、项目本地验证技能模板、多引擎工具映射表与 Node 标准库静态校验器；配方正文见 [recipes/execution-playbooks.md](recipes/execution-playbooks.md)，随包资产在 [assets/execution-playbooks/](assets/execution-playbooks/)）。
+- **激活与上下文预算**：显式按需点名激活，不注册常驻 SessionStart Hook，对常驻 `AGENTS.md` / `CLAUDE.md` 受管块新增 **+0 字节**；按需单任务读取仅加载命中 Playbook 与原则叶正文。
+- **写盘与保护**：全部 17 项资产均以 `seed-copy-if-absent`（`managed: false`）写入，目标已存在时原位保留不覆盖；如启用，随 `setup_helper.mjs verify` 一并运行只读 `playbooks-static` 校验。
+- **不采纳时**：记录 `playbooks-recipe-declined`，不纳入计划、零写入；严禁未获用户选择私自写入。
+
+---
+
 ### 第 4 步：生成拟写入草案与整体确认 (Overall Confirmation)
 
 **托管产物写前基线**：复用第 2 步在任何写入前采集的基线；如本轮新增目标路径，应在展示和确认草案前为尚未写过的路径另建基线，保留此前基线，最终逐份核验。显式文件列表、基线与写入 spec 均放系统临时目录，按 [managed-blocks.md §5.3.1](references/managed-blocks.md#531-确定性写入与最终核验) 操作；不得用实时文件刷新原基线来掩盖并发变化。草案渲染与最终写盘使用同一份已展开模板。
@@ -254,6 +266,7 @@ description: >-
 - 若 3.B 已执行（配置了质量门禁）：展示完整草案（通用纪律产物 + 质量门禁产物）
 - 若 3.B 被跳过（用户选择"暂不配置"或空仓未配置门禁）：仅展示通用纪律产物，不展示 Hook 文件、依赖安装计划、门禁接线清单等质量门禁相关内容
 - 若 3.C 采纳 Recipe 5：无论 3.B 是否执行，都额外展示"UI 装配产物"（完整复制清单、`npm ci` 副作用、复验命令与哈希核对）
+- 若 3.D 采纳 `execution-playbooks`：在确认清单中展示 17 项非受管种子复制/原位保留动作、常驻入口 +0 字节声明及 `check_playbooks.mjs` 只读核验说明
 
 在对话中一次性展示完整变更草案，供用户统览与决策：
 
@@ -464,6 +477,7 @@ description: >-
 - [presets/python-uv-ruff.md](presets/python-uv-ruff.md)：首发 Python 质量门禁配方数据卡（只读源）。
 - [presets/ts-biome-vitest.md](presets/ts-biome-vitest.md)：TypeScript/JavaScript 质量门禁配方数据卡（只读源）。
 - [recipes/mutation-testing.md](recipes/mutation-testing.md)：变异测试配方数据卡（只读源，多语言优先级 0 补充质检层）；分发资源在 [assets/mutation/](assets/mutation/)。
+- [recipes/execution-playbooks.md](recipes/execution-playbooks.md)：执行方法层按需配方数据卡（只读源）；随包分发 17 项资产在 [assets/execution-playbooks/](assets/execution-playbooks/)。
 - [assets/react-vite-app-shell-1/](assets/react-vite-app-shell-1/)：App Shell 1 起始副本（随包分发，`SHA256SUMS` 固定关键文件）。
 - [MANIFEST.json](MANIFEST.json) 与 [scripts/package_manifest.mjs](scripts/package_manifest.mjs)：本包分发清单（每个文件的路径与 sha256、工具脚本版本）与包检查；装配前的资源完整性核验见第 1 步开头。
 - `lazypack-core.unit.json`、`presets/*.unit.json`、`recipes/*.unit.json` 与 [scripts/unit_contracts.mjs](scripts/unit_contracts.mjs)：各单元的机器可读契约（适用的必要条件、文件清单、验证命令、验证证据）与校验器。契约只放可判定的事实，目前只用于校验和生成矩阵；是否适用、怎么装配仍以卡片正文为准。

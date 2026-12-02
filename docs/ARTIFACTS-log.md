@@ -8,6 +8,15 @@
 - 本文件的相对链接由 [文档关系声明](agents/doc-pairs.md) 的 P4 覆盖。
 
 ## 每轮记录
+
+### 2026-12-03 Issue #135：新增 execution-playbooks 执行方法层按需配方单元
+
+- 检查范围：P1–P5、P8–P11 全部 9 条；人工核对 `execution-playbooks` 的 L0–L4 分层边界、17 项随包资产、`check_playbooks.mjs` 静态校验及 `AGENTS.md` +0 字节增量，确认未修改 `docs/DECISIONS.md` 与 `skills/lazypack-setup/references/DECISIONS.md`，本条不写仓外本地路径。
+- 依据版本：开工 `2a95b6e`；收尾为本轮 `feat/recipe-execution-playbooks-135` 工作区；声明文件 `docs/agents/doc-pairs.md`，检查器 `node scripts/check_doc_pairs.mjs`。
+- 处理结果：已同步；新增 `skills/lazypack-setup/recipes/execution-playbooks.md`、`execution-playbooks.unit.json`（`evidence: []`）与 `assets/execution-playbooks/` 17 项资产，最小扩展 `setup_helper.mjs`、`setup-pipeline.md`、`SKILL.md` 3.D、`clean-room-install.md`、`test_clean_room_install.mjs`、`test_execution_playbooks.mjs` 及 `docs/ARTIFACTS.md` 并重生成 `references/unit-matrix.md` 与 `MANIFEST.json`，且已完成 PR #145 首轮 19 条与第二轮 5 条 Cubic P2 评审修复（含首轮 19 项修复，以及第二轮补齐 `check_playbooks.mjs` 对列表/非标量 `model:` 与派生 `verify-*/SKILL.md` `disable-model-invocation: true` 的硬校验、`setup_helper.mjs` 对选定 `execution-playbooks` 完整种子集与强制执行 `playbooks-static` 的绑定、以及 step 3 段落边界与符号链接权限回归）。全量本地门禁已实跑通过：`node scripts/run_tests.mjs --fast` 为 19 passed、0 failed、3 skipped（含 `test_execution_playbooks.mjs` 30/30、`test_clean_room_install.mjs` 7/7 与 `test_setup_helper.mjs`），`check_doc_pairs.mjs` 为 9/9 PASS，包清单六项、单元契约、`DECISIONS.md` 零改动与 `git diff --check` 均通过。
+- 未覆盖范围：跨宿主长会话接续、`verify-<app>` 真实外部业务仓实跑与实际 tokenizer 开销目前均为未验证（已在配方卡 §8 与契约空 `evidence` 如实标明）；本机未跑按分类跳过的三个需夹具依赖与网络集成测试，亦未建新 worktree、未使用 Docker、未改任何用户级全局 Skill 目录。
+- 未决事项：提交推送到 PR #145 后，在远端核验三平台 CI 与 Cubic 自动复审跟进结果。
+
 ### 2026-12-03 PR #144 首轮评审修复收尾
 
 - 检查范围：P1–P5、P8–P11 全部 9 条；人工核对 Cubic 15 条与 Factory-Droid 30 条 inline 及 3 条 body 已落在工作区，确认未修改 `docs/DECISIONS.md`，本条不写仓外路径。

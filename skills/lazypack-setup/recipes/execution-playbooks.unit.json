@@ -1,0 +1,48 @@
+{
+  "schema": "lazypack-unit/1",
+  "id": "execution-playbooks",
+  "version": "1.0.0",
+  "kind": "recipe",
+  "card": "execution-playbooks.md",
+  "applies_when": [
+    { "probe": "command-exists", "command": "node" }
+  ],
+  "provides": [
+    "execution-playbooks",
+    "execution-principles",
+    "subagent-contract",
+    "verify-skill-template",
+    "engine-tool-map",
+    "playbook-lint"
+  ],
+  "files": [
+    { "source": "assets/execution-playbooks/NOTICE.md", "target": ".agents/playbooks/NOTICE.md", "mode": "0644", "managed": false },
+    { "source": "assets/execution-playbooks/.agents/playbooks/autonomous-run.md", "target": ".agents/playbooks/autonomous-run.md", "mode": "0644", "managed": false },
+    { "source": "assets/execution-playbooks/.agents/playbooks/babysit.md", "target": ".agents/playbooks/babysit.md", "mode": "0644", "managed": false },
+    { "source": "assets/execution-playbooks/.agents/playbooks/bug-fix.md", "target": ".agents/playbooks/bug-fix.md", "mode": "0644", "managed": false },
+    { "source": "assets/execution-playbooks/.agents/playbooks/feature.md", "target": ".agents/playbooks/feature.md", "mode": "0644", "managed": false },
+    { "source": "assets/execution-playbooks/.agents/playbooks/investigation.md", "target": ".agents/playbooks/investigation.md", "mode": "0644", "managed": false },
+    { "source": "assets/execution-playbooks/.agents/playbooks/multi-phase-plan.md", "target": ".agents/playbooks/multi-phase-plan.md", "mode": "0644", "managed": false },
+    { "source": "assets/execution-playbooks/.agents/playbooks/opening-a-pr.md", "target": ".agents/playbooks/opening-a-pr.md", "mode": "0644", "managed": false },
+    { "source": "assets/execution-playbooks/.agents/playbooks/pause-safely.md", "target": ".agents/playbooks/pause-safely.md", "mode": "0644", "managed": false },
+    { "source": "assets/execution-playbooks/.agents/playbooks/refactoring.md", "target": ".agents/playbooks/refactoring.md", "mode": "0644", "managed": false },
+    { "source": "assets/execution-playbooks/.agents/playbooks/session-pickup.md", "target": ".agents/playbooks/session-pickup.md", "mode": "0644", "managed": false },
+    { "source": "assets/execution-playbooks/.agents/skills/verify-app-template/SKILL.md", "target": ".agents/skills/verify-app-template/SKILL.md", "mode": "0644", "managed": false },
+    { "source": "assets/execution-playbooks/.agents/skills/verify-app-template/features/README.md", "target": ".agents/skills/verify-app-template/features/README.md", "mode": "0644", "managed": false },
+    { "source": "assets/execution-playbooks/docs/agents/engine-tool-map.md", "target": "docs/agents/engine-tool-map.md", "mode": "0644", "managed": false },
+    { "source": "assets/execution-playbooks/docs/agents/execution-principles.md", "target": "docs/agents/execution-principles.md", "mode": "0644", "managed": false },
+    { "source": "assets/execution-playbooks/docs/agents/subagent-contract.md", "target": "docs/agents/subagent-contract.md", "mode": "0644", "managed": false },
+    { "source": "assets/execution-playbooks/scripts/check_playbooks.mjs", "target": "scripts/check_playbooks.mjs", "mode": "0644", "managed": false }
+  ],
+  "verify": [
+    { "command": "node scripts/check_playbooks.mjs", "expect_exit": 0, "cwd": "target-root" },
+    { "command": "node scripts/check_playbooks.mjs --check-invalid-fixture", "expect_exit": 1, "cwd": "target-root" }
+  ],
+  "evidence": [],
+  "rules": [
+    "execution-playbooks.md §2",
+    "execution-playbooks.md §3",
+    "execution-playbooks.md §4",
+    "execution-playbooks.md §6"
+  ]
+}
