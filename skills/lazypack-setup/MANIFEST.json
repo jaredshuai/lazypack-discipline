@@ -343,7 +343,7 @@
     },
     {
       "path": "references/setup-pipeline.md",
-      "sha256": "f30bb619f038e01bdb18d6c5b8486b64953d3e1742cb2ed033c82bad00f1638c"
+      "sha256": "8111dd53fee6593e2915ee860d14ace99e8a9e029382f0b9ccb1870fac23cb7c"
     },
     {
       "path": "references/unit-matrix.md",
@@ -383,7 +383,7 @@
     },
     {
       "path": "scripts/setup_helper.mjs",
-      "sha256": "d031f01544695648bce6654d83879510158c1a31c82818525723e791d906f53f"
+      "sha256": "3976aa6495449e53e1fe9302bdabb83eba325581c03ed63197373fc629b49ece"
     },
     {
       "path": "scripts/unit_contracts.mjs",

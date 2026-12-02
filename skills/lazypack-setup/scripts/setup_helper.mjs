@@ -1117,14 +1117,54 @@ const SAFE_TOOL_ARG_RE = /^[A-Za-z0-9_@./:^+-]+$/;
 const SAFE_SCRIPT_VALUE_RE = /^[^\r\n\0]+$/;
 
 function readBundledFileChecked(baseDir, relParts, label, noun = '包内文件') {
-  const abs = path.join(baseDir, ...relParts);
-  const stat = lstatOrNull(abs, label);
-  if (!stat || stat.isSymbolicLink() || !stat.isFile()) {
+  const realSkillRoot = fs.realpathSync(SKILL_ROOT);
+  const baseStat = lstatOrNull(baseDir, label);
+  if (baseStat?.isSymbolicLink()) {
+    throw new CliError(EXIT.UNSAFE, `${noun}基目录真实路径越界：${label}`);
+  }
+  let realBaseDir;
+  try {
+    realBaseDir = fs.realpathSync(baseDir);
+  } catch {
     throw new CliError(EXIT.ERROR, `${noun}缺失或不是普通文件：${label}`);
   }
-  const realBaseDir = fs.realpathSync(baseDir);
+  if (!isInside(realSkillRoot, realBaseDir)) {
+    throw new CliError(EXIT.UNSAFE, `${noun}基目录真实路径越界：${label}`);
+  }
+  const abs = path.join(baseDir, ...relParts);
+  const relFromSkill = path.relative(SKILL_ROOT, abs);
+  if (!relFromSkill || relFromSkill === '..' || relFromSkill.startsWith(`..${path.sep}`) || path.isAbsolute(relFromSkill)) {
+    throw new CliError(EXIT.UNSAFE, `${noun}路径越界出 skill 根目录：${label}`);
+  }
+  const segments = relFromSkill.split(path.sep);
+  let cur = SKILL_ROOT;
+  for (let i = 0; i < segments.length; i += 1) {
+    cur = path.join(cur, segments[i]);
+    const st = lstatOrNull(cur, label);
+    if (!st) {
+      throw new CliError(EXIT.ERROR, `${noun}缺失或不是普通文件：${label}`);
+    }
+    const isLast = i === segments.length - 1;
+    if (!isLast) {
+      if (st.isSymbolicLink()) {
+        throw new CliError(EXIT.UNSAFE, `${noun}目录路径含符号链接越界：${label}`);
+      }
+      if (!st.isDirectory()) {
+        throw new CliError(EXIT.ERROR, `${noun}缺失或不是普通文件：${label}`);
+      }
+    } else {
+      if (st.isSymbolicLink()) {
+        let escapes = true;
+        try { escapes = !isInside(realSkillRoot, fs.realpathSync(cur)); } catch { escapes = true; }
+        throw new CliError(escapes ? EXIT.UNSAFE : EXIT.ERROR, `${noun}不能是符号链接：${label}`);
+      }
+      if (!st.isFile()) {
+        throw new CliError(EXIT.ERROR, `${noun}缺失或不是普通文件：${label}`);
+      }
+    }
+  }
   const real = fs.realpathSync(abs);
-  if (!isInside(realBaseDir, real)) {
+  if (!isInside(realBaseDir, real) || !isInside(realSkillRoot, real)) {
     throw new CliError(EXIT.UNSAFE, `${noun}真实路径越界：${label}`);
   }
   return { abs: real, buf: fs.readFileSync(real) };
@@ -1205,6 +1245,11 @@ export function loadPresetDefinition(presetId) {
         bin: 'uv',
         argv: ['add', '--dev', ...packages],
         command: `uv add --dev ${packages.join(' ')}`
+      }),
+      syncSpec: () => ({
+        bin: 'uv',
+        argv: ['sync'],
+        command: 'uv sync'
       }),
       callableSpec: (tool) => ({
         bin: 'uv',
@@ -1290,6 +1335,11 @@ export function loadPresetDefinition(presetId) {
       bin: 'pnpm',
       argv: ['add', '-D', ...packages],
       command: `pnpm add -D ${packages.join(' ')}`
+    }),
+    syncSpec: () => ({
+      bin: 'pnpm',
+      argv: ['install'],
+      command: 'pnpm install'
     }),
     callableSpec: (tool) => ({
       bin: 'pnpm',
@@ -1476,10 +1526,7 @@ function declaredPresetPackages(repoRoot, presetId) {
         const rhs = kvMatch[2].trim();
         const isTargetArray =
           (section === 'project' && key === 'dependencies') ||
-          section === 'project.optional-dependencies' ||
-          section.startsWith('project.optional-dependencies.') ||
-          section === 'dependency-groups' ||
-          section.startsWith('dependency-groups.');
+          (section === 'dependency-groups' && key === 'dev');
         if (isTargetArray && rhs.startsWith('[')) {
           for (const spec of extractTomlQuotedStrings(rhs)) {
             const name = packageNameOf(spec, 'python-uv-ruff');
@@ -1502,6 +1549,70 @@ function declaredPresetPackages(repoRoot, presetId) {
     }
   }
   return declared;
+}
+
+function isLocalPresetEnvReady(repoRoot, presetDef, adoptedSlots) {
+  const tools = dedupPresetCallableTools(presetDef, adoptedSlots).map((item) => item.tool);
+  if (tools.length === 0) return true;
+  const envDirName = presetDef.id === 'ts-biome-vitest' ? 'node_modules' : '.venv';
+  const envDirAbs = path.join(repoRoot, envDirName);
+  const envStat = lstatOrNull(envDirAbs, envDirName);
+  if (!envStat || envStat.isSymbolicLink() || !envStat.isDirectory()) return false;
+  let realEnvDir;
+  try {
+    realEnvDir = fs.realpathSync(envDirAbs);
+  } catch {
+    return false;
+  }
+  if (!isInside(repoRoot, realEnvDir)) return false;
+
+  if (presetDef.id === 'ts-biome-vitest') {
+    const binDir = path.join(realEnvDir, '.bin');
+    const binStat = lstatOrNull(binDir, `${envDirName}/.bin`);
+    if (!binStat || binStat.isSymbolicLink() || !binStat.isDirectory()) return false;
+    let realBinDir;
+    try {
+      realBinDir = fs.realpathSync(binDir);
+    } catch {
+      return false;
+    }
+    if (!isInside(realEnvDir, realBinDir)) return false;
+    for (const tool of tools) {
+      const candidates = process.platform === 'win32'
+        ? [`${tool}.cmd`, `${tool}.exe`, tool]
+        : [tool];
+      const found = candidates.some((name) => {
+        const candAbs = path.join(realBinDir, name);
+        const st = lstatOrNull(candAbs, `${envDirName}/.bin/${name}`);
+        if (!st) return false;
+        try {
+          return isInside(repoRoot, fs.realpathSync(candAbs)) && fs.statSync(candAbs).isFile();
+        } catch {
+          return false;
+        }
+      });
+      if (!found) return false;
+    }
+    return true;
+  }
+
+  for (const tool of tools) {
+    const relCandidates = process.platform === 'win32'
+      ? [`Scripts/${tool}.exe`, `Scripts/${tool}.cmd`, `Scripts/${tool}`, `bin/${tool}`]
+      : [`bin/${tool}`];
+    const found = relCandidates.some((rel) => {
+      const candAbs = path.join(realEnvDir, ...rel.split('/'));
+      const st = lstatOrNull(candAbs, `${envDirName}/${rel}`);
+      if (!st) return false;
+      try {
+        return isInside(repoRoot, fs.realpathSync(candAbs)) && fs.statSync(candAbs).isFile();
+      } catch {
+        return false;
+      }
+    });
+    if (!found) return false;
+  }
+  return true;
 }
 
 function stripDevDependencies(pkgObj) {
@@ -2995,12 +3106,11 @@ function validatePlanActions(actions, { recipes = [], conditional = null } = {})
       const expectedPackages = dedupPresetPackages(def, action.slots);
       if (
         !Array.isArray(action.packages) ||
-        action.packages.length === 0 ||
         !isStrictOrderedSubsequence(action.packages, expectedPackages)
       ) {
         throw new CliError(EXIT.ERROR, 'PLAN_ACTION_UNAUTHORIZED: dep-install 包列表与配方去重基线不一致');
       }
-      const expectedSpec = def.installSpec(action.packages);
+      const expectedSpec = action.packages.length > 0 ? def.installSpec(action.packages) : def.syncSpec();
       if (action.path !== def.manifestPath || action.packageManager !== def.packageManager || action.bin !== expectedSpec.bin) {
         throw new CliError(EXIT.ERROR, `PLAN_ACTION_UNAUTHORIZED: dep-install 的 manifest/管理器与配方 ${def.id} 不一致`);
       }
@@ -3332,8 +3442,9 @@ export function buildSetupActions({ cwd, answers, plannedSlots = [] }) {
         const def = preset.definition;
         const declared = declaredPresetPackages(repoRoot, preset.id);
         const packages = dedupPresetPackages(def, adoptedSlots).filter((pkg) => !declared.has(packageNameOf(pkg, preset.id)));
-        if (packages.length > 0) {
-          const installSpec = def.installSpec(packages);
+        const envReady = packages.length === 0 && isLocalPresetEnvReady(repoRoot, def, adoptedSlots);
+        if (packages.length > 0 || !envReady) {
+          const installSpec = packages.length > 0 ? def.installSpec(packages) : def.syncSpec();
           actions.push({
             id: 'dep-install',
             action: 'dep-install',
@@ -3922,7 +4033,8 @@ export function renderPlan(plan) {
       lines.push(`- 清单补缺 ${action.path}（格式=${action.format}，${action.effect === 'noop' ? '已齐全，不修改' : `补齐 ${addedPairs.join('、')}`}）`);
     } else if (action.action === 'dep-install') {
       lines.push(`- 批量依赖安装（配方=${action.presetId}，策略=${action.policy}，最多重试 ${action.retries} 次）：${action.command}`);
-      lines.push(`  目标清单：${action.path}；去重包：${action.packages.join('、')}；覆盖槽位：${action.slots.join('、')}`);
+      const pkgSummary = action.packages.length > 0 ? action.packages.join('、') : '无新增（仅同步清单已声明依赖）';
+      lines.push(`  目标清单：${action.path}；去重包：${pkgSummary}；覆盖槽位：${action.slots.join('、')}`);
       lines.push('  失败归因：若安装失败将统一标为 install-failed:preset:install-error 并如实报告部分写入残留，不宣称自动完全回滚；既有槽不降级');
     } else if (action.action === 'callable-check') {
       lines.push(`- 可调用核验 ${action.tool}（决定槽位=${action.decides.join('、')}）：${action.command}`);
