@@ -8,6 +8,15 @@
 - 本文件的相对链接由 [文档关系声明](agents/doc-pairs.md) 的 P4 覆盖。
 
 ## 每轮记录
+
+### 2026-12-03 Issue #135：新增 execution-playbooks 执行方法层按需配方单元
+
+- 检查范围：P1–P5、P8–P11 全部 9 条；人工核对 `execution-playbooks` 的 L0–L4 分层边界、17 项随包资产、`check_playbooks.mjs` 静态校验及 `AGENTS.md` +0 字节增量，确认未修改 `docs/DECISIONS.md` 与 `skills/lazypack-setup/references/DECISIONS.md`，本条不写仓外本地路径。
+- 依据版本：开工 `2a95b6e`；收尾为本轮 `feat/recipe-execution-playbooks-135` 工作区；声明文件 `docs/agents/doc-pairs.md`，检查器 `node scripts/check_doc_pairs.mjs`。
+- 处理结果：已同步；新增 `skills/lazypack-setup/recipes/execution-playbooks.md`、`execution-playbooks.unit.json`（`evidence: []`）与 `assets/execution-playbooks/` 17 项资产（含双 MIT 许可 `NOTICE.md`、10 份 Playbook、24 条按需原则叶单文件、`subagent-contract.md`、`engine-tool-map.md`、`verify-app-template` 与 Node 标准库 `check_playbooks.mjs`），并最小扩展 `setup_helper.mjs`、`setup-pipeline.md`、`SKILL.md` 3.D、`clean-room-install.md`、`test_clean_room_install.mjs`、`test_execution_playbooks.mjs` 及 `docs/ARTIFACTS.md` 登记项；已重生成 `references/unit-matrix.md` 与 `MANIFEST.json` 并通过单元契约与包清单检查。
+- 未覆盖范围：跨宿主长会话接续、`verify-<app>` 真实外部业务仓实跑与实际 tokenizer 开销目前均为未验证（已在配方卡 §8 与契约空 `evidence` 如实标明）；本机未跑需夹具依赖与网络的三个集成测试，亦未建新 worktree、未使用 Docker、未改任何用户级全局 Skill 目录。
+- 未决事项：需在全部编辑结束后执行全量本地门禁（`run_tests.mjs --fast`、文档关系、包检查与 diff 检查），提交推送后在 PR 中核验三系统 CI 与自动评审意见。
+
 ### 2026-12-03 PR #144 首轮评审修复收尾
 
 - 检查范围：P1–P5、P8–P11 全部 9 条；人工核对 Cubic 15 条与 Factory-Droid 30 条 inline 及 3 条 body 已落在工作区，确认未修改 `docs/DECISIONS.md`，本条不写仓外路径。

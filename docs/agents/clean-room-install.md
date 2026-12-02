@@ -66,7 +66,7 @@ node scripts/run_tests.mjs test_clean_room_install
 - **预置**：没有执行，结论直接取自 `answers.json` 或夹具的形状。
 - **未覆盖**：没有执行，也没有替代。
 
-一个步骤可以占多行。第一列是 `SKILL.md` 的步骤编号：第 3 步按 3.A–3.C 小节，第 5 步按 0–9 编号条目。
+一个步骤可以占多行。第一列是 `SKILL.md` 的步骤编号：第 3 步按 3.A–3.D 小节，第 5 步按 0–9 编号条目。
 
 | 步骤 | 环节 | 覆盖情况 | 说明 |
 |---|---|---|---|
@@ -80,6 +80,7 @@ node scripts/run_tests.mjs test_clean_room_install
 | 3.B | 配方推荐与四槽取舍 | 预置 | 测试由 `answers.json` 预置四槽；既有命令与配方混合补槽由 `setup_helper.mjs plan` 处理 |
 | 3.B | 变异测试配方 | 预置 | 预置为拒绝。采纳分支未覆盖 |
 | 3.C | UI 配方 | 预置 | 预置为拒绝。采纳分支未覆盖 |
+| 3.D | 执行方法层按需配方 | 入口 + 预置 | 四份基础夹具预置拒绝；专项 `execution-playbooks` 净室用例通过 `answers.setup.recipes` 走完 `plan → render → execute → verify`（含 `playbooks-static`、常驻 +0 字节与二次重跑零改动） |
 | 4 | 草案展示与整体确认 | 入口 + 未覆盖 | 调用 `setup_helper.mjs render --plan` 生成固定确认清单（含 `core.hooksPath` 与可执行位两项生效动作；第二遍验证输出空串）；无人交互确认 |
 | 5.0 | 受控迁移与文档登记 | 未覆盖 | #109 不测迁移。`doc_helper.mjs execute` 有入口 |
 | 5.1 | 最小新仓配置与清单补缺 | 未覆盖 | 夹具自带 `package.json` / `pyproject.toml`，测试不补脚本、不改清单 |

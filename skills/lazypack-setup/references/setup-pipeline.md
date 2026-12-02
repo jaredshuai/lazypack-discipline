@@ -175,6 +175,7 @@ AI 只写 `judgments` 段，不改 `facts`，不改 `machineFp`。AI 对某条�
 | `preset` | 单配方对象，含合规 `id`、SemVer `version`、可选 `presetSrc` 与齐全四槽 `state/command/provenance`（均按严格枚举与读回语法校验，`wired` 时命令不得为空）；未采纳配方时为 `null`（若存在既有命令槽则仍生成无出处行的 Hook，否则不生成 Hook spec） |
 | `hookManager` | 可选，`native`（默认）、`existing-manager`、`paused` 或 `none`；非 `native` 时不生成 `.githooks/pre-commit` 动作，保留既有管理器或暂停现状 |
 | `stage` | 可选，`all`（默认）、`layer0`（只生成 Layer 0 与种子动作）或 `resident`（只读取当前磁盘依赖状态并生成常驻入口动作） |
+| `recipes` | 可选按需配方 ID 数组（当前支持 `["execution-playbooks"]`）；按契约生成非受管独占 `seed-copy-if-absent` 动作，常驻入口增量 +0 字节 |
 
 回答文件仍放目标仓之外；`setup` 只描述已确认的输入，不是可由 AI 自由扩展的动作清单。
 
@@ -207,7 +208,7 @@ AI 只写 `judgments` 段，不改 `facts`，不改 `machineFp`。AI 对某条�
 | 动作 | 额外字段与语义 |
 |---|---|
 | `managed-block-write` | `block`（白名单限定对应路径）、完整 `template` 与 `replacements`；所有托管块 `input` 共享解析后的 `commands`，`replacements` 包含确定性 `__GEN__`、`__INPUT__`、Hook 出处/命令/状态或四行固定指针文字 |
-| `seed-copy-if-absent` | `source` 为包内 `templates/` 白名单路径及 `sourceSha256`；目标存在时只保留，不存在时校验无符号链接后独占创建 |
+| `seed-copy-if-absent` | `source` 为包内 `templates/` 白名单路径或白名单按需配方 `assets/<recipe>/` 源路径及 `sourceSha256`；目标存在时只保留，不存在时校验无符号链接后独占创建 |
 | `directory-create-if-absent` | 规划与执行前核验路径安全且非已有文件/符号链接；目录存在时只保留，不覆盖内容 |
 | `changelog-init-if-absent` | `path` 固定为 `CHANGELOG.md`，`script` 固定为包内 `templates/changelog.mjs` 与 `sourceSha256`；目标缺失时直接调用受信任包内工具初始化，绝不执行目标仓自有脚本 |
 | `git-config-set` | `path` 固定 `.githooks`，`key` 固定 `core.hooksPath`、`value` 固定 `.githooks`、`scope` 固定 `local`；`current` 是出计划时以 `--local --no-includes` 读到的直接本地值，`effectiveCurrent` 是包含 Git includes 与其他作用域后的有效值（未设置均为 `null`）。任一为其他自定义值时 `plan` 退出 1。有效值已是 `.githooks` 时 `effect: noop`，否则 `apply`；计划与执行都要求 `--cwd` 是 Git 实际 worktree 根。必须排在同一计划 `pre-commit-hook` 写入之后，每个计划至多一条 |
@@ -283,16 +284,17 @@ AI 只写 `judgments` 段，不改 `facts`，不改 `machineFp`。AI 对某条�
 | `outcome` | `done`：计划有待写变更，且全部适用核验通过；`noop`：计划全是 `noop` / `preserve`，且全部适用核验通过；`partial`：其他核验通过，但存在适用的运行时核验而未验证（未授权、证据不全）；`blocked`：已运行核验失败、必需核验缺输入、运行时安全前置不满足，或任一动作落盘终态不符。Hook 不适用时不要求运行时证据 |
 | `actions` | 计划里每个动作的落盘终态 `{action, path, effect, status, ok, evidence?}`。直接看盘面与 Git 配置，不采信 `execute` 的自述；任一 `ok` 为 `false` 即 `blocked` |
 | `slots` | 原生 Hook 四槽的最终状态 `{slot, state, command, provenance, runtime}`，顺序 `format`、`lint`、`type`、`test`。`state` / `command` / `provenance` 取自 Hook 写入动作，`provenance` 取自出处行，Hook 没有出处行时为 `null`；计划没有原生 Hook 写入时为空数组 |
-| `checks` | 三项收尾核验，固定顺序 `managed-blocks` → `hook-static` → `hook-runtime`。每项至少 `{id, command, cwd, expectExit, exit, ran, status, timedOut}`；没跑的项不省略，写 `ran: false`、`status: "not-run"`、`timedOut: false` 与 `reason`，`blocking: true` 表示缺输入或安全前置失败导致 `blocked` |
+| `checks` | 收尾核验：固定前三项 `managed-blocks` → `hook-static` → `hook-runtime`；若计划含 `execution-playbooks` 静态检查器种子则追加 `playbooks-static`。每项至少 `{id, command, cwd, expectExit, exit, ran, status, timedOut}`；没跑的项不省略，写 `ran: false`、`status: "not-run"`、`timedOut: false` 与 `reason`，`blocking: true` 表示缺输入或安全前置失败导致 `blocked` |
 | `kept` | 恒为 `null`：`verify` 只读，不产生需要保留的临时证据，结果文件本身就是证据 |
 
-### `checks` 的三项
+### `checks` 各项
 
 | `id` | 委托谁 | 什么时候跑 | 通过条件 | 专有字段 |
 |---|---|---|---|---|
 | `managed-blocks` | `managed_blocks.mjs verify --cwd <目标仓> --baseline <基线>` | 给了 `--baseline` 就跑，核对基线里的全部路径；计划含托管块写入却没给基线时不跑并 `blocking: true` | 退出 0 | `files`（基线条目数）、`failures`（`{path, code, reason}`，失败诊断原样来自 `managed_blocks.mjs`） |
 | `hook-static` | `verify_hook_install.mjs --cwd <目标仓> --mode new` 或 `existing` | 计划含原生 Hook 写入，或基线含写前已存在的 `.githooks/pre-commit`；基线仅记录故意缺席 Hook 且计划无 Hook 动作时不适用 | 退出 0 且 `code` 为 `CONFIGURED_STATIC_ONLY` | `mode`、`code`、`detail`、`executableBit`（`verified` / `failed` / `not-reached` / `skipped-windows`） |
 | `hook-runtime` | `git hook run pre-commit` | 本轮新建或更新 Hook、变更 `core.hooksPath` 或补加执行权限，并且带 `--hook-run authorized`；实跑前另须静态/托管块通过、命令事实无漂移、无计划外 configured hooks | 退出 0 且四槽各有至少一条真实门禁记录 | `invocation`（`verified` / `unverified`：有没有真实 `[lazypack]` 门禁证据）、`gate`（`passed` / `failed` / `unverified`）、非零退出时的 `detail` |
+| `playbooks-static` | 包内受信任 `assets/execution-playbooks/scripts/check_playbooks.mjs --root <目标仓> --json` | 仅在计划含该校验脚本种子时运行 | 退出 0 且 `ok: true` | `failures`（违规诊断数组 `{code, location, message}`） |
 
 - **`--baseline` 必须是 `execute` 用过的那一份。** 工具先核对基线里的原始快照（`exists`、`originalSha256`，`write` 从不改这两项）与计划的写前 `targetBaseline` 逐路径一致，不一致退出 1 且不出结果文件；`managed_blocks.mjs verify` 再用基线里的原始块外字节与写后预期哈希核对盘面。写后另取的快照、别的计划的基线都过不了，这就是「保留写前基线以防自证」。
 - **`hook-static` 的模式**由写前基线决定：基线里 Hook 原本不存在（本轮新建）用 `new`，否则 `existing`；没有基线时按计划里 Hook 写入动作的 `effect`（`create` 为 `new`）。`verify_hook_install.mjs` 本身不改：读原始字节查 shebang、CR、唯一完整起止标记与正文 `fp`、路径安全，非 Windows 查当前用户执行位，并以 `git config --null` 读实际生效的 Hook 路由。Windows 没有可执行位，`executableBit` 记 `skipped-windows`。

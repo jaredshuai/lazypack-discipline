@@ -247,7 +247,7 @@ function sampleArtifactState(repo, rel, expectedBlock) {
  * 返回各步的结果；快照、写入、留存段落渲染或 CHANGELOG 初始化意外失败时抛错。
  * 包检查没通过时在写任何文件之前返回，record.stoppedAt 为 'package-check'。
  */
-function install(workspace, pass) {
+function install(workspace, pass, { recipes = undefined } = {}) {
   const { assumed } = workspace.answers;
   const residentEntry = assumed.resident_entry;
   const record = { writes: {}, seeds: {}, activation: {}, stoppedAt: null };
@@ -284,7 +284,8 @@ function install(workspace, pass) {
       setup: {
         residentEntry,
         retention,
-        preset
+        preset,
+        ...(recipes ? { recipes } : {})
       }
     },
     rulings: []
@@ -379,14 +380,14 @@ function lastJsonLine(text) {
  * 断言包内 verify 入口写出的验证结果：托管块与 Hook 静态验收通过，
  * Hook 运行时不实跑并写明原因（runtimeReason），每个动作的落盘终态相符。
  */
-function assertVerified(record, outcome, hookMode, runtimeReason) {
+function assertVerified(record, outcome, hookMode, runtimeReason, { extraCheckIds = [] } = {}) {
   assert.equal(record.verify.status, 0, `setup_helper.mjs verify 应通过：${record.verify.stdout}${record.verify.stderr}`);
   const report = record.result;
   assert.equal(report.schema, 'lazypack-result/1');
   assert.equal(report.planFp, record.plan.planFp);
   assert.equal(report.answersOrigin, 'preset');
   assert.equal(report.outcome, outcome, `验证结果 outcome 应为 ${outcome}：${JSON.stringify(report.checks)}`);
-  assert.deepEqual(report.checks.map((check) => check.id), ['managed-blocks', 'hook-static', 'hook-runtime']);
+  assert.deepEqual(report.checks.map((check) => check.id), ['managed-blocks', 'hook-static', 'hook-runtime', ...extraCheckIds]);
   const blocks = report.checks.find((check) => check.id === 'managed-blocks');
   assert.equal(blocks.ran, true);
   assert.equal(blocks.status, 'passed', JSON.stringify(blocks.failures));
@@ -653,4 +654,40 @@ test('步骤覆盖表每一行的编号都出自 SKILL.md，SKILL.md 的每个�
   assert.deepEqual(unknown, [], '步骤覆盖表里有不是 SKILL.md 步骤编号的行');
   const sorted = (set) => [...set].sort();
   assert.deepEqual(sorted(listed), sorted(expected), 'SKILL.md 的每个步骤编号都应在步骤覆盖表里');
+});
+
+test('ts-new 启用 execution-playbooks：净室全管线装配 17 项资产、常驻 +0 字节且重跑零改动', (t) => {
+  const wsWithout = makeWorkspace(t, 'ts-new');
+  const firstWithout = install(wsWithout, 'pass-1');
+  assert.equal(firstWithout.stoppedAt, null);
+
+  const wsWith = makeWorkspace(t, 'ts-new');
+  const unit = JSON.parse(fs.readFileSync(path.join(wsWith.skill, 'recipes', 'execution-playbooks.unit.json'), 'utf8'));
+  const first = install(wsWith, 'pass-1', { recipes: ['execution-playbooks'] });
+
+  assert.equal(first.packageCheck.status, 0, first.packageCheck.stdout + first.packageCheck.stderr);
+  assert.equal(first.stoppedAt, null);
+  assertVerified(first, 'partial', 'new', /未实跑/, { extraCheckIds: ['playbooks-static'] });
+  assert.equal(first.result.checks.find((c) => c.id === 'playbooks-static').status, 'passed');
+
+  for (const entry of unit.files) {
+    assert.equal(first.seeds[entry.target], 'copied', `${entry.target} 应在净室首遍 copied`);
+    assert.ok(
+      fs.readFileSync(path.join(wsWith.repo, ...entry.target.split('/')))
+        .equals(fs.readFileSync(path.join(wsWith.skill, ...entry.source.split('/')))),
+      `${entry.target} 应与包内源逐字节相同`
+    );
+  }
+  assert.ok(
+    fs.readFileSync(path.join(wsWith.repo, 'AGENTS.md'))
+      .equals(fs.readFileSync(path.join(wsWithout.repo, 'AGENTS.md'))),
+    '启用 execution-playbooks 对常驻 AGENTS.md 应保持 +0 字节增量'
+  );
+
+  const treeBefore = describeTree(wsWith.repo);
+  const second = install(wsWith, 'pass-2', { recipes: ['execution-playbooks'] });
+  assert.equal(second.render.stdout, '');
+  assert.ok(Object.values(second.seeds).every((action) => action === 'preserved'));
+  assertVerified(second, 'noop', 'existing', /触发条件不满足/, { extraCheckIds: ['playbooks-static'] });
+  assert.deepEqual(describeTree(wsWith.repo), treeBefore);
 });
