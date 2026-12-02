@@ -340,7 +340,7 @@ description: >-
 
 用户整体确认后，按以下严格顺序安全写盘（写入规则遵循 [references/managed-blocks.md](references/managed-blocks.md)）：
 
-**确定性托管块入口（第 5 步第 5、7 项）**：角色、常驻入口、编码标准、发布纪律与 Hook 的托管块 spec、固定指针、`gen` / `input` / `fp`、出处行、命令转义、依赖状态和缺省种子动作，统一由 `node scripts/setup_helper.mjs plan` 生成；整体确认时运行 `render --plan`，确认后以 `execute --approved-fp <planFp>` 执行。AI 不手写这些机械字段，也不得改用文本 Edit 或临时指纹算法。入口的字段、漂移阻断和幂等契约以 [references/setup-pipeline.md](references/setup-pipeline.md) 为准；`docs/ARTIFACTS.md` Section 3 仍按第 6 项专用契约处理。
+**确定性写入与执行管线入口（第 5 步第 1–5、7、8 项及末尾核验）**：最小新仓清单初始化与按字段补缺（5.1）、按配方去重后的单次批量依赖安装（5.2）、逐项可调用核验（5.3）、只读基线检查（5.4）、角色/常驻入口/编码标准/发布纪律/Hook 的托管块与固定指针渲染（5.5、5.7）及生效动作（5.8），统一由 `node scripts/setup_helper.mjs` 的 `plan → render → execute → verify` 确定性管线驱动：声明式 `answers.setup.preset` 产出条件计划分支，确认后一次调用 `execute --approved-fp <planFp> [--baseline <baseline.json>] [--execution-out <execution.json>]` 按序完成安装、核验、基线与托管块条件物化写入；AI 不手写 `gen`/`input`/`fp`/转义，也不得改用文本 Edit 或临时指纹算法。字段、失败归因与幂等契约以 [references/setup-pipeline.md](references/setup-pipeline.md) 为准；`docs/ARTIFACTS.md` Section 3 仍按第 6 项专用契约处理。
 
 0. **先执行受控迁移与文档登记单批次顺序执行与补偿保护 (Deterministic Execution with Single Atomic Write & Rollback Defense)**：
    - 先完成下文第 6 项的前置保护及零写入门禁裁决；若登记册受保护或对应项仍待答/拒绝，本步及后续相关写入均暂停。以下第 6 项的保护规则在执行迁移前即适用。
@@ -384,7 +384,7 @@ description: >-
      * **既有 Hook 首行缺陷探测与修复**：探测阶段检查受管原生 `.githooks/pre-commit` 的首行及 BOM/CRLF；缺少解释器、CRLF 或首行损坏必须单独列为待确认修复，即使 `fp` 未变也不得按 NO-OP 跳过。**写前检查** `.githooks` 父目录及文件不为符号链接/Junction，真实路径须位于目标 Git 根内，否则暂停、不得写盘或触发 Hook。已有合法解释器（如 `#!/bin/bash`、`#!/usr/bin/env bash`）必须原样保留，仅需 CRLF→LF 时不得换解释器，且文件任何位置的 CR 行尾都要一并转为 LF（静态检查器对 `existing` 模式同样拒绝 shebang 之后的 CR 字节）；BOM 必须经用户确认后安全移除，不得移至 shebang 后。无法安全修复则 `PAUSE`，块外修复不得修改受管块内 `fp`；
      * 若处于全拒绝分支且无任何已有门禁：**零创建 Hook 文件，绝对不执行 `git config core.hooksPath`**；
      * 若处于未变重跑（NO-OP）：**完全不写盘**（首行缺陷修复场景除外，见上条）；
-     * 第 5.1–5.4 步的清单补缺、安装与核验尚未迁入管线；若第 5.1 步修改了 `package.json` 或第 5.2–5.3 步得出 `install-failed`，须按实测结果重新运行 `scan`、`plan`、`render` 并经用户确认新 `planFp` 后再 `execute`；执行器绑定目标仓、`planFp`、包内源、既有命令与目标基线，不以语义等价替代逐字命令。
+     * 第 5.1–5.4 步的清单补缺、批量安装、可调用核验与只读基线现已由 `setup_helper.mjs` 的条件计划（`conditional`）一并编排：第 4 步 `render --plan` 同时展示声明式动作、候选包列表、失败归因约定与条件分支；整体确认一次 `planFp` 后，由 `execute` 在内存按实测结果将 `wired:preset:recommended` 或 `install-failed:preset:install-error` 物化写入 Hook（既有 `existing` 槽绝不降级），并在末尾携带 `--execution` 交 `verify` 校验终态与执行记录，无需再手工拼接 spec；
      * 确认后由 `setup_helper.mjs` 按解析槽位合并既有命令与配方补槽（不覆盖既有命令），将 `wired` / `missing` / `install-failed` / `n/a` 原样写入 Hook 令提交时 fail-closed，`execute` 仅在写前阻断未批准、被篡改、越界或漂移的计划；混合与无配方既有 Hook 均保留既有命令。
    - `CODING_STANDARDS.md`（若未暂停）；
    - `RELEASE.md`（若未暂停）：
@@ -432,7 +432,7 @@ description: >-
    - 依赖文件仅在 $S_{\text{curr}} == S_{\text{agent}}$ 时直接写回 $S_{\text{pre}}$ 原始字节文件；
    - `core.hooksPath` 仅在当前值等于代理写入值时执行防覆盖恢复。
 
-**最终产物检查（已迁入管线）**：最后一次正文或元数据修改后，运行 `node <lazypack-setup目录>/scripts/setup_helper.mjs verify --cwd <目标仓根> --plan <plan.json> --baseline <本轮原始基线JSON> --out <result.json>`。`plan.json` 与基线必须是 `execute` 用过的那两份（工具核对基线的原始快照与计划的写前目标一致，不接受事后另取的快照），结果文件放目标仓外且不得覆盖计划或基线。若 `execute` 未收到外部 `--baseline`，其成功结果会返回并保留内部生成的 `baselinePath`，后续 `verify` 必须使用该路径。两阶段安装必须分别保留并核验 `layer0` 与 `resident` 的**两份 plan/baseline**，完成报告合并两份结果；只验其中一份不算完成。任一结果退出码非零（`outcome: blocked`）则本轮未完成，按对应结果文件的 `checks[].failures` 与 `actions[]` 列明原因并暂停；不得只修好 Hook 指纹就宣称所有产物有效。结果文件（`lazypack-result/1`）里的 `outcome`、`checks`、`actions`、`slots` 是第 6 步完成报告的数据来源：`ran: false` 的项如实写「未运行」及原因，不得写成通过；`partial` 表示存在适用的运行时核验但未验证，不适用的 Hook 运行时检查不妨碍纪律产物得到 `done` 或 unchanged 重跑得到 `noop`。该检查确认受管 header、变量展开、正文指纹、原始块外字节及本轮预期写入状态；除带 `--hook-run authorized` 且通过前置安全复核外不执行项目命令。NO-OP 需通过同一检查，不能只比较 input/fp。字段定义见 [references/setup-pipeline.md §8](references/setup-pipeline.md#8-验证结果文件lazypack-result1)。
+**最终产物检查（已迁入管线）**：最后一次正文或元数据修改后，运行 `node <lazypack-setup目录>/scripts/setup_helper.mjs verify --cwd <目标仓根> --plan <plan.json> --baseline <本轮原始基线JSON> [--execution <execution.json>] --out <result.json>`。`plan.json`、基线与执行记录必须是 `execute` 用过或产出的那几份（工具核对基线原始快照、执行记录 `resolvedSlots` 与条件分支一致，不接受事后另取快照或篡改结果），结果文件放目标仓外且不得覆盖计划、基线或执行记录。若 `execute` 未收到外部 `--baseline` 或 `--execution-out`，其成功结果会返回并保留内部生成的 `baselinePath` 与 `executionPath`，后续 `verify` 必须使用。两阶段安装必须分别保留并核验 `layer0` 与 `resident` 的**两份 plan/baseline**，完成报告合并两份结果；只验其中一份不算完成。任一结果退出码非零（`outcome: blocked`）则本轮未完成，按对应结果文件的 `checks[].failures` 与 `actions[]` 列明原因并暂停；不得只修好 Hook 指纹就宣称所有产物有效。结果文件（`lazypack-result/1`）里的 `outcome`、`checks`、`actions`、`slots`（含 `baseline`）与 `provision` 是第 6 步完成报告的数据来源：`ran: false` 的项如实写「未运行」及原因，不得写成通过；`partial` 表示存在适用的运行时核验但未验证，不适用的 Hook 运行时检查不妨碍纪律产物得到 `done` 或 unchanged 重跑得到 `noop`。该检查确认受管 header、变量展开、正文指纹、原始块外字节、Step 5.1–5.4 执行记录及本轮预期写入状态；除带 `--hook-run authorized` 且通过前置安全复核外不执行项目命令。NO-OP 需通过同一检查，不能只比较 input/fp。字段定义见 [references/setup-pipeline.md §8](references/setup-pipeline.md#8-验证结果文件lazypack-result1)。
 
 ---
 

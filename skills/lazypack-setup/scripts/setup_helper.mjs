@@ -20,14 +20,16 @@
  *       answers.answers.setup 存在时同步生成确定性 actions 与写前 targetBaseline。
  *   render --plan <plan.json>
  *       校验计划完整性与动作白名单后输出固定格式确认清单；无变更重跑输出空串。
- *   execute --cwd <repoRoot> --plan <plan.json> --approved-fp <planFp> [--baseline <baseline.json>]
- *       校验计划目标仓、planFp、包内源、既有命令与目标基线后委托 managed_blocks 执行并初始化种子；
- *       未传外部基线时保留内部原始基线并在成功结果返回 baselinePath。
- *   verify --cwd <repoRoot> --plan <plan.json> [--baseline <baseline.json>] [--hook-run never|authorized] [--out <result.json>]
+ *   execute --cwd <repoRoot> --plan <plan.json> --approved-fp <planFp> [--baseline <baseline.json>] [--execution-out <execution.json>]
+ *       校验计划目标仓、planFp、包内源、既有命令与目标基线后按序执行 manifest 补齐、批量依赖安装、
+ *       可调用核验、只读基线检查，再按条件物化并委托 managed_blocks 执行、初始化种子与激活；
+ *       未传外部基线/执行路径时保留内部快照并在成功结果返回 baselinePath 与 executionPath。
+ *   verify --cwd <repoRoot> --plan <plan.json> [--baseline <baseline.json>] [--execution <execution.json>] [--hook-run never|authorized] [--out <result.json>]
  *       最终核验并输出验证结果文件 (lazypack-result/1)：强绑定目标仓与计划后，委托 managed_blocks.mjs verify
  *       （只认 execute 用过的写前基线，不用写后快照）与 verify_hook_install.mjs（首行字节、受管块与 fp、
- *       路径安全、POSIX 执行位、实际 Hook 路由）。默认不实跑 Hook；--hook-run authorized 后仍须通过托管块/静态检查、
- *       命令事实与有效 Hook 列表复核，才经 git hook run pre-commit 记录真实门禁证据。outcome 为 blocked 时退出 1。
+ *       路径安全、POSIX 执行位、实际 Hook 路由），并校验 Step 5.1–5.4 执行证据与终态；
+ *       默认不实跑 Hook；--hook-run authorized 后仍须通过托管块/静态检查、命令事实与有效 Hook 列表复核，
+ *       才经 git hook run pre-commit 记录真实门禁证据。outcome 为 blocked 时退出 1。
  *
  * 退出码: 0 成功 | 1 输入或内容错误（含事实文件自身被改坏、同槽冲突） | 2 用法错误（含缺 --cwd）
  *         | 3 输出路径不安全 | 4 目标仓自 scan 后变了（零输出）
@@ -248,20 +250,8 @@ export function sameScriptInvocation(left, right) {
   return ['test', 'start', 'stop', 'restart'].includes(bare[3]);
 }
 
-export function scanExistingCommands(cwd) {
-  const repoRoot = realRepoRoot(cwd);
-  const manifestPath = path.join(repoRoot, 'package.json');
-  let stat;
-  try {
-    stat = fs.lstatSync(manifestPath);
-  } catch (err) {
-    if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') return [];
-    throw new CliError(EXIT.ERROR, `读取 package.json 的状态失败（${err?.code ?? err?.message}），不继续：${manifestPath}`);
-  }
-  if (!stat.isFile()) throw new CliError(EXIT.ERROR, 'package.json 不是普通文件（符号链接或目录），不读取');
-  const manifest = readJsonFile(manifestPath, 'package.json');
+function scanManifestObject(repoRoot, manifest) {
   if (!isPlainObject(manifest) || !isPlainObject(manifest.scripts)) return [];
-
   const packageManager = detectPackageManager(repoRoot, manifest);
   const facts = [];
   for (const name of Object.keys(manifest.scripts)) {
@@ -284,6 +274,21 @@ export function scanExistingCommands(cwd) {
   }
   facts.sort((a, b) => compareCodePoints(a.id, b.id));
   return facts;
+}
+
+export function scanExistingCommands(cwd) {
+  const repoRoot = realRepoRoot(cwd);
+  const manifestPath = path.join(repoRoot, 'package.json');
+  let stat;
+  try {
+    stat = fs.lstatSync(manifestPath);
+  } catch (err) {
+    if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') return [];
+    throw new CliError(EXIT.ERROR, `读取 package.json 的状态失败（${err?.code ?? err?.message}），不继续：${manifestPath}`);
+  }
+  if (!stat.isFile()) throw new CliError(EXIT.ERROR, 'package.json 不是普通文件（符号链接或目录），不读取');
+  const manifest = readJsonFile(manifestPath, 'package.json');
+  return scanManifestObject(repoRoot, manifest);
 }
 
 export function buildFactsFile(cwd) {
@@ -312,8 +317,11 @@ const HOOK_BLOCK = 'pre-commit-hook';
 export const HOOKS_DIR = '.githooks';
 export const HOOKS_PATH_KEY = 'core.hooksPath';
 export const RESULT_SCHEMA = 'lazypack-result/1';
+export const EXECUTION_SCHEMA = 'lazypack-execution/1';
 const ACTIVATION_ACTIONS = new Set(['git-config-set', 'chmod-exec']);
 const SEED_ACTIONS = new Set(['seed-copy-if-absent', 'directory-create-if-absent', 'changelog-init-if-absent']);
+const MANIFEST_ACTIONS = new Set(['manifest-init', 'manifest-patch']);
+const PROVISION_CMD_ACTIONS = new Set(['dep-install', 'callable-check', 'baseline-check']);
 const HOOK_RUN_MODES = Object.freeze(['never', 'authorized']);
 /** git hook run 会执行项目门禁（可能含测试），给足时间；超时按失败记，不放行。 */
 const HOOK_RUN_TIMEOUT_MS = 600_000;
@@ -1076,6 +1084,210 @@ const BLOCK_BY_ARTIFACT_PATH = Object.freeze({
   'AGENTS.md': 'resident-discipline',
   'CLAUDE.md': 'resident-discipline'
 });
+const ALLOWED_MANIFEST_INIT_PATHS = Object.freeze({
+  'package.json': 'json',
+  'pnpm-workspace.yaml': 'yaml',
+  'tsconfig.json': 'json',
+  'tsconfig.build.json': 'json',
+  'pyproject.toml': 'toml'
+});
+const ALLOWED_MANIFEST_PATCH_PATHS = Object.freeze({
+  'package.json': 'json',
+  'pnpm-workspace.yaml': 'yaml'
+});
+const ALLOWED_PRESET_SCRIPT_KEYS = Object.freeze(['format', 'format:fix', 'lint', 'lint:fix', 'type', 'test', 'build']);
+const ALLOWED_GATE_PRESETS = Object.freeze(['python-uv-ruff', 'ts-biome-vitest']);
+const ALLOWED_TOOL_BINS = new Set(['uv', 'pnpm']);
+const ALLOWED_SLOT_DECISIONS = Object.freeze(['accept', 'decline', 'n/a']);
+const ALLOWED_INSTALL_POLICIES = Object.freeze(['run', 'no-install']);
+const ALLOWED_TEST_BASELINES = Object.freeze(['run', 'not-run']);
+const TOOL_TIMEOUT_MS = 300_000;
+const GIT_OVERRIDE_ENV = Object.freeze([
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_INDEX_FILE',
+  'GIT_COMMON_DIR',
+  'GIT_PREFIX',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_QUARANTINE_PATH'
+]);
+const SAFE_TOOL_ARG_RE = /^[A-Za-z0-9_@./:^+-]+$/;
+const SAFE_SCRIPT_VALUE_RE = /^[^\r\n\0]+$/;
+
+function readBundledPresetFile(relPath) {
+  const safeRel = shellPath(relPath);
+  const abs = path.join(SKILL_ROOT, ...safeRel.split('/'));
+  const stat = lstatOrNull(abs, safeRel);
+  if (!stat || stat.isSymbolicLink() || !stat.isFile()) {
+    throw new CliError(EXIT.ERROR, `配方文件缺失或不是普通文件：${safeRel}`);
+  }
+  const realSkillRoot = fs.realpathSync(SKILL_ROOT);
+  const real = fs.realpathSync(abs);
+  if (!isInside(realSkillRoot, real)) {
+    throw new CliError(EXIT.UNSAFE, `配方文件真实路径越界：${safeRel}`);
+  }
+  return fs.readFileSync(real, 'utf8');
+}
+
+export function loadPresetDefinition(presetId) {
+  if (typeof presetId !== 'string' || !ALLOWED_GATE_PRESETS.includes(presetId)) {
+    throw new CliError(EXIT.ERROR, `不支持的门禁配方：${JSON.stringify(presetId)}`);
+  }
+  const cardRel = `presets/${presetId}.md`;
+  const unitRel = `presets/${presetId}.unit.json`;
+  const cardText = normalizeTemplateText(readBundledPresetFile(cardRel));
+  const unit = JSON.parse(normalizeTemplateText(readBundledPresetFile(unitRel)));
+  const id = /^id:\s*(\S+)\s*$/m.exec(cardText)?.[1] ?? null;
+  const version = /^version:\s*(\S+)\s*$/m.exec(cardText)?.[1] ?? null;
+  if (id !== presetId || !version || !PRESET_VERSION_RE.test(version)) {
+    throw new CliError(EXIT.ERROR, `配方卡 ${cardRel} 缺少合法 id 或 version`);
+  }
+  if (!isPlainObject(unit) || unit.id !== id || unit.version !== version || !Array.isArray(unit.verify) || unit.verify.length < 4) {
+    throw new CliError(EXIT.ERROR, `配方单元契约 ${unitRel} 与配方卡不一致或缺少四槽 verify 命令`);
+  }
+  const presetSrc = fp16(Buffer.from(cardText, 'utf8'));
+  const unitCommands = Object.fromEntries(SLOTS.map((slot, index) => [slot, unit.verify[index]?.command]));
+  for (const slot of SLOTS) {
+    if (typeof unitCommands[slot] !== 'string' || unitCommands[slot].trim() === '') {
+      throw new CliError(EXIT.ERROR, `配方单元契约 ${unitRel} 缺少 ${slot} verify 命令`);
+    }
+  }
+
+  if (presetId === 'python-uv-ruff') {
+    const batchMatch = /`uv add --dev ([^`\r\n]+)`/.exec(cardText);
+    const batchPackages = batchMatch ? batchMatch[1].trim().split(/\s+/) : [];
+    if (batchPackages.join(' ') !== 'ruff ty pytest') {
+      throw new CliError(EXIT.ERROR, `配方卡 ${cardRel} 的批量安装命令与预期不一致`);
+    }
+    const slotTools = { format: 'ruff', lint: 'ruff', type: 'ty', test: 'pytest' };
+    const packagesForSlot = { format: ['ruff'], lint: ['ruff'], type: ['ty'], test: ['pytest'] };
+    const baselineCommands = {
+      format: 'uv run --no-sync ruff format --check',
+      lint: 'uv run --no-sync ruff check --no-fix',
+      type: 'uv run --no-sync ty check',
+      test: 'uv run --no-sync pytest'
+    };
+    for (const slot of SLOTS) {
+      if (unitCommands[slot] !== baselineCommands[slot]) {
+        throw new CliError(EXIT.ERROR, `${unitRel} 的 ${slot} 命令与 ${cardRel} 不一致`);
+      }
+    }
+    for (const tool of ['ruff', 'ty', 'pytest']) {
+      if (!cardText.includes(`\`uv run --no-sync ${tool} --version\``)) {
+        throw new CliError(EXIT.ERROR, `${cardRel} 缺少 ${tool} 可调用核验命令`);
+      }
+    }
+    return {
+      id,
+      version,
+      presetSrc,
+      packageManager: 'uv',
+      installBin: 'uv',
+      manifestPath: 'pyproject.toml',
+      slotTools,
+      packagesOrder: batchPackages,
+      packagesForSlot,
+      hookCommand: (slot) => unitCommands[slot],
+      installSpec: (packages) => ({
+        bin: 'uv',
+        argv: ['add', '--dev', ...packages],
+        command: `uv add --dev ${packages.join(' ')}`
+      }),
+      callableSpec: (tool) => ({
+        bin: 'uv',
+        argv: ['run', '--no-sync', tool, '--version'],
+        command: `uv run --no-sync ${tool} --version`
+      }),
+      baselineSpec: (slot) => {
+        const argvBySlot = {
+          format: ['run', '--no-sync', 'ruff', 'format', '--check'],
+          lint: ['run', '--no-sync', 'ruff', 'check', '--no-fix'],
+          type: ['run', '--no-sync', 'ty', 'check'],
+          test: ['run', '--no-sync', 'pytest']
+        };
+        return { bin: 'uv', argv: argvBySlot[slot], command: unitCommands[slot] };
+      }
+    };
+  }
+
+  const pmMatch = /"packageManager":\s*"(pnpm@\d+\.\d+\.\d+)"/.exec(cardText);
+  const batchMatch = /`pnpm add -D ([^`\r\n]+)`/.exec(cardText);
+  const batchPackages = batchMatch ? batchMatch[1].trim().split(/\s+/) : [];
+  const findPkg = (prefix) => batchPackages.find((pkg) => pkg.startsWith(prefix)) ?? null;
+  const biomePkg = findPkg('@biomejs/biome@');
+  const tsPkg = findPkg('typescript@');
+  const vitestPkg = findPkg('vitest@');
+  const vitePkg = findPkg('vite@');
+  const typesNodePkg = findPkg('@types/node@');
+  if (!pmMatch || batchPackages.length !== 5 || !biomePkg || !tsPkg || !vitestPkg || !vitePkg || !typesNodePkg) {
+    throw new CliError(EXIT.ERROR, `配方卡 ${cardRel} 缺少单一候选基线版本或 packageManager 声明`);
+  }
+  const slotTools = { format: 'biome', lint: 'biome', type: 'tsc', test: 'vitest' };
+  const packagesForSlot = {
+    format: [biomePkg],
+    lint: [biomePkg],
+    type: [tsPkg, typesNodePkg],
+    test: [vitestPkg, vitePkg]
+  };
+  for (const tool of ['biome', 'tsc', 'vitest']) {
+    if (!cardText.includes(`\`pnpm exec ${tool} --version\``)) {
+      throw new CliError(EXIT.ERROR, `${cardRel} 缺少 ${tool} 可调用核验命令`);
+    }
+  }
+  for (const slot of SLOTS) {
+    if (unitCommands[slot] !== `pnpm run ${slot}`) {
+      throw new CliError(EXIT.ERROR, `${unitRel} 的 ${slot} 命令必须为 pnpm run ${slot}`);
+    }
+  }
+  return {
+    id,
+    version,
+    presetSrc,
+    packageManager: 'pnpm',
+    packageManagerSpec: pmMatch[1],
+    installBin: 'pnpm',
+    manifestPath: 'package.json',
+    slotTools,
+    packagesOrder: batchPackages,
+    packagesForSlot,
+    hookCommand: (slot) => unitCommands[slot],
+    installSpec: (packages) => ({
+      bin: 'pnpm',
+      argv: ['add', '-D', ...packages],
+      command: `pnpm add -D ${packages.join(' ')}`
+    }),
+    callableSpec: (tool) => ({
+      bin: 'pnpm',
+      argv: ['exec', tool, '--version'],
+      command: `pnpm exec ${tool} --version`
+    }),
+    baselineSpec: (slot) => ({
+      bin: 'pnpm',
+      argv: ['run', slot],
+      command: unitCommands[slot]
+    })
+  };
+}
+
+export function dedupPresetPackages(presetDef, adoptedSlots) {
+  const needed = new Set();
+  for (const slot of adoptedSlots) {
+    for (const pkg of presetDef.packagesForSlot[slot] ?? []) needed.add(pkg);
+  }
+  return presetDef.packagesOrder.filter((pkg) => needed.has(pkg));
+}
+
+export function dedupPresetCallableTools(presetDef, adoptedSlots) {
+  const map = new Map();
+  for (const slot of SLOTS) {
+    if (!adoptedSlots.includes(slot)) continue;
+    const tool = presetDef.slotTools[slot];
+    if (!map.has(tool)) map.set(tool, []);
+    map.get(tool).push(slot);
+  }
+  return [...map.entries()].map(([tool, decides]) => ({ tool, decides }));
+}
 
 function normalizeTemplateText(text) {
   return text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
@@ -1379,11 +1591,67 @@ function normalizedRetention(raw) {
 
 function validatePreset(raw) {
   if (raw === undefined || raw === null) return null;
-  if (!isPlainObject(raw) || typeof raw.id !== 'string' || typeof raw.version !== 'string') {
-    throw new CliError(EXIT.ERROR, 'answers.answers.setup.preset 必须含字符串 id 与 version');
+  if (!isPlainObject(raw) || typeof raw.id !== 'string') {
+    throw new CliError(EXIT.ERROR, 'answers.answers.setup.preset 必须含字符串 id');
   }
   if (!PRESET_ID_RE.test(raw.id)) {
     throw new CliError(EXIT.ERROR, `answers.answers.setup.preset.id 非法：${JSON.stringify(raw.id)}`);
+  }
+  if (!isPlainObject(raw.slots)) throw new CliError(EXIT.ERROR, 'answers.answers.setup.preset 缺少 slots');
+  const slotValues = SLOTS.map((slot) => raw.slots[slot]);
+  const allStrings = slotValues.every((value) => typeof value === 'string');
+  const allObjects = slotValues.every((value) => isPlainObject(value));
+  if (!allStrings && !allObjects) {
+    throw new CliError(EXIT.ERROR, 'answers.answers.setup.preset.slots 各槽必须是统一的预解析对象或声明式决策字符串');
+  }
+
+  if (allStrings) {
+    const def = loadPresetDefinition(raw.id);
+    if (raw.version !== undefined) {
+      if (typeof raw.version !== 'string' || raw.version !== def.version) {
+        throw new CliError(EXIT.ERROR, `answers.answers.setup.preset.version 必须为 ${def.version}（收到 ${JSON.stringify(raw.version)}）`);
+      }
+    }
+    if (raw.presetSrc !== undefined && raw.presetSrc !== null) {
+      if (typeof raw.presetSrc !== 'string' || raw.presetSrc.length === 0 || /[\r\n]/.test(raw.presetSrc) || raw.presetSrc !== def.presetSrc) {
+        throw new CliError(EXIT.ERROR, 'answers.answers.setup.preset.presetSrc 与配方卡实际摘要不一致');
+      }
+    }
+    const decisions = {};
+    for (const slot of SLOTS) {
+      const decision = raw.slots[slot];
+      if (!ALLOWED_SLOT_DECISIONS.includes(decision)) {
+        throw new CliError(EXIT.ERROR, `answers.answers.setup.preset.slots.${slot} 必须是 ${ALLOWED_SLOT_DECISIONS.join('、')} 之一`);
+      }
+      decisions[slot] = decision;
+    }
+    const newProject = raw.newProject ?? false;
+    if (typeof newProject !== 'boolean') {
+      throw new CliError(EXIT.ERROR, 'answers.answers.setup.preset.newProject 必须是布尔值');
+    }
+    const installPolicy = raw.installPolicy ?? 'run';
+    if (typeof installPolicy !== 'string' || !ALLOWED_INSTALL_POLICIES.includes(installPolicy)) {
+      throw new CliError(EXIT.ERROR, `answers.answers.setup.preset.installPolicy 必须是 ${ALLOWED_INSTALL_POLICIES.join(' 或 ')}`);
+    }
+    const testBaseline = raw.testBaseline ?? 'not-run';
+    if (typeof testBaseline !== 'string' || !ALLOWED_TEST_BASELINES.includes(testBaseline)) {
+      throw new CliError(EXIT.ERROR, `answers.answers.setup.preset.testBaseline 必须是 ${ALLOWED_TEST_BASELINES.join(' 或 ')}`);
+    }
+    return {
+      mode: 'declarative',
+      id: def.id,
+      version: def.version,
+      presetSrc: def.presetSrc,
+      decisions,
+      newProject,
+      installPolicy,
+      testBaseline,
+      definition: def
+    };
+  }
+
+  if (typeof raw.version !== 'string') {
+    throw new CliError(EXIT.ERROR, 'answers.answers.setup.preset 必须含字符串 id 与 version');
   }
   if (!PRESET_VERSION_RE.test(raw.version)) {
     throw new CliError(EXIT.ERROR, `answers.answers.setup.preset.version 必须是 SemVer：${JSON.stringify(raw.version)}`);
@@ -1401,7 +1669,6 @@ function validatePreset(raw) {
       presetSrc = fp16(Buffer.from(normalizeTemplateText(fs.readFileSync(cardPath, 'utf8')), 'utf8'));
     }
   }
-  if (!isPlainObject(raw.slots)) throw new CliError(EXIT.ERROR, 'answers.answers.setup.preset 缺少 slots');
   const slots = {};
   for (const slot of SLOTS) {
     const value = raw.slots[slot];
@@ -1423,7 +1690,7 @@ function validatePreset(raw) {
     }
     slots[slot] = { state: value.state, command: value.command, provenance: value.provenance };
   }
-  return { id: raw.id, version: raw.version, presetSrc, slots };
+  return { mode: 'resolved', id: raw.id, version: raw.version, presetSrc, slots };
 }
 
 function runRetentionRenderer(policy, repoRoot) {
@@ -1452,6 +1719,7 @@ function actionTargetSnapshot(repoRoot, actions) {
   const actionByPath = new Map();
   const chmodPaths = new Set(actions.filter((action) => action.action === 'chmod-exec').map((action) => action.path));
   for (const action of actions) {
+    if (PROVISION_CMD_ACTIONS.has(action.action)) continue;
     if (!actionByPath.has(action.path)) actionByPath.set(action.path, action);
   }
   const paths = [...actionByPath.keys()].sort(compareCodePoints);
@@ -1489,6 +1757,400 @@ function actionTargetSnapshot(repoRoot, actions) {
     }
   }
   return snapshot;
+}
+
+function detectTsSourcePaths(repoRoot) {
+  const found = [];
+  for (const candidate of ['src', 'tests', 'test', 'lib']) {
+    const abs = path.join(repoRoot, candidate);
+    const stat = lstatOrNull(abs, candidate);
+    if (stat && !stat.isSymbolicLink() && stat.isDirectory()) {
+      found.push(candidate);
+    }
+  }
+  return found.length > 0 ? found : ['.'];
+}
+
+function hasParentPnpmWorkspace(repoRoot) {
+  let current = path.dirname(repoRoot);
+  while (current && current !== path.dirname(current)) {
+    const candidate = path.join(current, 'pnpm-workspace.yaml');
+    if (lstatOrNull(candidate, candidate)) return true;
+    current = path.dirname(current);
+  }
+  return false;
+}
+
+function sanitizePackageName(rawName, { python = false } = {}) {
+  const cleaned = String(rawName || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^[._-]+|[._-]+$/g, '');
+  if (!cleaned) return python ? 'lazypack_project' : 'lazypack-project';
+  return python ? cleaned.replaceAll('-', '_') : cleaned;
+}
+
+function applyPackageJsonPatch(rawBuf, additions) {
+  const hasBom = rawBuf.length >= 3 && rawBuf[0] === 0xef && rawBuf[1] === 0xbb && rawBuf[2] === 0xbf;
+  const bodyBuf = hasBom ? rawBuf.subarray(3) : rawBuf;
+  const eol = detectEol(bodyBuf) === 'crlf' ? '\r\n' : '\n';
+  const endsWithNewline = bodyBuf.length > 0 && bodyBuf[bodyBuf.length - 1] === 0x0a;
+  const rawText = bodyBuf.toString('utf8');
+  const indentMatch = /^[ \t]+(?=")/m.exec(rawText);
+  const indent = indentMatch ? indentMatch[0] : '  ';
+  let parsed;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch (err) {
+    throw new CliError(EXIT.ERROR, `package.json 不是合法 JSON：${err.message}`);
+  }
+  if (!isPlainObject(parsed)) {
+    throw new CliError(EXIT.ERROR, 'package.json 顶层必须是 JSON 对象');
+  }
+  const patched = { ...parsed };
+  if (Object.hasOwn(additions, 'packageManager')) {
+    if (Object.hasOwn(patched, 'packageManager') && patched.packageManager !== additions.packageManager) {
+      throw new CliError(EXIT.ERROR, `MANIFEST_CONFLICT: package.json 已存在 packageManager，拒绝覆盖`);
+    }
+    patched.packageManager = additions.packageManager;
+  }
+  if (Object.hasOwn(additions, 'scripts')) {
+    if (patched.scripts !== undefined && !isPlainObject(patched.scripts)) {
+      throw new CliError(EXIT.ERROR, 'MANIFEST_CONFLICT: package.json 的 scripts 不是对象');
+    }
+    const nextScripts = { ...(patched.scripts ?? {}) };
+    for (const [key, val] of Object.entries(additions.scripts)) {
+      if (Object.hasOwn(nextScripts, key)) {
+        throw new CliError(EXIT.ERROR, `MANIFEST_CONFLICT: package.json 已存在 scripts.${key}，拒绝覆盖`);
+      }
+      nextScripts[key] = val;
+    }
+    patched.scripts = nextScripts;
+  }
+  let serialized = JSON.stringify(patched, null, indent).replace(/\n/g, eol);
+  if (endsWithNewline) serialized += eol;
+  const outBuf = Buffer.from(serialized, 'utf8');
+  return {
+    manifest: patched,
+    buffer: hasBom ? Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), outBuf]) : outBuf
+  };
+}
+
+function applyPnpmWorkspacePatch(rawBuf, additions) {
+  if (!Object.hasOwn(additions, 'verifyDepsBeforeRun')) return { buffer: rawBuf };
+  const hasBom = rawBuf.length >= 3 && rawBuf[0] === 0xef && rawBuf[1] === 0xbb && rawBuf[2] === 0xbf;
+  const bodyBuf = hasBom ? rawBuf.subarray(3) : rawBuf;
+  const eol = detectEol(bodyBuf) === 'crlf' ? '\r\n' : '\n';
+  const text = bodyBuf.toString('utf8');
+  const sep = text.length > 0 && !text.endsWith('\n') ? eol : '';
+  const patched = `${text}${sep}verifyDepsBeforeRun: ${additions.verifyDepsBeforeRun}${eol}`;
+  const outBuf = Buffer.from(patched, 'utf8');
+  return { buffer: hasBom ? Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), outBuf]) : outBuf };
+}
+
+function desiredTsScripts({ adoptedSlots, srcPathsArg, newProject }) {
+  const scripts = {};
+  if (adoptedSlots.includes('format')) {
+    scripts.format = `biome format ${srcPathsArg}`;
+    scripts['format:fix'] = `biome format --write ${srcPathsArg}`;
+  }
+  if (adoptedSlots.includes('lint')) {
+    scripts.lint = `biome lint ${srcPathsArg}`;
+    scripts['lint:fix'] = `biome lint --write ${srcPathsArg}`;
+  }
+  if (adoptedSlots.includes('type')) {
+    scripts.type = 'tsc --noEmit';
+  }
+  if (adoptedSlots.includes('test')) {
+    scripts.test = 'vitest run';
+  }
+  if (newProject) {
+    scripts.build = 'tsc -p tsconfig.build.json';
+  }
+  return scripts;
+}
+
+function buildManifestActionsAndPostFacts({ repoRoot, preset, adoptedSlots, paused }) {
+  const def = preset.definition;
+  const actions = [];
+  let postManifestFactsFp = null;
+
+  if (preset.id === 'python-uv-ruff') {
+    for (const altLock of ['poetry.lock', 'pdm.lock', 'Pipfile']) {
+      if (lstatOrNull(path.join(repoRoot, altLock), altLock)) {
+        throw new CliError(EXIT.ERROR, `MANIFEST_MANAGER_CONFLICT: 检测到非 uv 管理器文件 ${altLock}，保留既有工具链且绝不自动迁移至 uv`);
+      }
+    }
+    const { abs, stat } = resolveSafeRepoTarget(repoRoot, 'pyproject.toml', { expectedKind: 'file' });
+    if (!stat) {
+      if (!preset.newProject) {
+        throw new CliError(EXIT.ERROR, '缺少 pyproject.toml；若要初始化 Python 新仓请显式设置 newProject: true');
+      }
+      const pkgName = sanitizePackageName(path.basename(repoRoot), { python: true });
+      const content = `[project]\nname = "${pkgName}"\nversion = "0.1.0"\nrequires-python = ">=3.12"\ndependencies = []\n`;
+      actions.push({
+        action: 'manifest-init',
+        path: 'pyproject.toml',
+        format: 'toml',
+        content,
+        contentSha256: sha256Hex(Buffer.from(content, 'utf8')),
+        effect: 'create'
+      });
+    } else {
+      // 仅读取校验可读，原位保留 pyproject.toml，绝不覆盖用户配置
+      fs.readFileSync(abs);
+      actions.push({
+        action: 'manifest-init',
+        path: 'pyproject.toml',
+        format: 'toml',
+        effect: 'preserve'
+      });
+    }
+    return { actions, postManifestFactsFp };
+  }
+
+  // ts-biome-vitest
+  for (const altLock of ['yarn.lock', 'package-lock.json', 'bun.lock', 'bun.lockb']) {
+    if (lstatOrNull(path.join(repoRoot, altLock), altLock)) {
+      throw new CliError(EXIT.ERROR, `MANIFEST_MANAGER_CONFLICT: 检测到非 pnpm 锁文件 ${altLock}，保留既有工具链且绝不自动迁移至 pnpm`);
+    }
+  }
+  const srcPaths = detectTsSourcePaths(repoRoot);
+  const srcPathsArg = srcPaths.join(' ');
+  const desiredScripts = desiredTsScripts({ adoptedSlots, srcPathsArg, newProject: preset.newProject });
+
+  const pkgTarget = resolveSafeRepoTarget(repoRoot, 'package.json', { expectedKind: 'file' });
+  if (!pkgTarget.stat) {
+    if (!preset.newProject) {
+      throw new CliError(EXIT.ERROR, '缺少 package.json；若要初始化 TypeScript 新仓请显式设置 newProject: true');
+    }
+    const pkgObj = {
+      name: sanitizePackageName(path.basename(repoRoot)),
+      version: '0.1.0',
+      private: true,
+      type: 'module',
+      packageManager: def.packageManagerSpec,
+      scripts: desiredScripts
+    };
+    const content = `${JSON.stringify(pkgObj, null, 2)}\n`;
+    actions.push({
+      action: 'manifest-init',
+      path: 'package.json',
+      format: 'json',
+      content,
+      contentSha256: sha256Hex(Buffer.from(content, 'utf8')),
+      effect: 'create'
+    });
+    postManifestFactsFp = digest(scanManifestObject(repoRoot, pkgObj));
+  } else {
+    const rawBuf = fs.readFileSync(pkgTarget.abs);
+    const existing = readJsonFile(pkgTarget.abs, 'package.json');
+    if (!isPlainObject(existing)) {
+      throw new CliError(EXIT.ERROR, 'package.json 顶层必须是对象');
+    }
+    if (typeof existing.packageManager === 'string' && existing.packageManager.trim() !== '') {
+      const pmName = existing.packageManager.split('@')[0];
+      if (pmName !== 'pnpm') {
+        throw new CliError(EXIT.ERROR, `MANIFEST_MANAGER_CONFLICT: package.json 已声明非 pnpm 包管理器「${existing.packageManager}」，绝不自动迁移至 pnpm`);
+      }
+    }
+    if (existing.scripts !== undefined && !isPlainObject(existing.scripts)) {
+      throw new CliError(EXIT.ERROR, 'MANIFEST_CONFLICT: package.json 的 scripts 不是对象，暂停人工裁决');
+    }
+    const existingScripts = existing.scripts ?? {};
+    const additions = {};
+    if (typeof existing.packageManager !== 'string' || existing.packageManager.trim() === '') {
+      additions.packageManager = def.packageManagerSpec;
+    }
+    const scriptAdditions = {};
+    for (const [key, val] of Object.entries(desiredScripts)) {
+      if (!Object.hasOwn(existingScripts, key)) {
+        scriptAdditions[key] = val;
+      }
+    }
+    if (Object.keys(scriptAdditions).length > 0) {
+      additions.scripts = scriptAdditions;
+    }
+    if (Object.keys(additions).length === 0) {
+      actions.push({
+        action: 'manifest-patch',
+        path: 'package.json',
+        format: 'json',
+        additions: {},
+        effect: 'noop'
+      });
+    } else {
+      const patched = applyPackageJsonPatch(rawBuf, additions);
+      actions.push({
+        action: 'manifest-patch',
+        path: 'package.json',
+        format: 'json',
+        additions,
+        expectedSha256: sha256Hex(patched.buffer),
+        effect: 'patch'
+      });
+      postManifestFactsFp = digest(scanManifestObject(repoRoot, patched.manifest));
+    }
+  }
+
+  // 单包自安装防护 pnpm-workspace.yaml
+  if (hasParentPnpmWorkspace(repoRoot)) {
+    paused.push({ path: 'pnpm-workspace.yaml', block: 'pnpm-workspace', state: 'parent-workspace' });
+  } else {
+    const wsTarget = resolveSafeRepoTarget(repoRoot, 'pnpm-workspace.yaml', { expectedKind: 'file' });
+    if (!wsTarget.stat) {
+      const content = 'verifyDepsBeforeRun: error\n';
+      actions.push({
+        action: 'manifest-init',
+        path: 'pnpm-workspace.yaml',
+        format: 'yaml',
+        content,
+        contentSha256: sha256Hex(Buffer.from(content, 'utf8')),
+        effect: 'create'
+      });
+    } else {
+      const wsRaw = fs.readFileSync(wsTarget.abs);
+      const wsText = normalizeTemplateText(wsRaw.toString('utf8'));
+      const verifyMatch = /^[ \t]*verifyDepsBeforeRun\s*:\s*([^\r\n#]+?)\s*(?:#.*)?$/m.exec(wsText);
+      if (/^[ \t]*packages\s*:/m.test(wsText)) {
+        paused.push({ path: 'pnpm-workspace.yaml', block: 'pnpm-workspace', state: 'paused' });
+      } else if (verifyMatch) {
+        if (verifyMatch[1].trim() === 'error') {
+          actions.push({
+            action: 'manifest-patch',
+            path: 'pnpm-workspace.yaml',
+            format: 'yaml',
+            additions: {},
+            effect: 'noop'
+          });
+        } else {
+          paused.push({ path: 'pnpm-workspace.yaml', block: 'pnpm-workspace', state: 'conflict' });
+        }
+      } else {
+        const additions = { verifyDepsBeforeRun: 'error' };
+        const patched = applyPnpmWorkspacePatch(wsRaw, additions);
+        actions.push({
+          action: 'manifest-patch',
+          path: 'pnpm-workspace.yaml',
+          format: 'yaml',
+          additions,
+          expectedSha256: sha256Hex(patched.buffer),
+          effect: 'patch'
+        });
+      }
+    }
+  }
+
+  // 双 tsconfig
+  if (preset.newProject || adoptedSlots.includes('type')) {
+    const tscTarget = resolveSafeRepoTarget(repoRoot, 'tsconfig.json', { expectedKind: 'file' });
+    if (!tscTarget.stat) {
+      const hasRealDirs = srcPaths.length > 1 || srcPaths[0] !== '.';
+      const include = hasRealDirs ? srcPaths.map((dir) => `${dir}/**/*`) : (preset.newProject ? ['src/**/*'] : ['**/*.ts']);
+      const tsconfig = {
+        compilerOptions: {
+          target: 'ES2022',
+          module: 'NodeNext',
+          moduleResolution: 'NodeNext',
+          types: ['node'],
+          strict: true,
+          noUncheckedIndexedAccess: true,
+          noEmit: true,
+          incremental: false,
+          skipLibCheck: true
+        },
+        include,
+        exclude: ['node_modules', 'dist']
+      };
+      const content = `${JSON.stringify(tsconfig, null, 2)}\n`;
+      actions.push({
+        action: 'manifest-init',
+        path: 'tsconfig.json',
+        format: 'json',
+        content,
+        contentSha256: sha256Hex(Buffer.from(content, 'utf8')),
+        effect: 'create'
+      });
+    } else {
+      actions.push({
+        action: 'manifest-init',
+        path: 'tsconfig.json',
+        format: 'json',
+        effect: 'preserve'
+      });
+    }
+  }
+  if (preset.newProject) {
+    const buildTarget = resolveSafeRepoTarget(repoRoot, 'tsconfig.build.json', { expectedKind: 'file' });
+    if (!buildTarget.stat) {
+      const buildTsconfig = {
+        extends: './tsconfig.json',
+        compilerOptions: {
+          rootDir: './src',
+          outDir: './dist',
+          noEmit: false
+        },
+        include: ['src/**/*'],
+        exclude: ['**/*.test.ts', '**/*.spec.ts', '**/__tests__/**', 'tests/**', 'test/**']
+      };
+      const content = `${JSON.stringify(buildTsconfig, null, 2)}\n`;
+      actions.push({
+        action: 'manifest-init',
+        path: 'tsconfig.build.json',
+        format: 'json',
+        content,
+        contentSha256: sha256Hex(Buffer.from(content, 'utf8')),
+        effect: 'create'
+      });
+    } else {
+      actions.push({
+        action: 'manifest-init',
+        path: 'tsconfig.build.json',
+        format: 'json',
+        effect: 'preserve'
+      });
+    }
+  }
+
+  return { actions, postManifestFactsFp };
+}
+
+function buildCommandsFromSlots(resolvedSlots) {
+  return Object.fromEntries(SLOTS.map((slot) => [
+    slot,
+    resolvedSlots[slot].state === 'wired' ? resolvedSlots[slot].command : resolvedSlots[slot].state
+  ]));
+}
+
+function materializeManagedAction(action, conditional, resolvedSlots) {
+  if (!conditional || action.action !== 'managed-block-write') return action;
+  const meta = conditional.managedInputs?.[action.block];
+  if (!meta) return action;
+  const commands = buildCommandsFromSlots(resolvedSlots);
+  const inputPayload = {
+    gen: meta.gen,
+    platform: 'generic',
+    src: meta.src,
+    commands,
+    ...(meta.retention ? { retention: meta.retention } : {}),
+    ...(meta.artifacts ? { artifacts: meta.artifacts } : {})
+  };
+  const nextReplacements = { ...action.replacements };
+  if (action.block === 'pre-commit-hook') {
+    if (meta.hasPreset && conditional.preset) {
+      nextReplacements.__PRESET_PROVENANCE_LINE__ = `lazypack:preset id=${conditional.preset.id} version=${conditional.preset.version} ${PROVENANCE_SLOTS.map((slot) => `${slot}=${resolvedSlots[slot].provenance}`).join(' ')}`;
+      inputPayload.preset = { id: conditional.preset.id, version: conditional.preset.version };
+      inputPayload.presetSrc = conditional.preset.presetSrc;
+      inputPayload.provenance = Object.fromEntries(SLOTS.map((slot) => [slot, resolvedSlots[slot].provenance]));
+    }
+    for (const slot of SLOTS) {
+      nextReplacements[`__${slot.toUpperCase()}_STATUS__`] = resolvedSlots[slot].state;
+      nextReplacements[`__${slot.toUpperCase()}_CMD__`] = shellSingleQuoted(resolvedSlots[slot].command);
+    }
+  }
+  nextReplacements.__GEN__ = meta.gen;
+  nextReplacements.__INPUT__ = fp16(Buffer.from(canonicalJson(inputPayload), 'utf8'));
+  return { ...action, replacements: nextReplacements };
 }
 
 function makeManagedAction({ path: targetPath, templateText, src, gen, block, input = {}, replacements = {} }) {
@@ -1558,7 +2220,158 @@ function computeManagedEffect(repoRoot, currentState, action) {
   return 'replace';
 }
 
-function validatePlanActions(actions, { recipes = [] } = {}) {
+function validateConditionalPlan(conditional, actions) {
+  if (!isPlainObject(conditional) || !isPlainObject(conditional.preset) || !isPlainObject(conditional.baseSlots) || !isPlainObject(conditional.managedInputs)) {
+    throw new CliError(EXIT.ERROR, 'PLAN_ACTION_INVALID: 条件计划缺少 preset、baseSlots 或 managedInputs');
+  }
+  const def = loadPresetDefinition(conditional.preset.id);
+  if (conditional.preset.version !== def.version || conditional.preset.presetSrc !== def.presetSrc) {
+    throw new CliError(EXIT.ERROR, 'PLAN_ACTION_INVALID: conditional.preset 与配方定义不一致');
+  }
+  const callableDecided = new Set(
+    actions.filter((action) => action.action === 'callable-check').flatMap((action) => action.decides)
+  );
+  for (const slot of SLOTS) {
+    const entry = conditional.baseSlots[slot];
+    if (!isPlainObject(entry)) {
+      throw new CliError(EXIT.ERROR, `PLAN_ACTION_INVALID: conditional.baseSlots.${slot} 缺失`);
+    }
+    if (entry.kind === 'fixed') {
+      if (callableDecided.has(slot)) {
+        throw new CliError(EXIT.ERROR, `PLAN_ACTION_INVALID: 槽 ${slot} 为 fixed 但同时存在 callable-check`);
+      }
+      if (!isPlainObject(entry.value) || !SLOT_STATUS_VALUES.includes(entry.value.state) || typeof entry.value.command !== 'string' || !PROVENANCE_VALUE_RE.test(entry.value.provenance)) {
+        throw new CliError(EXIT.ERROR, `PLAN_ACTION_INVALID: conditional.baseSlots.${slot}.value 非法`);
+      }
+    } else if (entry.kind === 'conditional') {
+      if (!callableDecided.has(slot)) {
+        throw new CliError(EXIT.ERROR, `PLAN_ACTION_INVALID: 条件槽 ${slot} 缺少对应 callable-check`);
+      }
+      if (
+        !isPlainObject(entry.onWired) ||
+        entry.onWired.state !== 'wired' ||
+        entry.onWired.command !== def.hookCommand(slot) ||
+        entry.onWired.provenance !== 'wired:preset:recommended' ||
+        !isPlainObject(entry.onInstallFailed) ||
+        entry.onInstallFailed.state !== 'install-failed' ||
+        entry.onInstallFailed.command !== '' ||
+        entry.onInstallFailed.provenance !== 'install-failed:preset:install-error'
+      ) {
+        throw new CliError(EXIT.ERROR, `PLAN_ACTION_INVALID: 条件槽 ${slot} 的成功/失败分支与配方定义不一致`);
+      }
+    } else {
+      throw new CliError(EXIT.ERROR, `PLAN_ACTION_INVALID: conditional.baseSlots.${slot}.kind 非法`);
+    }
+  }
+}
+
+function validateManifestInitAction(action, safePath) {
+  if (!Object.hasOwn(ALLOWED_MANIFEST_INIT_PATHS, safePath)) {
+    throw new CliError(EXIT.ERROR, `PLAN_ACTION_UNAUTHORIZED: manifest-init 不允许写入 ${safePath}`);
+  }
+  if (action.format !== ALLOWED_MANIFEST_INIT_PATHS[safePath]) {
+    throw new CliError(EXIT.ERROR, `PLAN_ACTION_INVALID: ${safePath} 的 format 必须是 ${ALLOWED_MANIFEST_INIT_PATHS[safePath]}`);
+  }
+  if (!['create', 'preserve'].includes(action.effect)) {
+    throw new CliError(EXIT.ERROR, `PLAN_ACTION_INVALID: ${safePath} 的 manifest-init effect 必须是 create 或 preserve`);
+  }
+  if (action.effect === 'create') {
+    if (typeof action.content !== 'string' || action.content.length === 0 || typeof action.contentSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(action.contentSha256)) {
+      throw new CliError(EXIT.ERROR, `PLAN_ACTION_INVALID: ${safePath} 缺少合法 content 或 contentSha256`);
+    }
+    if (sha256Hex(Buffer.from(action.content, 'utf8')) !== action.contentSha256) {
+      throw new CliError(EXIT.ERROR, `PLAN_ACTION_INVALID: ${safePath} 的 content 与 contentSha256 不一致`);
+    }
+    if (safePath === 'package.json') {
+      let pkg;
+      try { pkg = JSON.parse(action.content); } catch {
+        throw new CliError(EXIT.ERROR, 'PLAN_ACTION_INVALID: 新建 package.json 内容不是合法 JSON');
+      }
+      if (!isPlainObject(pkg) || pkg.type !== 'module' || typeof pkg.packageManager !== 'string' || !/^pnpm@\d+\.\d+\.\d+$/.test(pkg.packageManager) || !isPlainObject(pkg.scripts)) {
+        throw new CliError(EXIT.ERROR, 'PLAN_ACTION_UNAUTHORIZED: 新建 package.json 不符合最小清单白名单');
+      }
+      for (const [k, v] of Object.entries(pkg.scripts)) {
+        if (!ALLOWED_PRESET_SCRIPT_KEYS.includes(k) || typeof v !== 'string' || v.trim() === '' || !SAFE_SCRIPT_VALUE_RE.test(v)) {
+          throw new CliError(EXIT.ERROR, `PLAN_ACTION_UNAUTHORIZED: 新建 package.json 含未授权脚本 ${k}`);
+        }
+      }
+    } else if (safePath === 'pnpm-workspace.yaml') {
+      if (action.content !== 'verifyDepsBeforeRun: error\n') {
+        throw new CliError(EXIT.ERROR, 'PLAN_ACTION_UNAUTHORIZED: 新建 pnpm-workspace.yaml 只允许 verifyDepsBeforeRun: error');
+      }
+    } else if (safePath === 'tsconfig.json') {
+      let cfg;
+      try { cfg = JSON.parse(action.content); } catch {
+        throw new CliError(EXIT.ERROR, 'PLAN_ACTION_INVALID: 新建 tsconfig.json 不是合法 JSON');
+      }
+      if (!isPlainObject(cfg) || !isPlainObject(cfg.compilerOptions) || !Array.isArray(cfg.include)) {
+        throw new CliError(EXIT.ERROR, 'PLAN_ACTION_INVALID: 新建 tsconfig.json 缺少 compilerOptions 或 include');
+      }
+    } else if (safePath === 'tsconfig.build.json') {
+      let cfg;
+      try { cfg = JSON.parse(action.content); } catch {
+        throw new CliError(EXIT.ERROR, 'PLAN_ACTION_INVALID: 新建 tsconfig.build.json 不是合法 JSON');
+      }
+      if (!isPlainObject(cfg) || cfg.extends !== './tsconfig.json') {
+        throw new CliError(EXIT.ERROR, 'PLAN_ACTION_INVALID: 新建 tsconfig.build.json 必须继承 ./tsconfig.json');
+      }
+    } else if (safePath === 'pyproject.toml') {
+      if (!action.content.includes('[project]')) {
+        throw new CliError(EXIT.ERROR, 'PLAN_ACTION_INVALID: 新建 pyproject.toml 缺少 [project]');
+      }
+    }
+  }
+}
+
+function validateManifestPatchAction(action, safePath) {
+  if (!Object.hasOwn(ALLOWED_MANIFEST_PATCH_PATHS, safePath)) {
+    throw new CliError(EXIT.ERROR, `PLAN_ACTION_UNAUTHORIZED: manifest-patch 不允许修改 ${safePath}`);
+  }
+  if (action.format !== ALLOWED_MANIFEST_PATCH_PATHS[safePath]) {
+    throw new CliError(EXIT.ERROR, `PLAN_ACTION_INVALID: ${safePath} 的 format 必须是 ${ALLOWED_MANIFEST_PATCH_PATHS[safePath]}`);
+  }
+  if (!['patch', 'noop'].includes(action.effect)) {
+    throw new CliError(EXIT.ERROR, `PLAN_ACTION_INVALID: ${safePath} 的 manifest-patch effect 必须是 patch 或 noop`);
+  }
+  if (!isPlainObject(action.additions)) {
+    throw new CliError(EXIT.ERROR, `PLAN_ACTION_INVALID: ${safePath} 缺少 additions 对象`);
+  }
+  if (safePath === 'package.json') {
+    for (const key of Object.keys(action.additions)) {
+      if (key !== 'packageManager' && key !== 'scripts') {
+        throw new CliError(EXIT.ERROR, `PLAN_ACTION_UNAUTHORIZED: package.json 补缺只允许 packageManager 与 scripts，收到 ${key}`);
+      }
+    }
+    if (Object.hasOwn(action.additions, 'packageManager')) {
+      if (typeof action.additions.packageManager !== 'string' || !/^pnpm@\d+\.\d+\.\d+$/.test(action.additions.packageManager)) {
+        throw new CliError(EXIT.ERROR, 'PLAN_ACTION_UNAUTHORIZED: packageManager 只允许补齐 pnpm@<semver>');
+      }
+    }
+    if (Object.hasOwn(action.additions, 'scripts')) {
+      if (!isPlainObject(action.additions.scripts)) {
+        throw new CliError(EXIT.ERROR, 'PLAN_ACTION_INVALID: additions.scripts 必须是对象');
+      }
+      for (const [key, val] of Object.entries(action.additions.scripts)) {
+        if (!ALLOWED_PRESET_SCRIPT_KEYS.includes(key) || typeof val !== 'string' || val.trim() === '' || !SAFE_SCRIPT_VALUE_RE.test(val)) {
+          throw new CliError(EXIT.ERROR, `PLAN_ACTION_UNAUTHORIZED: package.json 补缺含未授权脚本 ${key}`);
+        }
+      }
+    }
+  } else if (safePath === 'pnpm-workspace.yaml') {
+    for (const [key, val] of Object.entries(action.additions)) {
+      if (key !== 'verifyDepsBeforeRun' || val !== 'error') {
+        throw new CliError(EXIT.ERROR, `PLAN_ACTION_UNAUTHORIZED: pnpm-workspace.yaml 补缺只允许 verifyDepsBeforeRun: error，收到 ${key}`);
+      }
+    }
+  }
+  if (action.effect === 'patch') {
+    if (Object.keys(action.additions).length === 0 || typeof action.expectedSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(action.expectedSha256)) {
+      throw new CliError(EXIT.ERROR, `PLAN_ACTION_INVALID: ${safePath} 的 manifest-patch 缺少 additions 或 expectedSha256`);
+    }
+  }
+}
+
+function validatePlanActions(actions, { recipes = [], conditional = null } = {}) {
   if (!Array.isArray(actions)) throw new CliError(EXIT.ERROR, 'PLAN_INTEGRITY_BLOCKED: 计划缺少 actions 数组');
   const recipeSeeds = allowedRecipeSeedMap(recipes);
   const seenSeedSources = new Set();
@@ -1568,15 +2381,109 @@ function validatePlanActions(actions, { recipes = [] } = {}) {
   // 生效动作只跟在同一计划的原生 Hook 写入之后：先有 Hook 文件，再配路由、补执行位。
   const hookWritten = new Set();
   const chmodded = new Set();
+  let phase = 0; // 0: manifest | 1: dep-install | 2: callable | 3: baseline | 4: managed/seeds | 5: activation
+  let seenDepInstall = false;
+  const seenCallableTools = new Set();
+  const seenCallableSlots = new Set();
+  const seenBaselineSlots = new Set();
+  let hasConditionalCmds = false;
+
   for (const [index, action] of actions.entries()) {
     if (!isPlainObject(action) || typeof action.action !== 'string') {
       throw new CliError(EXIT.ERROR, `PLAN_ACTION_INVALID: actions[${index}] 必须是含 action 字符串的对象`);
     }
-    const safePath = shellPath(action.path);
-    if (safePath !== action.path) {
+    const isRepoRootCmd = action.action === 'callable-check' || action.action === 'baseline-check';
+    const safePath = isRepoRootCmd ? action.path : shellPath(action.path);
+    if (isRepoRootCmd) {
+      if (action.path !== '.') {
+        throw new CliError(EXIT.ERROR, `PLAN_ACTION_INVALID: ${action.action} 的 path 必须为 "."，收到 ${JSON.stringify(action.path)}`);
+      }
+    } else if (safePath !== action.path) {
       throw new CliError(EXIT.ERROR, `PLAN_ACTION_INVALID: actions[${index}].path 必须是规范化路径：${action.path}`);
     }
+    if (action.action === 'dep-install') {
+      if (phase > 1 || seenDepInstall) {
+        throw new CliError(EXIT.ERROR, 'PLAN_ACTION_INVALID: dep-install 每个计划至多一条且必须排在 manifest 之后、核验之前');
+      }
+      phase = 1;
+      seenDepInstall = true;
+      hasConditionalCmds = true;
+      const def = loadPresetDefinition(action.presetId);
+      if (action.path !== def.manifestPath || action.packageManager !== def.packageManager || action.bin !== def.installBin) {
+        throw new CliError(EXIT.ERROR, `PLAN_ACTION_UNAUTHORIZED: dep-install 的 manifest/管理器与配方 ${def.id} 不一致`);
+      }
+      if (!Array.isArray(action.slots) || action.slots.length === 0 || new Set(action.slots).size !== action.slots.length || !action.slots.every((s) => SLOTS.includes(s))) {
+        throw new CliError(EXIT.ERROR, 'PLAN_ACTION_INVALID: dep-install.slots 必须是非空不重复门禁槽数组');
+      }
+      const expectedPackages = dedupPresetPackages(def, action.slots);
+      const expectedSpec = def.installSpec(expectedPackages);
+      if (
+        !Array.isArray(action.packages) ||
+        canonicalJson(action.packages) !== canonicalJson(expectedPackages) ||
+        !Array.isArray(action.argv) ||
+        canonicalJson(action.argv) !== canonicalJson(expectedSpec.argv) ||
+        action.command !== expectedSpec.command
+      ) {
+        throw new CliError(EXIT.ERROR, 'PLAN_ACTION_UNAUTHORIZED: dep-install 包列表或命令与配方去重基线不一致');
+      }
+      if (action.retries !== 0 && action.retries !== 1) {
+        throw new CliError(EXIT.ERROR, `PLAN_ACTION_UNAUTHORIZED: dep-install.retries 只允许 0 或 1，收到 ${JSON.stringify(action.retries)}`);
+      }
+      if (!ALLOWED_INSTALL_POLICIES.includes(action.policy) || action.effect !== (action.policy === 'no-install' ? 'skip' : 'run')) {
+        throw new CliError(EXIT.ERROR, 'PLAN_ACTION_INVALID: dep-install 的 policy 或 effect 非法');
+      }
+      continue;
+    }
+    if (action.action === 'callable-check') {
+      if (phase > 2) {
+        throw new CliError(EXIT.ERROR, 'PLAN_ACTION_INVALID: callable-check 必须排在基线与托管块动作之前');
+      }
+      phase = 2;
+      hasConditionalCmds = true;
+      const def = loadPresetDefinition(action.presetId);
+      if (safePath !== '.' || action.expectExit !== 0 || action.effect !== 'run') {
+        throw new CliError(EXIT.ERROR, 'PLAN_ACTION_INVALID: callable-check 的路径、期望退出码或 effect 非法');
+      }
+      if (typeof action.tool !== 'string' || seenCallableTools.has(action.tool)) {
+        throw new CliError(EXIT.ERROR, `PLAN_ACTION_COLLISION: callable-check 工具重复或非法：${action.tool}`);
+      }
+      seenCallableTools.add(action.tool);
+      if (!Array.isArray(action.decides) || action.decides.length === 0 || new Set(action.decides).size !== action.decides.length) {
+        throw new CliError(EXIT.ERROR, 'PLAN_ACTION_INVALID: callable-check.decides 必须是非空不重复槽数组');
+      }
+      for (const slot of action.decides) {
+        if (!SLOTS.includes(slot) || def.slotTools[slot] !== action.tool || seenCallableSlots.has(slot)) {
+          throw new CliError(EXIT.ERROR, `PLAN_ACTION_UNAUTHORIZED: callable-check 槽位 ${slot} 与工具 ${action.tool} 不匹配或重复`);
+        }
+        seenCallableSlots.add(slot);
+      }
+      const expectedSpec = def.callableSpec(action.tool);
+      if (action.bin !== expectedSpec.bin || !Array.isArray(action.argv) || canonicalJson(action.argv) !== canonicalJson(expectedSpec.argv) || action.command !== expectedSpec.command) {
+        throw new CliError(EXIT.ERROR, `PLAN_ACTION_UNAUTHORIZED: callable-check 命令被篡改（预期 ${expectedSpec.command}）`);
+      }
+      continue;
+    }
+    if (action.action === 'baseline-check') {
+      if (phase > 3) {
+        throw new CliError(EXIT.ERROR, 'PLAN_ACTION_INVALID: baseline-check 必须排在托管块动作之前');
+      }
+      phase = 3;
+      const def = loadPresetDefinition(action.presetId);
+      if (safePath !== '.' || !SLOTS.includes(action.slot) || seenBaselineSlots.has(action.slot) || action.whenSlotWired !== action.slot || action.expectExit !== 0) {
+        throw new CliError(EXIT.ERROR, `PLAN_ACTION_UNAUTHORIZED: baseline-check 参数非法或槽位重复：${action.slot}`);
+      }
+      seenBaselineSlots.add(action.slot);
+      const expectedSpec = def.baselineSpec(action.slot);
+      if (action.bin !== expectedSpec.bin || !Array.isArray(action.argv) || canonicalJson(action.argv) !== canonicalJson(expectedSpec.argv) || action.command !== expectedSpec.command) {
+        throw new CliError(EXIT.ERROR, `PLAN_ACTION_UNAUTHORIZED: baseline-check 命令与配方只读基线不一致（预期 ${expectedSpec.command}）`);
+      }
+      if (!['run', 'skip'].includes(action.effect) || (action.effect === 'skip' && (typeof action.skipReason !== 'string' || action.skipReason.trim() === ''))) {
+        throw new CliError(EXIT.ERROR, 'PLAN_ACTION_INVALID: baseline-check 的 effect 或 skipReason 非法');
+      }
+      continue;
+    }
     if (action.action === 'chmod-exec') {
+      phase = 5;
       // 只改权限位、不写内容，所以允许与托管块写入同路径；其余路径一律拒绝。
       if (safePath !== HOOK_PATH) {
         throw new CliError(EXIT.ERROR, `PLAN_ACTION_UNAUTHORIZED: chmod-exec 只允许作用于 ${HOOK_PATH}，收到 ${safePath}`);
@@ -1601,11 +2508,21 @@ function validatePlanActions(actions, { recipes = [] } = {}) {
     }
     seenPaths.add(safePath);
 
-    if (action.action === 'managed-block-write') {
+    if (action.action === 'manifest-init') {
+      if (phase > 0) throw new CliError(EXIT.ERROR, 'PLAN_ACTION_INVALID: manifest-init 必须排在安装/核验与托管块动作之前');
+      validateManifestInitAction(action, safePath);
+      filePaths.push(safePath);
+    } else if (action.action === 'manifest-patch') {
+      if (phase > 0) throw new CliError(EXIT.ERROR, 'PLAN_ACTION_INVALID: manifest-patch 必须排在安装/核验与托管块动作之前');
+      validateManifestPatchAction(action, safePath);
+      filePaths.push(safePath);
+    } else if (action.action === 'managed-block-write') {
       const allowedTargets = Object.hasOwn(ALLOWED_MANAGED_TARGETS, action.block) ? ALLOWED_MANAGED_TARGETS[action.block] : null;
       if (!allowedTargets || !allowedTargets.includes(safePath)) {
         throw new CliError(EXIT.ERROR, `PLAN_ACTION_UNAUTHORIZED: 非法托管块目标 ${action.block} -> ${safePath}`);
       }
+      if (phase > 4) throw new CliError(EXIT.ERROR, 'PLAN_ACTION_INVALID: managed-block-write 必须排在生效动作之前');
+      phase = 4;
       if (typeof action.template !== 'string' || action.template.length === 0) {
         throw new CliError(EXIT.ERROR, `PLAN_ACTION_INVALID: ${safePath} 缺少模板正文`);
       }
@@ -1635,22 +2552,29 @@ function validatePlanActions(actions, { recipes = [] } = {}) {
       if (fixedTarget !== null && safePath !== fixedTarget) {
         throw new CliError(EXIT.ERROR, `PLAN_ACTION_UNAUTHORIZED: 种子源 ${action.source} 只能写入 ${fixedTarget}，收到 ${safePath}`);
       }
+      if (phase > 4) throw new CliError(EXIT.ERROR, 'PLAN_ACTION_INVALID: seed-copy-if-absent 必须排在生效动作之前');
+      phase = 4;
       if (typeof action.sourceSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(action.sourceSha256)) {
         throw new CliError(EXIT.ERROR, `PLAN_ACTION_INVALID: 种子动作 ${safePath} 缺少 sourceSha256`);
       }
       seenSeedSources.add(action.source);
       filePaths.push(safePath);
     } else if (action.action === 'directory-create-if-absent') {
+      if (phase > 4) throw new CliError(EXIT.ERROR, 'PLAN_ACTION_INVALID: directory-create-if-absent 必须排在生效动作之前');
+      phase = 4;
       dirPaths.push(safePath);
     } else if (action.action === 'changelog-init-if-absent') {
       if (safePath !== 'CHANGELOG.md' || action.script !== BUNDLED_CHANGELOG_SCRIPT) {
         throw new CliError(EXIT.ERROR, `PLAN_ACTION_UNAUTHORIZED: CHANGELOG 初始化动作只允许目标 CHANGELOG.md 与内置脚本 ${BUNDLED_CHANGELOG_SCRIPT}`);
       }
+      if (phase > 4) throw new CliError(EXIT.ERROR, 'PLAN_ACTION_INVALID: changelog-init-if-absent 必须排在生效动作之前');
+      phase = 4;
       if (typeof action.sourceSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(action.sourceSha256)) {
         throw new CliError(EXIT.ERROR, 'PLAN_ACTION_INVALID: CHANGELOG 初始化动作缺少 sourceSha256');
       }
       filePaths.push(safePath);
     } else if (action.action === 'git-config-set') {
+      phase = 5;
       // 只允许把本地 core.hooksPath 指向 .githooks；别的键、别的值、别的路径都不写。
       if (safePath !== HOOKS_DIR || action.key !== HOOKS_PATH_KEY || action.value !== HOOKS_DIR || action.scope !== 'local') {
         throw new CliError(EXIT.ERROR, `PLAN_ACTION_UNAUTHORIZED: git-config-set 只允许写本地 ${HOOKS_PATH_KEY}=${HOOKS_DIR}，收到 ${JSON.stringify({ path: safePath, key: action.key, value: action.value, scope: action.scope })}`);
@@ -1673,6 +2597,9 @@ function validatePlanActions(actions, { recipes = [] } = {}) {
     } else {
       throw new CliError(EXIT.ERROR, `PLAN_ACTION_UNAUTHORIZED: 未知计划动作 ${action.action}`);
     }
+  }
+  if (hasConditionalCmds || conditional !== null) {
+    validateConditionalPlan(conditional, actions);
   }
   for (const [source, target] of recipeSeeds.entries()) {
     if (!seenSeedSources.has(source)) {
@@ -1718,27 +2645,139 @@ export function buildSetupActions({ cwd, answers, plannedSlots = [] }) {
   const slotMap = new Map((plannedSlots ?? []).map((slot) => [slot.slot, slot]));
   const hasExistingSlot = SLOTS.some((slot) => slotMap.get(slot)?.origin === 'existing');
   const resolvedSlots = {};
-  for (const slot of SLOTS) {
-    const planned = slotMap.get(slot);
-    if (planned?.origin === 'existing') {
-      resolvedSlots[slot] = {
-        state: planned.hook?.status ?? 'wired',
-        command: planned.command,
-        provenance: planned.hook?.provenance ?? 'wired:existing:pre-existing'
-      };
-    } else if (preset !== null) {
-      resolvedSlots[slot] = { ...preset.slots[slot] };
-    } else {
-      resolvedSlots[slot] = { state: 'missing', command: '', provenance: 'missing:none:no-tool' };
+  const baseSlots = {};
+  const adoptedSlots = [];
+  let hasReadbackPresetSlots = false;
+
+  if (preset?.mode === 'declarative') {
+    const def = preset.definition;
+    for (const slot of SLOTS) {
+      const planned = slotMap.get(slot);
+      if (planned?.origin === 'existing') {
+        const value = {
+          state: planned.hook?.status ?? 'wired',
+          command: planned.command,
+          provenance: planned.hook?.provenance ?? 'wired:existing:pre-existing'
+        };
+        if (planned.commandSource === 'hook' && planned.hook?.provenance?.includes(':preset:')) {
+          hasReadbackPresetSlots = true;
+        }
+        baseSlots[slot] = { kind: 'fixed', value };
+        resolvedSlots[slot] = value;
+      } else {
+        const decision = preset.decisions[slot];
+        if (decision === 'accept') {
+          if (stage === 'all' || stage === 'layer0') {
+            adoptedSlots.push(slot);
+          }
+          const onWired = { state: 'wired', command: def.hookCommand(slot), provenance: 'wired:preset:recommended' };
+          const onInstallFailed = { state: 'install-failed', command: '', provenance: 'install-failed:preset:install-error' };
+          baseSlots[slot] = { kind: 'conditional', onWired, onInstallFailed };
+          resolvedSlots[slot] = onWired;
+        } else if (decision === 'n/a') {
+          const value = { state: 'n/a', command: '', provenance: 'n/a:preset:not-applicable' };
+          baseSlots[slot] = { kind: 'fixed', value };
+          resolvedSlots[slot] = value;
+        } else {
+          const value = { state: 'missing', command: '', provenance: 'missing:preset:declined' };
+          baseSlots[slot] = { kind: 'fixed', value };
+          resolvedSlots[slot] = value;
+        }
+      }
+    }
+  } else {
+    for (const slot of SLOTS) {
+      const planned = slotMap.get(slot);
+      if (planned?.origin === 'existing') {
+        resolvedSlots[slot] = {
+          state: planned.hook?.status ?? 'wired',
+          command: planned.command,
+          provenance: planned.hook?.provenance ?? 'wired:existing:pre-existing'
+        };
+      } else if (preset !== null) {
+        resolvedSlots[slot] = { ...preset.slots[slot] };
+      } else {
+        resolvedSlots[slot] = { state: 'missing', command: '', provenance: 'missing:none:no-tool' };
+      }
     }
   }
-  const commands = Object.fromEntries(SLOTS.map((slot) => [
-    slot,
-    resolvedSlots[slot].state === 'wired' ? resolvedSlots[slot].command : resolvedSlots[slot].state
-  ]));
 
+  const hasActiveDeclarativePreset = preset?.mode === 'declarative'
+    ? (adoptedSlots.length > 0 || hasReadbackPresetSlots || preset.newProject)
+    : false;
+  const effectivePreset = preset?.mode === 'declarative'
+    ? (hasActiveDeclarativePreset ? preset : null)
+    : preset;
+
+  const commands = buildCommandsFromSlots(resolvedSlots);
   const actions = [];
   const paused = [];
+  let postManifestFactsFp = null;
+  const managedInputs = {};
+
+  if ((stage === 'all' || stage === 'layer0') && preset?.mode === 'declarative' && hasActiveDeclarativePreset) {
+    const manifestStep = buildManifestActionsAndPostFacts({ repoRoot, preset, adoptedSlots, paused });
+    actions.push(...manifestStep.actions);
+    postManifestFactsFp = manifestStep.postManifestFactsFp;
+
+    if (adoptedSlots.length > 0) {
+      const def = preset.definition;
+      const packages = dedupPresetPackages(def, adoptedSlots);
+      const installSpec = def.installSpec(packages);
+      actions.push({
+        id: 'dep-install',
+        action: 'dep-install',
+        path: def.manifestPath,
+        presetId: preset.id,
+        packageManager: def.packageManager,
+        bin: installSpec.bin,
+        argv: installSpec.argv,
+        command: installSpec.command,
+        packages,
+        slots: [...adoptedSlots],
+        retries: 1,
+        policy: preset.installPolicy,
+        effect: preset.installPolicy === 'no-install' ? 'skip' : 'run'
+      });
+
+      for (const { tool, decides } of dedupPresetCallableTools(def, adoptedSlots)) {
+        const callableSpec = def.callableSpec(tool);
+        actions.push({
+          id: `callable-check:${tool}`,
+          action: 'callable-check',
+          path: '.',
+          presetId: preset.id,
+          tool,
+          bin: callableSpec.bin,
+          argv: callableSpec.argv,
+          command: callableSpec.command,
+          decides,
+          expectExit: 0,
+          effect: 'run'
+        });
+      }
+
+      for (const slot of SLOTS) {
+        if (!adoptedSlots.includes(slot)) continue;
+        const baseSpec = def.baselineSpec(slot);
+        const skipTest = slot === 'test' && preset.testBaseline === 'not-run';
+        actions.push({
+          id: `baseline-check:${slot}`,
+          action: 'baseline-check',
+          path: '.',
+          presetId: preset.id,
+          slot,
+          bin: baseSpec.bin,
+          argv: baseSpec.argv,
+          command: baseSpec.command,
+          expectExit: 0,
+          whenSlotWired: slot,
+          effect: skipTest ? 'skip' : 'run',
+          skipReason: skipTest ? '测试基线按安全边界标为 not-run（未经显式授权不运行可能含未知副作用的测试）' : null
+        });
+      }
+    }
+  }
 
   if (stage === 'all' || stage === 'layer0') {
     const layer0 = [
@@ -1749,7 +2788,7 @@ export function buildSetupActions({ cwd, answers, plannedSlots = [] }) {
     ];
     for (const [targetPath, templateName, block] of layer0) {
       if (block === 'pre-commit-hook') {
-        if (hookManager !== 'native' || (!preset && !hasExistingSlot)) continue;
+        if (hookManager !== 'native' || (!effectivePreset && !hasExistingSlot)) continue;
         const curState = sampleArtifactState(repoRoot, targetPath, block);
         if (curState === 'broken') {
           paused.push({ path: targetPath, block, state: curState });
@@ -1759,10 +2798,10 @@ export function buildSetupActions({ cwd, answers, plannedSlots = [] }) {
         let templateText = source.text;
         const replacements = {};
         const extraInput = {};
-        if (preset) {
-          replacements.__PRESET_PROVENANCE_LINE__ = `lazypack:preset id=${preset.id} version=${preset.version} ${PROVENANCE_SLOTS.map((slot) => `${slot}=${resolvedSlots[slot].provenance}`).join(' ')}`;
-          extraInput.preset = { id: preset.id, version: preset.version };
-          extraInput.presetSrc = preset.presetSrc;
+        if (effectivePreset) {
+          replacements.__PRESET_PROVENANCE_LINE__ = `lazypack:preset id=${effectivePreset.id} version=${effectivePreset.version} ${PROVENANCE_SLOTS.map((slot) => `${slot}=${resolvedSlots[slot].provenance}`).join(' ')}`;
+          extraInput.preset = { id: effectivePreset.id, version: effectivePreset.version };
+          extraInput.presetSrc = effectivePreset.presetSrc;
           extraInput.provenance = Object.fromEntries(SLOTS.map((slot) => [slot, resolvedSlots[slot].provenance]));
         } else {
           const stripped = templateText.replace(/^# __PRESET_PROVENANCE_LINE__\r?\n/m, '');
@@ -1786,6 +2825,7 @@ export function buildSetupActions({ cwd, answers, plannedSlots = [] }) {
         });
         action.effect = computeManagedEffect(repoRoot, curState, action);
         actions.push(action);
+        managedInputs[block] = { gen, src: source.src, hasPreset: Boolean(effectivePreset) };
       } else {
         const curState = sampleArtifactState(repoRoot, targetPath, block);
         if (STANDALONE_MANAGED_BLOCKS.has(block) && (curState === 'paused' || curState === 'broken')) {
@@ -1822,6 +2862,7 @@ export function buildSetupActions({ cwd, answers, plannedSlots = [] }) {
         });
         action.effect = computeManagedEffect(repoRoot, curState, action);
         actions.push(action);
+        managedInputs[block] = { gen, src: source.src, ...(extraInput.retention ? { retention: extraInput.retention } : {}) };
       }
     }
   }
@@ -1861,6 +2902,7 @@ export function buildSetupActions({ cwd, answers, plannedSlots = [] }) {
       });
       residentAction.effect = computeManagedEffect(repoRoot, resState, residentAction);
       actions.push(residentAction);
+      managedInputs['resident-discipline'] = { gen, src: residentSource.src, artifacts };
     }
   }
 
@@ -1911,8 +2953,45 @@ export function buildSetupActions({ cwd, answers, plannedSlots = [] }) {
   if (actions.some((action) => action.action === 'managed-block-write' && action.block === 'pre-commit-hook')) {
     actions.push(...buildActivationActions(repoRoot));
   }
-  validatePlanActions(actions, { recipes: effectiveRecipes });
-  return { actions, paused, targetBaseline: actionTargetSnapshot(repoRoot, actions), recipes: effectiveRecipes };
+
+  const conditional = adoptedSlots.length > 0 && effectivePreset
+    ? {
+        preset: { id: effectivePreset.id, version: effectivePreset.version, presetSrc: effectivePreset.presetSrc },
+        baseSlots,
+        managedInputs
+      }
+    : null;
+
+  let updatedSlots = null;
+  if (preset?.mode === 'declarative' && hasActiveDeclarativePreset) {
+    updatedSlots = (plannedSlots ?? []).map((slot) => {
+      if (!adoptedSlots.includes(slot.slot)) return slot;
+      const tool = preset.definition.slotTools[slot.slot];
+      return {
+        ...slot,
+        origin: 'preset',
+        command: preset.definition.hookCommand(slot.slot),
+        cwd: '.',
+        from: `${preset.id}@${preset.version}`,
+        needs: ['dep-install', `callable-check:${tool}`],
+        outcomes: {
+          wired: { provenance: 'wired:preset:recommended', writeCommand: true },
+          'install-failed': { provenance: 'install-failed:preset:install-error', writeCommand: false }
+        }
+      };
+    });
+  }
+
+  validatePlanActions(actions, { recipes: effectiveRecipes, conditional });
+  return {
+    actions,
+    paused,
+    targetBaseline: actionTargetSnapshot(repoRoot, actions),
+    recipes: effectiveRecipes,
+    ...(conditional ? { conditional } : {}),
+    ...(postManifestFactsFp ? { postManifestFactsFp } : {}),
+    ...(updatedSlots ? { slots: updatedSlots } : {})
+  };
 }
 
 const octal3 = (mode) => mode.toString(8).padStart(3, '0');
@@ -2045,11 +3124,93 @@ function expectedChangelogSkeleton(repoRoot, bundledChangelogAbs) {
   ].join('\n'), 'utf8');
 }
 
-function actionAlreadyApplied(repoRoot, action, baselineEntry = null) {
+function inspectManifestActionEndState(repoRoot, action, { depInstallRan = false, depInstallTarget = null } = {}) {
+  const { abs, stat } = resolveSafeRepoTarget(repoRoot, action.path, { expectedKind: 'file' });
+  if (action.action === 'manifest-init') {
+    if (action.effect === 'preserve') {
+      return stat?.isFile() ? { status: 'preserved', ok: true } : { status: 'absent', ok: false };
+    }
+    if (!stat?.isFile()) return { status: 'absent', ok: false };
+    const buf = fs.readFileSync(abs);
+    if (depInstallRan && action.path === depInstallTarget) {
+      if (action.path === 'package.json') {
+        try {
+          const actual = JSON.parse(normalizeTemplateText(buf.toString('utf8')));
+          const expected = JSON.parse(action.content);
+          if (!isPlainObject(actual) || actual.packageManager !== expected.packageManager || !isPlainObject(actual.scripts)) {
+            return { status: 'mismatch', ok: false };
+          }
+          for (const [key, val] of Object.entries(expected.scripts)) {
+            if (actual.scripts[key] !== val) return { status: 'mismatch', ok: false };
+          }
+          return { status: 'created', ok: true, evidence: { modifiedByDepInstall: true } };
+        } catch {
+          return { status: 'mismatch', ok: false };
+        }
+      }
+      if (action.path === 'pyproject.toml') {
+        const text = normalizeTemplateText(buf.toString('utf8'));
+        const nameMatch = /^name\s*=\s*"([^"]+)"/m.exec(action.content);
+        const ok = text.includes('[project]') && (!nameMatch || text.includes(`name = "${nameMatch[1]}"`));
+        return { status: ok ? 'created' : 'mismatch', ok, ...(ok ? { evidence: { modifiedByDepInstall: true } } : {}) };
+      }
+    }
+    const ok = sha256Hex(buf) === action.contentSha256;
+    return { status: ok ? 'created' : 'mismatch', ok };
+  }
+  if (action.action === 'manifest-patch') {
+    if (action.effect === 'noop') {
+      return stat?.isFile() ? { status: 'noop', ok: true } : { status: 'absent', ok: false };
+    }
+    if (!stat?.isFile()) return { status: 'absent', ok: false };
+    const buf = fs.readFileSync(abs);
+    if (depInstallRan && action.path === depInstallTarget && action.path === 'package.json') {
+      try {
+        const actual = JSON.parse(normalizeTemplateText(buf.toString('utf8')));
+        if (!isPlainObject(actual)) return { status: 'mismatch', ok: false };
+        if (Object.hasOwn(action.additions, 'packageManager') && actual.packageManager !== action.additions.packageManager) {
+          return { status: 'mismatch', ok: false };
+        }
+        if (Object.hasOwn(action.additions, 'scripts')) {
+          if (!isPlainObject(actual.scripts)) return { status: 'mismatch', ok: false };
+          for (const [key, val] of Object.entries(action.additions.scripts)) {
+            if (actual.scripts[key] !== val) return { status: 'mismatch', ok: false };
+          }
+        }
+        return { status: 'patched', ok: true, evidence: { modifiedByDepInstall: true } };
+      } catch {
+        return { status: 'mismatch', ok: false };
+      }
+    }
+    const ok = sha256Hex(buf) === action.expectedSha256;
+    return { status: ok ? 'patched' : 'mismatch', ok };
+  }
+  return { status: 'unknown', ok: false };
+}
+
+function actionAlreadyApplied(repoRoot, action, baselineEntry = null, { conditional = null, execution = null } = {}) {
+  if (PROVISION_CMD_ACTIONS.has(action.action)) {
+    if (!execution?.provision) return false;
+    if (action.action === 'dep-install') return Boolean(execution.provision.install);
+    if (action.action === 'callable-check') return Boolean(execution.provision.callable?.[action.tool]);
+    if (action.action === 'baseline-check') return Boolean(execution.provision.baseline?.[action.slot]);
+    return false;
+  }
+  if (MANIFEST_ACTIONS.has(action.action)) {
+    const installRec = execution?.provision?.install ?? null;
+    const depInstallRan = Boolean(installRec && installRec.policy === 'run' && installRec.attempts > 0);
+    const depInstallTarget = installRec?.path ?? null;
+    return inspectManifestActionEndState(repoRoot, action, { depInstallRan, depInstallTarget }).ok;
+  }
   const expectedKind = expectedKindForAction(action);
   const { abs, stat } = resolveSafeRepoTarget(repoRoot, action.path, { expectedKind });
   if (!stat) return false;
-  if (action.action === 'managed-block-write') return managedActionApplied(repoRoot, action, baselineEntry);
+  if (action.action === 'managed-block-write') {
+    const materialized = conditional && execution?.resolvedSlots
+      ? materializeManagedAction(action, conditional, execution.resolvedSlots)
+      : action;
+    return managedActionApplied(repoRoot, materialized, baselineEntry);
+  }
   if (action.action === 'seed-copy-if-absent') {
     if (!stat.isFile()) return false;
     const expectedSha = baselineEntry?.exists ? baselineEntry.sha256 : action.sourceSha256;
@@ -2100,9 +3261,9 @@ function assertPlanIntegrity(plan) {
 export function renderPlan(plan) {
   assertPlanIntegrity(plan);
   const selectedRecipes = validatePlanRecipes(plan.recipes);
-  validatePlanActions(plan.actions, { recipes: selectedRecipes });
+  validatePlanActions(plan.actions, { recipes: selectedRecipes, conditional: plan.conditional ?? null });
   if (plan.actions.length === 0) return '';
-  const hasPendingWrites = plan.actions.some((action) => action.effect !== 'noop' && action.effect !== 'preserve');
+  const hasPendingWrites = plan.actions.some((action) => !['noop', 'preserve', 'skip'].includes(action.effect));
   if (!hasPendingWrites) return '';
 
   const lines = [
@@ -2114,7 +3275,23 @@ export function renderPlan(plan) {
     '机械动作（由工具执行，不可手改）：'
   ];
   for (const action of plan.actions) {
-    if (action.action === 'managed-block-write') {
+    if (action.action === 'manifest-init') {
+      lines.push(`- 清单初始化 ${action.path}（格式=${action.format}，${action.effect === 'preserve' ? '已存在将保留' : '新建'}）`);
+    } else if (action.action === 'manifest-patch') {
+      const addedKeys = [];
+      if (Object.hasOwn(action.additions, 'packageManager')) addedKeys.push('packageManager');
+      if (Object.hasOwn(action.additions, 'scripts')) addedKeys.push(...Object.keys(action.additions.scripts).map((k) => `scripts.${k}`));
+      if (Object.hasOwn(action.additions, 'verifyDepsBeforeRun')) addedKeys.push('verifyDepsBeforeRun');
+      lines.push(`- 清单补缺 ${action.path}（格式=${action.format}，${action.effect === 'noop' ? '已齐全，不修改' : `补齐 ${addedKeys.join('、')}`}）`);
+    } else if (action.action === 'dep-install') {
+      lines.push(`- 批量依赖安装（配方=${action.presetId}，策略=${action.policy}，最多重试 ${action.retries} 次）：${action.command}`);
+      lines.push(`  目标清单：${action.path}；去重包：${action.packages.join('、')}；覆盖槽位：${action.slots.join('、')}`);
+      lines.push('  失败归因：若安装失败将统一标为 install-failed:preset:install-error 并如实报告部分写入残留，不宣称自动完全回滚；既有槽不降级');
+    } else if (action.action === 'callable-check') {
+      lines.push(`- 可调用核验 ${action.tool}（决定槽位=${action.decides.join('、')}）：${action.command}`);
+    } else if (action.action === 'baseline-check') {
+      lines.push(`- 基线校验 ${action.slot}（${action.effect === 'skip' ? `not-run：${action.skipReason}` : action.command}）`);
+    } else if (action.action === 'managed-block-write') {
       lines.push(`- 托管块写入 ${action.path}（block=${action.block}，操作=${action.effect ?? 'write'}，input=${action.replacements.__INPUT__}）`);
       if (action.block === 'pre-commit-hook') {
         const prov = action.replacements.__PRESET_PROVENANCE_LINE__;
@@ -2122,6 +3299,12 @@ export function renderPlan(plan) {
         for (const slot of SLOTS) {
           const upper = slot.toUpperCase();
           lines.push(`  ${slot}：${action.replacements[`__${upper}_STATUS__`]} -> ${JSON.stringify(action.replacements[`__${upper}_CMD__`])}`);
+        }
+        if (plan.conditional) {
+          const condSlots = SLOTS.filter((slot) => plan.conditional.baseSlots?.[slot]?.kind === 'conditional');
+          if (condSlots.length > 0) {
+            lines.push(`  条件分支（${condSlots.join('、')}）：核验通过记 wired:preset:recommended；安装/核验失败记 install-failed:preset:install-error`);
+          }
         }
       } else if (action.block === 'agent-roles') {
         const hasRetention = Object.hasOwn(action.replacements, '__INTERVIEW_RETENTION_SECTION__');
@@ -2157,23 +3340,39 @@ export function renderPlan(plan) {
   return `${lines.join('\n')}\n`;
 }
 
-function resolveExternalBaselinePath(repoRoot, baselinePath) {
-  const abs = path.resolve(baselinePath);
+function resolveExternalFilePath(repoRoot, targetPath, { label = '基线文件', code = 'UNSAFE_BASELINE_PATH', missingPrefix = '找不到外部基线文件' } = {}) {
+  const abs = path.resolve(targetPath);
   if (isInside(repoRoot, abs)) {
-    throw new CliError(EXIT.UNSAFE, `UNSAFE_BASELINE_PATH: 基线文件必须放在目标仓之外：${baselinePath}`);
+    throw new CliError(EXIT.UNSAFE, `${code}: ${label}必须放在目标仓之外：${targetPath}`);
   }
   for (let current = abs; ; current = path.dirname(current)) {
-    const stat = lstatOrNull(current, baselinePath);
+    const stat = lstatOrNull(current, targetPath);
     if (stat?.isSymbolicLink()) {
-      throw new CliError(EXIT.UNSAFE, `UNSAFE_BASELINE_PATH: 基线路径不能经过符号链接或 Junction：${current}`);
+      throw new CliError(EXIT.UNSAFE, `${code}: ${label}路径不能经过符号链接或 Junction：${current}`);
     }
     if (current === path.dirname(current)) break;
   }
-  const stat = lstatOrNull(abs, baselinePath);
+  const stat = lstatOrNull(abs, targetPath);
   if (!stat || !stat.isFile()) {
-    throw new CliError(EXIT.USAGE, `找不到外部基线文件：${baselinePath}`);
+    throw new CliError(EXIT.USAGE, `${missingPrefix}：${targetPath}`);
   }
   return abs;
+}
+
+function resolveExternalBaselinePath(repoRoot, baselinePath) {
+  return resolveExternalFilePath(repoRoot, baselinePath, {
+    label: '基线文件',
+    code: 'UNSAFE_BASELINE_PATH',
+    missingPrefix: '找不到外部基线文件'
+  });
+}
+
+function resolveExternalExecutionPath(repoRoot, executionPath) {
+  return resolveExternalFilePath(repoRoot, executionPath, {
+    label: '执行记录文件',
+    code: 'UNSAFE_EXECUTION_PATH',
+    missingPrefix: '找不到执行记录文件'
+  });
 }
 
 function loadDelegatedBaseline(repoRoot, baselineJsonPath) {
@@ -2244,6 +3443,12 @@ function retainedBaselineDir(repoRoot, planFp) {
   return path.join(base, `lazypack-setup-baseline-${key}`);
 }
 
+function retainedExecutionDir(repoRoot, planFp) {
+  const base = fs.realpathSync.native(os.tmpdir());
+  const key = sha256Hex(Buffer.from(`${repoRoot}\0${planFp}`, 'utf8')).slice(0, 32);
+  return path.join(base, `lazypack-setup-exec-state-${key}`);
+}
+
 function isOwnedPrivateDir(dir) {
   const stat = lstatOrNull(dir, dir);
   if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) return false;
@@ -2262,39 +3467,56 @@ function isOwnedRegularFile(file) {
   return true;
 }
 
+function writeAtomicFileBuffer(dest, dataBuf, { mode = 0o600 } = {}) {
+  const dir = path.dirname(dest);
+  const tmp = path.join(dir, `.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`);
+  let created = false;
+  let committed = false;
+  try {
+    const fd = fs.openSync(tmp, 'wx', mode);
+    created = true;
+    try {
+      fs.writeFileSync(fd, dataBuf);
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(tmp, dest);
+    committed = true;
+  } finally {
+    if (created && !committed) {
+      try { fs.unlinkSync(tmp); } catch { /* 仅清理本调用创建的临时文件 */ }
+    }
+  }
+}
+
+function retainPrivateFile(repoRoot, dir, filename, dataBuf) {
+  if (isInside(repoRoot, dir)) return null;
+  try {
+    fs.mkdirSync(dir, { mode: 0o700 });
+  } catch (err) {
+    if (err?.code !== 'EEXIST') return null;
+  }
+  if (!isOwnedPrivateDir(dir)) return null;
+  const dest = path.join(dir, filename);
+  if (lstatOrNull(dest, dest) && !isOwnedRegularFile(dest)) return null;
+  writeAtomicFileBuffer(dest, dataBuf, { mode: 0o600 });
+  return dest;
+}
+
 function retainInternalBaseline(repoRoot, planFp, tempBaseline) {
   try {
-    const dir = retainedBaselineDir(repoRoot, planFp);
-    if (isInside(repoRoot, dir)) return tempBaseline;
-    try {
-      fs.mkdirSync(dir, { mode: 0o700 });
-    } catch (err) {
-      if (err?.code !== 'EEXIST') return tempBaseline;
-    }
-    if (!isOwnedPrivateDir(dir)) return tempBaseline;
-    const dest = path.join(dir, 'baseline.json');
-    if (lstatOrNull(dest, dest) && !isOwnedRegularFile(dest)) return tempBaseline;
-    const tmp = path.join(dir, `.baseline-${process.pid}-${crypto.randomBytes(6).toString('hex')}.tmp`);
-    let created = false;
-    let committed = false;
-    try {
-      const fd = fs.openSync(tmp, 'wx', 0o600);
-      created = true;
-      try {
-        fs.writeFileSync(fd, fs.readFileSync(tempBaseline));
-      } finally {
-        fs.closeSync(fd);
-      }
-      fs.renameSync(tmp, dest);
-      committed = true;
-    } finally {
-      if (created && !committed) {
-        try { fs.unlinkSync(tmp); } catch { /* 仅清理本调用创建的临时文件 */ }
-      }
-    }
-    return dest;
+    return retainPrivateFile(repoRoot, retainedBaselineDir(repoRoot, planFp), 'baseline.json', fs.readFileSync(tempBaseline)) ?? tempBaseline;
   } catch {
     return tempBaseline;
+  }
+}
+
+function retainInternalExecution(repoRoot, planFp, executionPayload) {
+  try {
+    const buf = Buffer.from(`${JSON.stringify(executionPayload, null, 2)}\n`, 'utf8');
+    return retainPrivateFile(repoRoot, retainedExecutionDir(repoRoot, planFp), 'execution.json', buf);
+  } catch {
+    return null;
   }
 }
 
@@ -2314,7 +3536,333 @@ function findRetainedBaseline(repoRoot, plan, managedPaths, currentBaseline) {
   }
 }
 
-export function executePlan({ cwd, plan, approvedFp, baselinePath = null }) {
+function sanitizedToolEnv() {
+  const env = { ...process.env };
+  for (const key of GIT_OVERRIDE_ENV) {
+    delete env[key];
+  }
+  return env;
+}
+
+function resolveWindowsExecutable(bin, env) {
+  if (process.platform !== 'win32') return bin;
+  if (path.isAbsolute(bin) || bin.includes('\\') || bin.includes('/')) return bin;
+  const pathRaw = env.PATH ?? env.Path ?? '';
+  const hasExt = /\.[A-Za-z0-9]+$/.test(bin);
+  const exts = hasExt ? [''] : ['.com', '.exe', '.cmd', '.bat'];
+  for (const rawDir of pathRaw.split(path.delimiter)) {
+    const dir = rawDir.trim().replace(/^"(.*)"$/, '$1');
+    if (!dir) continue;
+    for (const ext of exts) {
+      const candidate = path.join(dir, `${bin}${ext}`);
+      try {
+        if (fs.statSync(candidate).isFile()) return candidate;
+      } catch {
+        // 继续尝试下一个候选扩展或目录
+      }
+    }
+  }
+  return bin;
+}
+
+function quoteWindowsCmdArg(arg) {
+  const str = String(arg);
+  // 对仅含安全字母符号且含 ^ 等元字符的参数一律用双引号包裹，让 cmd /s /c 与 CRT 解析均原样保留 ^24.0.0。
+  return `"${str.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1')}"`;
+}
+
+function spawnTool(bin, argv, { cwd, timeout = TOOL_TIMEOUT_MS, maxBuffer = 32 * 1024 * 1024 } = {}) {
+  if (!ALLOWED_TOOL_BINS.has(bin) || !Array.isArray(argv) || !argv.every((a) => typeof a === 'string' && SAFE_TOOL_ARG_RE.test(a))) {
+    throw new CliError(EXIT.ERROR, `PLAN_ACTION_UNAUTHORIZED: 工具命令含未授权可执行名或参数：${bin} ${JSON.stringify(argv)}`);
+  }
+  const env = sanitizedToolEnv();
+  const resolved = resolveWindowsExecutable(bin, env);
+  let proc;
+  if (process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(resolved)) {
+    const cmdLine = `"${[quoteWindowsCmdArg(resolved), ...argv.map(quoteWindowsCmdArg)].join(' ')}"`;
+    proc = spawnSync('cmd.exe', ['/d', '/s', '/c', cmdLine], {
+      cwd,
+      env,
+      encoding: 'utf8',
+      windowsHide: true,
+      windowsVerbatimArguments: true,
+      timeout,
+      maxBuffer
+    });
+  } else {
+    proc = spawnSync(resolved, argv, {
+      cwd,
+      env,
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout,
+      maxBuffer
+    });
+  }
+  const timedOut = proc.error?.code === 'ETIMEDOUT';
+  return {
+    exit: proc.error ? null : proc.status,
+    timedOut,
+    spawnError: proc.error && !timedOut ? proc.error.message : null,
+    stdout: proc.stdout ?? '',
+    stderr: proc.stderr ?? ''
+  };
+}
+
+const TRACKED_DEP_ARTIFACT_FILES = ['package.json', 'pnpm-lock.yaml', 'pyproject.toml', 'uv.lock', '.python-version'];
+const TRACKED_DEP_ARTIFACT_DIRS = ['node_modules', '.venv'];
+
+function dirQuickSignature(absDir) {
+  try {
+    const entries = fs.readdirSync(absDir);
+    const stat = fs.lstatSync(absDir);
+    return { exists: true, mtimeMs: Math.trunc(stat.mtimeMs), entryCount: entries.length };
+  } catch {
+    return { exists: false };
+  }
+}
+
+function snapshotDepArtifacts(repoRoot) {
+  const files = {};
+  for (const rel of TRACKED_DEP_ARTIFACT_FILES) {
+    const abs = path.join(repoRoot, rel);
+    const stat = lstatOrNull(abs, rel);
+    files[rel] = stat && stat.isFile() ? sha256Hex(fs.readFileSync(abs)) : null;
+  }
+  const dirs = {};
+  for (const rel of TRACKED_DEP_ARTIFACT_DIRS) {
+    dirs[rel] = dirQuickSignature(path.join(repoRoot, rel));
+  }
+  let topEntries = [];
+  try {
+    topEntries = fs.readdirSync(repoRoot).sort(compareCodePoints);
+  } catch {
+    topEntries = [];
+  }
+  return { files, dirs, topEntries };
+}
+
+function diffDepArtifacts(repoRoot, beforeSnap) {
+  const afterSnap = snapshotDepArtifacts(repoRoot);
+  const changed = new Set();
+  for (const rel of TRACKED_DEP_ARTIFACT_FILES) {
+    if (beforeSnap.files[rel] !== afterSnap.files[rel] && afterSnap.files[rel] !== null) {
+      changed.add(rel);
+    }
+  }
+  for (const rel of TRACKED_DEP_ARTIFACT_DIRS) {
+    if (canonicalJson(beforeSnap.dirs[rel]) !== canonicalJson(afterSnap.dirs[rel]) && afterSnap.dirs[rel].exists) {
+      changed.add(rel);
+    }
+  }
+  const beforeTop = new Set(beforeSnap.topEntries);
+  for (const name of afterSnap.topEntries) {
+    if (!beforeTop.has(name)) changed.add(name);
+  }
+  return [...changed].sort(compareCodePoints);
+}
+
+function computeResolvedSlots(conditional, callableResults) {
+  const result = {};
+  for (const slot of SLOTS) {
+    const entry = conditional.baseSlots[slot];
+    if (entry.kind === 'fixed') {
+      result[slot] = { ...entry.value };
+    } else {
+      const rec = Object.values(callableResults ?? {}).find((item) => Array.isArray(item?.decides) && item.decides.includes(slot));
+      result[slot] = rec?.ok === true ? { ...entry.onWired } : { ...entry.onInstallFailed };
+    }
+  }
+  return result;
+}
+
+function validateExecutionMatchesPlan(exec, plan, repoRoot) {
+  if (!isPlainObject(exec) || exec.schema !== EXECUTION_SCHEMA || typeof exec.planFp !== 'string') {
+    throw new CliError(EXIT.ERROR, 'EXECUTION_INVALID: 执行记录格式非法');
+  }
+  if (typeof exec.repoRoot === 'string' && canonicalFilePath(exec.repoRoot) !== repoRoot) {
+    throw new CliError(EXIT.ERROR, `PLAN_TARGET_BLOCKED: 执行记录目标 ${exec.repoRoot} 与当前目标 ${repoRoot} 不一致`);
+  }
+  if (exec.planFp !== plan.planFp) {
+    throw new CliError(EXIT.ERROR, `EXECUTION_DRIFT_BLOCKED: 执行记录 planFp ${exec.planFp} 与当前计划 ${plan.planFp} 不一致`);
+  }
+  const installAction = plan.actions.find((a) => a.action === 'dep-install') ?? null;
+  const callableActions = plan.actions.filter((a) => a.action === 'callable-check');
+  const baselineActions = plan.actions.filter((a) => a.action === 'baseline-check');
+  const needsProvision = Boolean(plan.conditional || installAction || callableActions.length > 0 || baselineActions.length > 0);
+  if (!needsProvision) return;
+
+  if (!isPlainObject(exec.provision) || !isPlainObject(exec.provision.callable) || !isPlainObject(exec.provision.baseline)) {
+    throw new CliError(EXIT.ERROR, 'EXECUTION_INVALID: 条件计划执行记录缺少 provision 段');
+  }
+  const installRec = exec.provision.install ?? null;
+  if (installAction) {
+    if (
+      !isPlainObject(installRec) ||
+      installRec.path !== installAction.path ||
+      installRec.presetId !== installAction.presetId ||
+      installRec.policy !== installAction.policy ||
+      installRec.command !== installAction.command
+    ) {
+      throw new CliError(EXIT.ERROR, 'EXECUTION_DRIFT_BLOCKED: 执行记录的 dep-install 字段与计划不一致');
+    }
+    if (installAction.policy === 'no-install') {
+      if (installRec.status !== 'skipped' || installRec.attempts !== 0) {
+        throw new CliError(EXIT.ERROR, 'EXECUTION_DRIFT_BLOCKED: no-install 策略不允许记录为已执行安装');
+      }
+    } else if (!['installed', 'failed'].includes(installRec.status) || installRec.rollbackClaim !== false) {
+      throw new CliError(EXIT.ERROR, 'EXECUTION_DRIFT_BLOCKED: dep-install 记录状态非法或违背回滚声明约束');
+    }
+  }
+
+  for (const action of callableActions) {
+    const rec = exec.provision.callable[action.tool];
+    if (
+      !isPlainObject(rec) ||
+      rec.command !== action.command ||
+      !Array.isArray(rec.decides) ||
+      canonicalJson(rec.decides) !== canonicalJson(action.decides) ||
+      typeof rec.ok !== 'boolean'
+    ) {
+      throw new CliError(EXIT.ERROR, `EXECUTION_DRIFT_BLOCKED: 缺少或篡改的 callable-check 执行记录（${action.tool}）`);
+    }
+    if (installRec?.policy === 'run' && installRec.status === 'failed' && rec.ok === true) {
+      throw new CliError(EXIT.ERROR, `EXECUTION_DRIFT_BLOCKED: dep-install 失败时禁止将 ${action.tool} 伪造为 wired`);
+    }
+  }
+
+  if (plan.conditional) {
+    if (!isPlainObject(exec.resolvedSlots)) {
+      throw new CliError(EXIT.ERROR, 'EXECUTION_INVALID: 执行记录缺少 resolvedSlots');
+    }
+    const expectedResolved = computeResolvedSlots(plan.conditional, exec.provision.callable);
+    if (canonicalJson(exec.resolvedSlots) !== canonicalJson(expectedResolved)) {
+      throw new CliError(EXIT.ERROR, 'EXECUTION_DRIFT_BLOCKED: execution.resolvedSlots 与条件分支或可调用核验结果不一致');
+    }
+  }
+
+  for (const action of baselineActions) {
+    const rec = exec.provision.baseline[action.slot];
+    if (!isPlainObject(rec) || rec.command !== action.command || typeof rec.ran !== 'boolean' || typeof rec.status !== 'string') {
+      throw new CliError(EXIT.ERROR, `EXECUTION_DRIFT_BLOCKED: 缺少或篡改的 baseline-check 执行记录（${action.slot}）`);
+    }
+    const slotWired = plan.conditional ? exec.resolvedSlots?.[action.slot]?.state === 'wired' : true;
+    if ((action.effect === 'skip' || !slotWired) && (rec.ran || rec.status !== 'not-run')) {
+      throw new CliError(EXIT.ERROR, `EXECUTION_DRIFT_BLOCKED: 非运行或未接线槽 ${action.slot} 不允许伪造已运行基线`);
+    }
+  }
+}
+
+function loadExecutionRecord(repoRoot, execJsonPath, plan) {
+  const exec = readJsonFile(execJsonPath, '执行记录文件');
+  validateExecutionMatchesPlan(exec, plan, repoRoot);
+  return exec;
+}
+
+function findRetainedExecution(repoRoot, plan) {
+  try {
+    const dir = retainedExecutionDir(repoRoot, plan.planFp);
+    if (isInside(repoRoot, dir) || !isOwnedPrivateDir(dir)) return null;
+    const candidate = path.join(dir, 'execution.json');
+    if (!isOwnedRegularFile(candidate)) return null;
+    const abs = resolveExternalExecutionPath(repoRoot, candidate);
+    const exec = loadExecutionRecord(repoRoot, abs, plan);
+    return { abs, exec };
+  } catch {
+    return null;
+  }
+}
+
+function executeManifestAction(repoRoot, action, expectedEntry) {
+  const { abs, stat } = resolveSafeRepoTarget(repoRoot, action.path, { expectedKind: 'file' });
+  if (action.action === 'manifest-init') {
+    if (action.effect === 'preserve') {
+      if (!stat || !stat.isFile()) {
+        throw new CliError(EXIT.ERROR, `TARGET_BASELINE_DRIFT_BLOCKED: 清单目标在执行期间消失：${action.path}`);
+      }
+      if (sha256Hex(fs.readFileSync(abs)) !== expectedEntry?.sha256) {
+        throw new CliError(EXIT.ERROR, `TARGET_BASELINE_DRIFT_BLOCKED: 清单目标在执行期间被修改：${action.path}`);
+      }
+      return { path: action.path, action: action.action, status: 'preserved' };
+    }
+    if (stat) {
+      throw new CliError(EXIT.ERROR, `TARGET_BASELINE_DRIFT_BLOCKED: 清单目标在执行期间意外出现：${action.path}`);
+    }
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    resolveSafeRepoTarget(repoRoot, action.path, { expectedKind: 'file' });
+    const contentBuf = Buffer.from(action.content, 'utf8');
+    let fd;
+    try {
+      fd = fs.openSync(abs, 'wx', 0o644);
+    } catch (err) {
+      if (err?.code === 'EEXIST') {
+        throw new CliError(EXIT.ERROR, `TARGET_CONCURRENT_WRITE_BLOCKED: 清单目标并发创建，拒绝覆盖：${action.path}`);
+      }
+      throw err;
+    }
+    try {
+      fs.writeFileSync(fd, contentBuf);
+    } finally {
+      fs.closeSync(fd);
+    }
+    if (sha256Hex(fs.readFileSync(abs)) !== action.contentSha256) {
+      throw new CliError(EXIT.ERROR, `manifest-init 写后哈希与计划不一致：${action.path}`);
+    }
+    return { path: action.path, action: action.action, status: 'created' };
+  }
+
+  // manifest-patch
+  if (!stat || !stat.isFile()) {
+    throw new CliError(EXIT.ERROR, `TARGET_BASELINE_DRIFT_BLOCKED: 待补齐清单在执行期间消失：${action.path}`);
+  }
+  if (stat.nlink !== 1) {
+    throw new CliError(EXIT.UNSAFE, `UNSAFE_MULTIPLY_LINKED_MANIFEST: ${action.path} 有 ${stat.nlink} 个硬链接，拒绝补缺`);
+  }
+  const rawBuf = fs.readFileSync(abs);
+  if (sha256Hex(rawBuf) !== expectedEntry?.sha256) {
+    throw new CliError(EXIT.ERROR, `TARGET_BASELINE_DRIFT_BLOCKED: 待补齐清单自出计划后被修改：${action.path}`);
+  }
+  if (action.effect === 'noop') {
+    return { path: action.path, action: action.action, status: 'noop' };
+  }
+  const patched = action.path === 'package.json'
+    ? applyPackageJsonPatch(rawBuf, action.additions)
+    : applyPnpmWorkspacePatch(rawBuf, action.additions);
+  if (sha256Hex(patched.buffer) !== action.expectedSha256) {
+    throw new CliError(EXIT.ERROR, `manifest-patch 结果与计划 expectedSha256 不一致：${action.path}`);
+  }
+  writeAtomicFileBuffer(abs, patched.buffer, { mode: stat.mode & 0o777 });
+  if (sha256Hex(fs.readFileSync(abs)) !== action.expectedSha256) {
+    throw new CliError(EXIT.ERROR, `manifest-patch 写后核对哈希不一致：${action.path}`);
+  }
+  return { path: action.path, action: action.action, status: 'patched' };
+}
+
+function classifyBaselineOutcome(action, proc) {
+  if (proc.timedOut) {
+    return { status: 'failed', detail: `只读基线超时（${TOOL_TIMEOUT_MS} ms）` };
+  }
+  if (proc.spawnError) {
+    return { status: 'failed', detail: proc.spawnError };
+  }
+  if (proc.exit === 0) {
+    return { status: 'passed' };
+  }
+  const combined = `${proc.stdout}\n${proc.stderr}`.trim();
+  if (action.presetId === 'python-uv-ruff' && action.slot === 'test' && proc.exit === 5) {
+    return { status: 'failed (no tests collected)', ...(combined ? { detail: combined.slice(-2000) } : {}) };
+  }
+  if (action.presetId === 'ts-biome-vitest' && action.slot === 'test' && /no test files found/i.test(combined)) {
+    return {
+      status: 'failed (ExitCode 1: no test files found)',
+      summaryTag: 'not-ready',
+      ...(combined ? { detail: combined.slice(-2000) } : {})
+    };
+  }
+  return { status: 'failed', ...(combined ? { detail: combined.slice(-2000) } : {}) };
+}
+
+export function executePlan({ cwd, plan, approvedFp, baselinePath = null, executionOutPath = null }) {
   const repoRoot = realRepoRoot(cwd);
   assertPlanIntegrity(plan);
   if (plan.repoRoot !== repoRoot) {
@@ -2324,11 +3872,28 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null }) {
     throw new CliError(EXIT.ERROR, `PLAN_DRIFT_BLOCKED: approved-fp ${approvedFp} 与当前计划 ${plan.planFp} 不一致`);
   }
   const selectedRecipes = validatePlanRecipes(plan.recipes);
-  validatePlanActions(plan.actions, { recipes: selectedRecipes });
+  validatePlanActions(plan.actions, { recipes: selectedRecipes, conditional: plan.conditional ?? null });
   if (plan.actions.some((action) => ACTIVATION_ACTIONS.has(action.action))) assertGitWorktreeRoot(repoRoot);
 
+  const activeExecutionOut = executionOutPath !== null && executionOutPath !== undefined
+    ? assertSafeOutput(repoRoot, executionOutPath)
+    : null;
+  const activeBaselineInput = baselinePath !== null && baselinePath !== undefined
+    ? resolveExternalBaselinePath(repoRoot, baselinePath)
+    : null;
+  if (activeExecutionOut && activeBaselineInput && canonicalFilePath(activeExecutionOut) === canonicalFilePath(activeBaselineInput)) {
+    throw new CliError(EXIT.UNSAFE, `UNSAFE_OUTPUT_OVERWRITES_INPUT: --execution-out 不能覆盖基线文件：${baselinePath}`);
+  }
+
   const actions = plan.actions;
-  if (actions.length === 0) return { schema: 'lazypack-execution/1', status: 'noop', planFp: plan.planFp, actions: [] };
+  if (actions.length === 0) {
+    const emptyPayload = { schema: EXECUTION_SCHEMA, status: 'noop', repoRoot, planFp: plan.planFp, actions: [] };
+    if (activeExecutionOut) {
+      writeAtomicFileBuffer(activeExecutionOut, Buffer.from(`${JSON.stringify(emptyPayload, null, 2)}\n`, 'utf8'), { mode: 0o644 });
+      emptyPayload.executionPath = activeExecutionOut;
+    }
+    return emptyPayload;
+  }
 
   const currentGen = computeTemplateGen();
   for (const action of actions) {
@@ -2346,17 +3911,24 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null }) {
   }
 
   const managedPaths = actions.filter((action) => action.action === 'managed-block-write').map((action) => action.path);
-  const activeBaselineInput = baselinePath !== null && baselinePath !== undefined
-    ? resolveExternalBaselinePath(repoRoot, baselinePath)
-    : null;
+  const needsExecutionRecord = Boolean(plan.conditional) || actions.some((action) => PROVISION_CMD_ACTIONS.has(action.action));
 
   const currentFacts = scanExistingCommands(repoRoot);
-  if (digest(currentFacts) !== plan.factsFp) {
+  const currentFactsFp = digest(currentFacts);
+  const factsMatch = currentFactsFp === plan.factsFp;
+  const postManifestFactsMatch = Boolean(plan.postManifestFactsFp && currentFactsFp === plan.postManifestFactsFp);
+  if (!factsMatch && !postManifestFactsMatch) {
     throw new CliError(EXIT.ERROR, 'TARGET_FACTS_DRIFT_BLOCKED: 目标仓既有命令已变化，请重新 scan/plan');
   }
   const currentBaseline = actionTargetSnapshot(repoRoot, actions);
-  if (digest(currentBaseline) !== digest(plan.targetBaseline)) {
-    const alreadyApplied = actions.every((action) => actionAlreadyApplied(repoRoot, action, plan.targetBaseline[action.path]));
+  const baselineMatch = digest(currentBaseline) === digest(plan.targetBaseline);
+  if (!factsMatch || !baselineMatch) {
+    const retainedExec = needsExecutionRecord ? findRetainedExecution(repoRoot, plan) : null;
+    const replayExec = retainedExec?.exec ?? null;
+    const alreadyApplied = actions.every((action) => actionAlreadyApplied(repoRoot, action, plan.targetBaseline[action.path], {
+      conditional: plan.conditional ?? null,
+      execution: replayExec
+    }));
     if (!alreadyApplied) {
       throw new CliError(EXIT.ERROR, 'TARGET_BASELINE_DRIFT_BLOCKED: 目标动作路径已变化，请重新生成计划');
     }
@@ -2371,17 +3943,38 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null }) {
         replayBaselinePath = findRetainedBaseline(repoRoot, plan, managedPaths, currentBaseline);
       }
     }
-    return {
-      schema: 'lazypack-execution/1',
+    const replayPayload = {
+      schema: EXECUTION_SCHEMA,
       status: 'applied',
+      repoRoot,
       planFp: plan.planFp,
       ...(replayBaselinePath ? { baselinePath: replayBaselinePath } : {}),
+      ...(replayExec?.resolvedSlots ? { resolvedSlots: replayExec.resolvedSlots } : {}),
+      ...(replayExec?.provision ? { provision: replayExec.provision } : {}),
+      ...(replayExec?.degraded !== undefined ? { degraded: replayExec.degraded } : {}),
       actions: actions.map((action) => ({
         path: action.path,
         action: action.action,
-        status: action.action === 'managed-block-write' ? 'noop' : ACTIVATION_ACTIONS.has(action.action) ? 'already-set' : 'preserved'
+        status: action.action === 'managed-block-write'
+          ? 'noop'
+          : ACTIVATION_ACTIONS.has(action.action)
+            ? 'already-set'
+            : action.action === 'dep-install'
+              ? (replayExec?.provision?.install?.status ?? 'preserved')
+              : action.action === 'callable-check'
+                ? (replayExec?.provision?.callable?.[action.tool]?.ok ? 'wired' : 'install-failed')
+                : action.action === 'baseline-check'
+                  ? (replayExec?.provision?.baseline?.[action.slot]?.status ?? 'not-run')
+                  : 'preserved'
       }))
     };
+    if (activeExecutionOut) {
+      writeAtomicFileBuffer(activeExecutionOut, Buffer.from(`${JSON.stringify(replayPayload, null, 2)}\n`, 'utf8'), { mode: 0o644 });
+      replayPayload.executionPath = activeExecutionOut;
+    } else if (retainedExec?.abs) {
+      replayPayload.executionPath = retainedExec.abs;
+    }
+    return replayPayload;
   }
 
   let activeBaseline = activeBaselineInput;
@@ -2396,6 +3989,16 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null }) {
   const tempRoot = makeTempDir('lazypack-setup-exec-');
   const managed = path.join(path.dirname(fileURLToPath(import.meta.url)), 'managed_blocks.mjs');
   const results = [];
+  let installState = null;
+  const callableResults = {};
+  const baselineResults = {};
+  let resolvedSlots = null;
+  const ensureResolvedSlots = () => {
+    if (!resolvedSlots && plan.conditional) {
+      resolvedSlots = computeResolvedSlots(plan.conditional, callableResults);
+    }
+    return resolvedSlots;
+  };
   let succeeded = false;
   try {
     if (managedPaths.length > 0 && !activeBaseline) {
@@ -2408,11 +4011,159 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null }) {
     }
 
     for (const action of actions) {
-      if (action.action === 'managed-block-write') {
+      if (MANIFEST_ACTIONS.has(action.action)) {
+        results.push(executeManifestAction(repoRoot, action, plan.targetBaseline[action.path]));
+      } else if (action.action === 'dep-install') {
+        if (action.policy === 'no-install' || action.effect === 'skip') {
+          installState = {
+            path: action.path,
+            presetId: action.presetId,
+            packageManager: action.packageManager,
+            command: action.command,
+            packages: action.packages,
+            policy: 'no-install',
+            status: 'skipped',
+            ran: false,
+            attempts: 0,
+            exit: null,
+            timedOut: false,
+            residualFiles: [],
+            rollbackClaim: false,
+            partialWritePossible: false
+          };
+          results.push({ path: action.path, action: action.action, status: 'skipped', policy: 'no-install' });
+        } else {
+          const beforeSnap = snapshotDepArtifacts(repoRoot);
+          const maxAttempts = 1 + (action.retries ?? 0);
+          let attempts = 0;
+          let lastProc = null;
+          for (let i = 0; i < maxAttempts; i += 1) {
+            attempts += 1;
+            lastProc = spawnTool(action.bin, action.argv, { cwd: repoRoot, timeout: TOOL_TIMEOUT_MS });
+            if (!lastProc.timedOut && !lastProc.spawnError && lastProc.exit === 0) break;
+          }
+          const ok = Boolean(lastProc && !lastProc.timedOut && !lastProc.spawnError && lastProc.exit === 0);
+          const residualFiles = diffDepArtifacts(repoRoot, beforeSnap);
+          const detail = lastProc
+            ? (lastProc.stderr || lastProc.stdout || lastProc.spawnError || (lastProc.timedOut ? `超时（${TOOL_TIMEOUT_MS} ms）` : '')).trim().slice(-2000)
+            : '';
+          installState = {
+            path: action.path,
+            presetId: action.presetId,
+            packageManager: action.packageManager,
+            command: action.command,
+            packages: action.packages,
+            policy: 'run',
+            status: ok ? 'installed' : 'failed',
+            ran: true,
+            attempts,
+            exit: lastProc?.exit ?? null,
+            timedOut: Boolean(lastProc?.timedOut),
+            ...(lastProc?.spawnError ? { spawnError: lastProc.spawnError } : {}),
+            ...(!ok ? { detail: detail || '依赖安装命令返回非零退出码' } : {}),
+            residualFiles,
+            rollbackClaim: false,
+            partialWritePossible: !ok
+          };
+          results.push({
+            path: action.path,
+            action: action.action,
+            status: installState.status,
+            attempts,
+            ...(residualFiles.length > 0 ? { residualFiles } : {})
+          });
+        }
+      } else if (action.action === 'callable-check') {
+        if (installState && installState.policy === 'run' && installState.status === 'failed') {
+          const reason = 'dep-install 未成功，禁止将对应配方槽判为 wired';
+          callableResults[action.tool] = {
+            tool: action.tool,
+            command: action.command,
+            ran: false,
+            exit: null,
+            timedOut: false,
+            ok: false,
+            decides: action.decides,
+            reason
+          };
+          results.push({ path: action.path, action: action.action, tool: action.tool, status: 'install-failed', ok: false, decides: action.decides });
+        } else {
+          const proc = spawnTool(action.bin, action.argv, { cwd: repoRoot, timeout: 60_000 });
+          const ok = !proc.timedOut && !proc.spawnError && proc.exit === action.expectExit;
+          const detail = (proc.stderr || proc.stdout || proc.spawnError || (proc.timedOut ? '可调用核验超时' : '')).trim().slice(-1000);
+          callableResults[action.tool] = {
+            tool: action.tool,
+            command: action.command,
+            ran: true,
+            exit: proc.exit,
+            timedOut: proc.timedOut,
+            ok,
+            decides: action.decides,
+            ...(proc.spawnError ? { spawnError: proc.spawnError } : {}),
+            ...(!ok ? { detail: detail || `可调用核验退出码 ${proc.exit}` } : {})
+          };
+          results.push({ path: action.path, action: action.action, tool: action.tool, status: ok ? 'wired' : 'install-failed', ok, decides: action.decides });
+        }
+      } else if (action.action === 'baseline-check') {
+        const curSlots = ensureResolvedSlots();
+        const slotWired = curSlots ? curSlots[action.whenSlotWired]?.state === 'wired' : true;
+        if (action.effect === 'skip') {
+          baselineResults[action.slot] = {
+            slot: action.slot,
+            command: action.command,
+            ran: false,
+            exit: null,
+            timedOut: false,
+            status: 'not-run',
+            reason: action.skipReason
+          };
+          results.push({ path: action.path, action: action.action, slot: action.slot, status: 'not-run', reason: action.skipReason });
+        } else if (!slotWired) {
+          const reason = installState?.status === 'failed'
+            ? 'dep-install 失败导致工具未就绪，跳过只读基线检查'
+            : '可调用核验未通过，跳过只读基线检查';
+          baselineResults[action.slot] = {
+            slot: action.slot,
+            command: action.command,
+            ran: false,
+            exit: null,
+            timedOut: false,
+            status: 'not-run',
+            reason
+          };
+          results.push({ path: action.path, action: action.action, slot: action.slot, status: 'not-run', reason });
+        } else {
+          const proc = spawnTool(action.bin, action.argv, { cwd: repoRoot, timeout: TOOL_TIMEOUT_MS });
+          const classified = classifyBaselineOutcome(action, proc);
+          baselineResults[action.slot] = {
+            slot: action.slot,
+            command: action.command,
+            ran: true,
+            exit: proc.exit,
+            timedOut: proc.timedOut,
+            ...(proc.spawnError ? { spawnError: proc.spawnError } : {}),
+            status: classified.status,
+            ...(classified.summaryTag ? { summaryTag: classified.summaryTag } : {}),
+            ...(classified.detail ? { detail: classified.detail } : {})
+          };
+          results.push({
+            path: action.path,
+            action: action.action,
+            slot: action.slot,
+            status: classified.status,
+            exit: proc.exit,
+            ...(classified.summaryTag ? { summaryTag: classified.summaryTag } : {})
+          });
+        }
+      } else if (action.action === 'managed-block-write') {
+        const curSlots = ensureResolvedSlots();
+        const effectiveAction = plan.conditional && curSlots
+          ? materializeManagedAction(action, plan.conditional, curSlots)
+          : action;
         const spec = path.join(tempRoot, `spec-${results.length}.json`);
         fs.writeFileSync(
           spec,
-          `${JSON.stringify({ path: action.path, block: action.block, template: action.template, replacements: action.replacements }, null, 2)}\n`,
+          `${JSON.stringify({ path: effectiveAction.path, block: effectiveAction.block, template: effectiveAction.template, replacements: effectiveAction.replacements }, null, 2)}\n`,
           'utf8'
         );
         const output = executeCommand(repoRoot, [managed, 'write', '--cwd', repoRoot, '--baseline', activeBaseline, '--spec', spec]);
@@ -2546,13 +4297,37 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null }) {
   if (returnedBaseline && returnedBaseline !== activeBaseline) {
     try { fs.rmSync(tempRoot, { recursive: true, force: true }); } catch { /* 内部基线已持久化到稳定路径 */ }
   }
-  return {
-    schema: 'lazypack-execution/1',
+
+  ensureResolvedSlots();
+  const provision = needsExecutionRecord
+    ? {
+        ...(installState ? { install: installState } : {}),
+        callable: callableResults,
+        baseline: baselineResults
+      }
+    : null;
+  const degraded = Boolean(
+    (installState && installState.policy === 'run' && installState.status === 'failed') ||
+    Object.values(callableResults).some((item) => !item.ok)
+  );
+  const executionPayload = {
+    schema: EXECUTION_SCHEMA,
     status: 'applied',
+    ...(needsExecutionRecord || activeExecutionOut ? { repoRoot } : {}),
     planFp: plan.planFp,
     ...(returnedBaseline ? { baselinePath: returnedBaseline } : {}),
+    ...(resolvedSlots ? { resolvedSlots } : {}),
+    ...(provision ? { provision, degraded } : {}),
     actions: results
   };
+  const retainedExecPath = needsExecutionRecord ? retainInternalExecution(repoRoot, plan.planFp, executionPayload) : null;
+  if (activeExecutionOut) {
+    writeAtomicFileBuffer(activeExecutionOut, Buffer.from(`${JSON.stringify(executionPayload, null, 2)}\n`, 'utf8'), { mode: 0o644 });
+    executionPayload.executionPath = activeExecutionOut;
+  } else if (retainedExecPath) {
+    executionPayload.executionPath = retainedExecPath;
+  }
+  return executionPayload;
 }
 
 /**
@@ -2732,6 +4507,10 @@ function mergeReadbackSlots(slots, readbackFacts) {
 
 export function coversForActions(actions) {
   const covers = ['gate-slots'];
+  if (actions.some((action) => MANIFEST_ACTIONS.has(action.action))) covers.push('manifest');
+  if (actions.some((action) => action.action === 'dep-install')) covers.push('dep-install');
+  if (actions.some((action) => action.action === 'callable-check')) covers.push('callable-check');
+  if (actions.some((action) => action.action === 'baseline-check')) covers.push('baseline-check');
   if (actions.some((action) => action.action === 'managed-block-write')) covers.push('managed-blocks');
   if (actions.some((action) => SEED_ACTIONS.has(action.action))) covers.push('seeds');
   if (actions.some((action) => ACTIVATION_ACTIONS.has(action.action))) covers.push('hook-activation');
@@ -2819,11 +4598,13 @@ export function buildPlan({ cwd, factsFile, answersFile, readbackFile = null }) 
     .map((judgment) => judgment.id);
   const setupActions = buildSetupActions({ cwd: repoRoot, answers: answersFile, plannedSlots });
   const covers = coversForActions(setupActions.actions);
+  const finalSlots = setupActions.slots ?? plannedSlots;
 
   const plan = {
     schema: PLAN_SCHEMA,
     repoRoot,
     factsFp: currentFp,
+    ...(setupActions.postManifestFactsFp ? { postManifestFactsFp: setupActions.postManifestFactsFp } : {}),
     judgmentsFp: digest(judgments),
     answersFp: digest(answersFile),
     answersOrigin: answersFile.origin,
@@ -2831,11 +4612,12 @@ export function buildPlan({ cwd, factsFile, answersFile, readbackFile = null }) 
     covers,
     readbackFp,
     hooks,
-    slots: plannedSlots,
+    slots: finalSlots,
     unassigned,
     aiItems: usedJudgmentIds,
     paused: setupActions.paused,
     ...(setupActions.recipes.length > 0 ? { recipes: setupActions.recipes } : {}),
+    ...(setupActions.conditional ? { conditional: setupActions.conditional } : {}),
     actions: setupActions.actions,
     targetBaseline: setupActions.targetBaseline
   };
@@ -2935,11 +4717,72 @@ function hookSlotsFromAction(hookAction) {
   });
 }
 
-/** 不看 execute 的自述，直接从盘面与 Git 配置核对每个动作的落盘终态。 */
-function inspectActionEndState(repoRoot, action, baselineEntry) {
+/** 不看 execute 的自述（非工具执行项），直接从盘面与 Git 配置或执行记录核对每个动作的落盘终态。 */
+function inspectActionEndState(repoRoot, action, baselineEntry, ctx = {}) {
   const entry = { action: action.action, path: action.path, effect: action.effect ?? null };
   const outcome = (status, ok, evidence) => ({ ...entry, status, ok, ...(evidence ? { evidence } : {}) });
   try {
+    if (MANIFEST_ACTIONS.has(action.action)) {
+      const installRec = ctx.execution?.provision?.install ?? null;
+      const depInstallRan = Boolean(installRec && installRec.policy === 'run' && installRec.attempts > 0);
+      const depInstallTarget = installRec?.path ?? null;
+      const res = inspectManifestActionEndState(repoRoot, action, { depInstallRan, depInstallTarget });
+      return outcome(res.status, res.ok, res.evidence);
+    }
+    if (action.action === 'dep-install') {
+      const rec = ctx.execution?.provision?.install ?? null;
+      if (!rec) return outcome('not-executed', false, { reason: '缺少执行记录 --execution（且无内部保留执行记录）' });
+      if (action.policy === 'no-install') {
+        const ok = rec.policy === 'no-install' && rec.status === 'skipped';
+        return outcome(rec.status, ok, { policy: 'no-install' });
+      }
+      const ok = rec.status === 'installed';
+      return outcome(rec.status, ok, {
+        attempts: rec.attempts,
+        exit: rec.exit,
+        timedOut: rec.timedOut,
+        residualFiles: rec.residualFiles ?? [],
+        rollbackClaim: rec.rollbackClaim ?? false,
+        partialWritePossible: rec.partialWritePossible ?? !ok,
+        ...(rec.detail ? { detail: rec.detail } : {})
+      });
+    }
+    if (action.action === 'callable-check') {
+      const rec = ctx.execution?.provision?.callable?.[action.tool] ?? null;
+      if (!rec) return outcome('not-executed', false, { tool: action.tool, reason: '缺少执行记录 --execution' });
+      const ok = rec.ok === true;
+      return outcome(ok ? 'wired' : 'install-failed', ok, {
+        tool: action.tool,
+        ran: rec.ran,
+        exit: rec.exit,
+        timedOut: rec.timedOut,
+        decides: rec.decides,
+        ...(rec.reason ? { reason: rec.reason } : {}),
+        ...(rec.detail ? { detail: rec.detail } : {})
+      });
+    }
+    if (action.action === 'baseline-check') {
+      const rec = ctx.execution?.provision?.baseline?.[action.slot] ?? null;
+      if (!rec) return outcome('not-executed', false, { slot: action.slot, reason: '缺少执行记录 --execution' });
+      if (action.effect === 'skip') {
+        const ok = rec.status === 'not-run' && !rec.ran;
+        return outcome(rec.status, ok, { slot: action.slot, ...(rec.reason ? { reason: rec.reason } : {}) });
+      }
+      if (!rec.ran && rec.status === 'not-run') {
+        const callableRec = Object.values(ctx.execution?.provision?.callable ?? {}).find((item) => Array.isArray(item?.decides) && item.decides.includes(action.slot));
+        const expectedSkip = Boolean(callableRec && !callableRec.ok);
+        return outcome('not-run', expectedSkip, { slot: action.slot, ...(rec.reason ? { reason: rec.reason } : {}) });
+      }
+      const ok = rec.ran && !rec.timedOut && !rec.spawnError && rec.exit !== null;
+      return outcome(rec.status, ok, {
+        slot: action.slot,
+        exit: rec.exit,
+        timedOut: rec.timedOut,
+        ...(rec.summaryTag ? { summaryTag: rec.summaryTag } : {}),
+        ...(rec.detail ? { detail: rec.detail } : {})
+      });
+    }
+
     const { abs, stat } = resolveSafeRepoTarget(repoRoot, action.path, { expectedKind: expectedKindForAction(action) });
     switch (action.action) {
       case 'managed-block-write': {
@@ -2980,13 +4823,14 @@ function inspectActionEndState(repoRoot, action, baselineEntry) {
 }
 
 /**
- * 最终核验（只读目标仓）。三项核验各自记录命令、退出码、未运行原因与失败诊断：
+ * 最终核验（只读目标仓）。核验各自记录命令、退出码、未运行原因与失败诊断：
  *   1. managed-blocks：委托 managed_blocks.mjs verify，只认 execute 用过的那一份写前基线；
  *   2. hook-static：委托 verify_hook_install.mjs，含 core.hooksPath 路由、POSIX 执行位与静态字节验收；
- *   3. hook-runtime：默认不跑；本轮确有 Hook 变更且 --hook-run authorized 时才经 git hook run 实跑并记录四槽证据。
+ *   3. hook-runtime：默认不跑；本轮确有 Hook 变更且 --hook-run authorized 时才经 git hook run 实跑并记录四槽证据；
+ *   4. Step 5.1–5.4 执行记录：核对 --execution（或内部保留执行记录）中的依赖安装、可调用核验、只读基线与条件物化。
  * 已运行的核验失败、必需核验缺输入或任一动作终态不符 → blocked；运行时未验证 → partial。
  */
-export function verifyPlan({ cwd, plan, baselinePath = null, hookRun = 'never' }) {
+export function verifyPlan({ cwd, plan, baselinePath = null, executionPath = null, hookRun = 'never' }) {
   const repoRoot = realRepoRoot(cwd);
   assertPlanIntegrity(plan);
   if (plan.repoRoot !== repoRoot) {
@@ -2996,8 +4840,24 @@ export function verifyPlan({ cwd, plan, baselinePath = null, hookRun = 'never' }
     throw new CliError(EXIT.USAGE, `--hook-run 只接受 ${HOOK_RUN_MODES.join(' 或 ')}，收到 ${JSON.stringify(hookRun)}`);
   }
   const selectedRecipes = validatePlanRecipes(plan.recipes);
-  validatePlanActions(plan.actions, { recipes: selectedRecipes });
+  validatePlanActions(plan.actions, { recipes: selectedRecipes, conditional: plan.conditional ?? null });
   if (plan.actions.some((action) => ACTIVATION_ACTIONS.has(action.action))) assertGitWorktreeRoot(repoRoot);
+
+  const needsExecution = Boolean(plan.conditional) || plan.actions.some((action) => PROVISION_CMD_ACTIONS.has(action.action));
+  let execution = null;
+  if (executionPath !== null) {
+    const execAbs = resolveExternalExecutionPath(repoRoot, executionPath);
+    execution = loadExecutionRecord(repoRoot, execAbs, plan);
+  } else if (needsExecution) {
+    execution = findRetainedExecution(repoRoot, plan)?.exec ?? null;
+  } else if (plan.actions.some((action) => MANIFEST_ACTIONS.has(action.action))) {
+    execution = findRetainedExecution(repoRoot, plan)?.exec ?? null;
+  }
+
+  const inspectedActions = plan.conditional && execution?.resolvedSlots
+    ? plan.actions.map((action) => materializeManagedAction(action, plan.conditional, execution.resolvedSlots))
+    : plan.actions;
+
   const scriptDir = path.dirname(fileURLToPath(import.meta.url));
   const checks = [];
   const notRun = (id, command, reason, { blocking = false, code = null } = {}) => {
@@ -3005,7 +4865,7 @@ export function verifyPlan({ cwd, plan, baselinePath = null, hookRun = 'never' }
   };
 
   // 1. 托管块终态：只用 execute 用过的那一份写前基线（original 字节不被写后快照覆盖）。
-  const managedPaths = plan.actions.filter((action) => action.action === 'managed-block-write').map((action) => action.path);
+  const managedPaths = inspectedActions.filter((action) => action.action === 'managed-block-write').map((action) => action.path);
   const baselineAbs = baselinePath === null ? null : resolveExternalBaselinePath(repoRoot, baselinePath);
   const blocksCommand = ['node', 'managed_blocks.mjs', 'verify', '--cwd', repoRoot, '--baseline', baselineAbs ?? '<baseline.json>'].join(' ');
   let baseline = null;
@@ -3046,7 +4906,7 @@ export function verifyPlan({ cwd, plan, baselinePath = null, hookRun = 'never' }
 
   // 2. Hook 静态验收：计划里有原生 Hook 写入，或本轮基线含 Hook 路径时运行。模式取自写前基线：
   //    基线里 Hook 原本不存在（本轮新建）用 new，否则用 existing；没有基线时按计划动作的 effect。
-  const hookAction = plan.actions.find((action) => action.action === 'managed-block-write' && action.block === HOOK_BLOCK) ?? null;
+  const hookAction = inspectedActions.find((action) => action.action === 'managed-block-write' && action.block === HOOK_BLOCK) ?? null;
   const baselineHook = baseline && Object.hasOwn(baseline.files, HOOK_PATH) ? baseline.files[HOOK_PATH] : null;
   const hookInScope = hookAction !== null || Boolean(baselineHook && baselineHook.original !== null);
   const hookMode = baselineHook
@@ -3081,8 +4941,8 @@ export function verifyPlan({ cwd, plan, baselinePath = null, hookRun = 'never' }
   }
 
   // 3. Hook 运行时验证：仅当适用检查通过、命令事实未漂移且没有额外 configured hooks 时才授权实跑。
-  const hooksPathAction = plan.actions.find((action) => action.action === 'git-config-set') ?? null;
-  const chmodAction = plan.actions.find((action) => action.action === 'chmod-exec') ?? null;
+  const hooksPathAction = inspectedActions.find((action) => action.action === 'git-config-set') ?? null;
+  const chmodAction = inspectedActions.find((action) => action.action === 'chmod-exec') ?? null;
   const hookChanged = Boolean(hookAction && (hookAction.effect !== 'noop' || (baselineHook && baselineHook.original === null)));
   const routeChanged = Boolean(hooksPathAction && hooksPathAction.effect !== 'noop');
   const permissionChanged = Boolean(chmodAction && chmodAction.effect !== 'noop');
@@ -3095,13 +4955,16 @@ export function verifyPlan({ cwd, plan, baselinePath = null, hookRun = 'never' }
     notRun(CHECK_IDS.HOOK_RUNTIME, runtimeCommand, '触发条件不满足：本轮未新建或更新 Hook 文件，也未变更 core.hooksPath 或执行权限');
   } else if (hookRun !== 'authorized') {
     notRun(CHECK_IDS.HOOK_RUNTIME, runtimeCommand, '未实跑：Hook 含 not-run 或副作用未知的接线命令时须用户显式安全授权或在隔离环境运行；获授权后带 --hook-run authorized');
+  } else if (execution?.degraded) {
+    notRun(CHECK_IDS.HOOK_RUNTIME, runtimeCommand, 'RUNTIME_PREREQUISITE_FAILED: 依赖安装或可调用核验未通过，禁止授权实跑 Hook', { code: 'RUNTIME_PREREQUISITE_FAILED' });
   } else if (checks.some((check) => [CHECK_IDS.BLOCKS, CHECK_IDS.HOOK_STATIC].includes(check.id) && (check.blocking || (check.ran && check.status !== 'passed')))) {
     notRun(CHECK_IDS.HOOK_RUNTIME, runtimeCommand, 'RUNTIME_PREREQUISITE_FAILED: managed-blocks 或 hook-static 未通过，禁止实跑', { code: 'RUNTIME_PREREQUISITE_FAILED' });
   } else {
     let refusal = null;
     let refusalCode = null;
     try {
-      if (digest(scanExistingCommands(repoRoot)) !== plan.factsFp) {
+      const expectedFactsFp = plan.postManifestFactsFp ?? plan.factsFp;
+      if (digest(scanExistingCommands(repoRoot)) !== expectedFactsFp) {
         refusal = 'TARGET_FACTS_DRIFT_BLOCKED: 既有命令定义自计划后变化，禁止按旧计划授权实跑';
         refusalCode = 'TARGET_FACTS_DRIFT_BLOCKED';
       } else {
@@ -3160,13 +5023,30 @@ export function verifyPlan({ cwd, plan, baselinePath = null, hookRun = 'never' }
     });
   }
 
-  // 4. 计划里每个动作的落盘终态，以及 Hook 四槽的最终状态与运行时证据。
-  const actions = plan.actions.map((action) => inspectActionEndState(repoRoot, action, plan.targetBaseline[action.path]));
+  // 4. 计划里每个动作的落盘终态，以及 Hook 四槽的最终状态、基线状态与运行时证据。
+  const actions = inspectedActions.map((action) => inspectActionEndState(repoRoot, action, plan.targetBaseline[action.path], { execution }));
+  const hasBaselineActions = plan.actions.some((action) => action.action === 'baseline-check');
   const slots = hookAction
     ? hookSlotsFromAction(hookAction).map((slot) => {
       const evidence = runtimeEvidence?.find((entry) => entry.slot === slot.slot);
+      const baseRec = execution?.provision?.baseline?.[slot.slot] ?? null;
       return {
         ...slot,
+        ...(hasBaselineActions
+          ? {
+              baseline: baseRec
+                ? {
+                    status: baseRec.status,
+                    command: baseRec.command,
+                    ran: baseRec.ran,
+                    exit: baseRec.exit,
+                    ...(baseRec.summaryTag ? { summaryTag: baseRec.summaryTag } : {}),
+                    ...(baseRec.reason ? { reason: baseRec.reason } : {}),
+                    ...(baseRec.detail ? { detail: baseRec.detail } : {})
+                  }
+                : { status: 'not-run', ran: false, exit: null, reason: '未提供执行记录' }
+            }
+          : {}),
         runtime: evidence ? { ran: true, reached: evidence.reached, lines: evidence.lines } : { ran: false, reached: null, lines: [] }
       };
     })
@@ -3174,7 +5054,8 @@ export function verifyPlan({ cwd, plan, baselinePath = null, hookRun = 'never' }
 
   const runtime = checks.find((check) => check.id === CHECK_IDS.HOOK_RUNTIME);
   const failed = checks.some((check) => (check.ran ? (check.exit !== check.expectExit || check.status === 'failed') : check.blocking)) ||
-    actions.some((entry) => !entry.ok);
+    actions.some((entry) => !entry.ok) ||
+    Boolean(plan.conditional && !execution);
   const runtimeUnverified = runtime.ran ? runtime.status === 'unverified' : runtimeApplicable;
   const outcome = failed
     ? 'blocked'
@@ -3191,6 +5072,7 @@ export function verifyPlan({ cwd, plan, baselinePath = null, hookRun = 'never' }
     outcome,
     actions,
     slots,
+    ...(execution?.provision ? { provision: execution.provision } : {}),
     checks,
     kept: null
   };
@@ -3208,6 +5090,8 @@ const OPTIONS = {
   out: { type: 'string' },
   plan: { type: 'string' },
   baseline: { type: 'string' },
+  execution: { type: 'string' },
+  'execution-out': { type: 'string' },
   'approved-fp': { type: 'string' },
   'hook-run': { type: 'string', default: 'never' },
   help: { type: 'boolean', short: 'h' }
@@ -3225,11 +5109,11 @@ Commands:
            重扫并与 factsFp 比对，生成槽位与确定性 actions 计划 (lazypack-plan/1)
   render   --plan <plan.json>
            校验计划完整性与动作白名单后渲染确认清单；无变更重跑不输出清单
-  execute  --cwd <repoRoot> --plan <plan.json> --approved-fp <planFp> [--baseline <baseline.json>]
-           校验计划目标仓、完整性与目标基线后写入；未传外部基线时保留并返回内部 baselinePath
-  verify   --cwd <repoRoot> --plan <plan.json> [--baseline <baseline.json>] [--hook-run never|authorized] [--out <result.json>]
+  execute  --cwd <repoRoot> --plan <plan.json> --approved-fp <planFp> [--baseline <baseline.json>] [--execution-out <execution.json>]
+           校验计划目标仓、完整性与目标基线后按序执行 Step 5.1–5.8；未传外部路径时保留并返回内部 baselinePath / executionPath
+  verify   --cwd <repoRoot> --plan <plan.json> [--baseline <baseline.json>] [--execution <execution.json>] [--hook-run never|authorized] [--out <result.json>]
            最终核验并输出验证结果文件 (lazypack-result/1)：委托 managed_blocks verify（只认 execute 用过的写前基线）
-           与 verify_hook_install.mjs（静态验收）；授权实跑前复核静态结果、命令事实、路由与有效 Hook 列表。
+           与 verify_hook_install.mjs（静态验收），并核对 Step 5.1–5.4 执行记录；授权实跑前复核静态结果、命令事实、路由与有效 Hook 列表。
            outcome blocked 退出 1，done / partial / noop 退出 0
 
 事实、回答、读回、计划与验证结果文件必须在目标仓之外。格式见 references/setup-pipeline.md。
@@ -3319,12 +5203,18 @@ export function main(argv) {
     if (!values.plan) throw new CliError(EXIT.USAGE, '缺少 --plan <plan.json>');
     if (!values['approved-fp']) throw new CliError(EXIT.USAGE, '缺少 --approved-fp <planFp>');
     const repoRoot = realRepoRoot(values.cwd);
+    const executionTarget = values['execution-out'] ? assertSafeOutput(repoRoot, values['execution-out']) : null;
+    assertOutputDoesNotOverwriteInputs(executionTarget, [
+      { label: '计划文件', file: values.plan },
+      { label: '基线文件', file: values.baseline }
+    ]);
     const planFile = readJsonFile(path.resolve(values.plan), '计划文件');
     const result = executePlan({
       cwd: repoRoot,
       plan: planFile,
       approvedFp: values['approved-fp'],
-      baselinePath: values.baseline ?? null
+      baselinePath: values.baseline ?? null,
+      executionOutPath: executionTarget
     });
     process.stdout.write(`${JSON.stringify(result)}\n`);
     return EXIT.OK;
@@ -3336,12 +5226,14 @@ export function main(argv) {
     const target = values.out ? assertSafeOutput(repoRoot, values.out) : null;
     assertOutputDoesNotOverwriteInputs(target, [
       { label: '计划文件', file: values.plan },
-      { label: '基线文件', file: values.baseline }
+      { label: '基线文件', file: values.baseline },
+      { label: '执行记录文件', file: values.execution }
     ]);
     const result = verifyPlan({
       cwd: repoRoot,
       plan: readJsonFile(path.resolve(values.plan), '计划文件'),
       baselinePath: values.baseline ?? null,
+      executionPath: values.execution ?? null,
       hookRun: values['hook-run'] ?? 'never'
     });
     const counts = checkStatusCounts(result.checks);
