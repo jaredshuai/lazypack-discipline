@@ -1561,6 +1561,7 @@ function computeManagedEffect(repoRoot, currentState, action) {
 function validatePlanActions(actions, { recipes = [] } = {}) {
   if (!Array.isArray(actions)) throw new CliError(EXIT.ERROR, 'PLAN_INTEGRITY_BLOCKED: 计划缺少 actions 数组');
   const recipeSeeds = allowedRecipeSeedMap(recipes);
+  const seenSeedSources = new Set();
   const seenPaths = new Set();
   const dirPaths = [];
   const filePaths = [];
@@ -1637,6 +1638,7 @@ function validatePlanActions(actions, { recipes = [] } = {}) {
       if (typeof action.sourceSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(action.sourceSha256)) {
         throw new CliError(EXIT.ERROR, `PLAN_ACTION_INVALID: 种子动作 ${safePath} 缺少 sourceSha256`);
       }
+      seenSeedSources.add(action.source);
       filePaths.push(safePath);
     } else if (action.action === 'directory-create-if-absent') {
       dirPaths.push(safePath);
@@ -1670,6 +1672,14 @@ function validatePlanActions(actions, { recipes = [] } = {}) {
       }
     } else {
       throw new CliError(EXIT.ERROR, `PLAN_ACTION_UNAUTHORIZED: 未知计划动作 ${action.action}`);
+    }
+  }
+  for (const [source, target] of recipeSeeds.entries()) {
+    if (!seenSeedSources.has(source)) {
+      throw new CliError(
+        EXIT.ERROR,
+        `PLAN_ACTION_INVALID: 计划启用了按需配方 ${recipes.join('、')}，但缺少必需种子动作 ${source} -> ${target}`
+      );
     }
   }
   for (const dirPath of dirPaths) {
@@ -3124,11 +3134,8 @@ export function verifyPlan({ cwd, plan, baselinePath = null, hookRun = 'never' }
     }
   }
 
-  // 3b. 若本轮启用了 execution-playbooks，调用包内受信任静态校验器核验目标仓 playbooks 盘面
-  const hasPlaybooksSeed = selectedRecipes.includes('execution-playbooks') && plan.actions.some(
-    (action) => action.action === 'seed-copy-if-absent' && action.source === PLAYBOOKS_CHECKER_SOURCE
-  );
-  if (hasPlaybooksSeed) {
+  // 3b. 只要本轮在 recipes 中启用了 execution-playbooks，即强制调用包内受信任静态校验器核验目标仓 playbooks 盘面
+  if (selectedRecipes.includes('execution-playbooks')) {
     const checkerBundled = resolveBundledTemplate(PLAYBOOKS_CHECKER_SOURCE, { recipes: selectedRecipes });
     const proc = runCheck(process.execPath, [checkerBundled.abs, '--root', repoRoot, '--json'], {
       cwd: repoRoot,

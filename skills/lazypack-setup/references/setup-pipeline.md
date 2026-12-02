@@ -197,7 +197,7 @@ AI 只写 `judgments` 段，不改 `facts`，不改 `machineFp`。AI 对某条�
 | `unassigned` | 没有分到任何槽的既有命令：`{from, reason}`，`reason` 为 `hook-pause`、`judged-no-slot:<判断 id>`、`no-slot-name` 或 `unsafe-name` |
 | `aiItems` | 依赖 AI 判断的条目：全部 `coverage` 判断的 `id`，仅用于清单解释，不得增删机械动作 |
 | `paused` | 被保护跳过未入 `actions` 的受管目标 `[{path, block, state}]`（无标记独立文件为 `paused`，标记损坏或符号链接为 `broken`） |
-| `recipes` | 可选，已通过 `answers.setup.recipes`（在含 Layer 0/种子的阶段）启用的按需配方 ID 数组（未启用时省略）；纳入 `planFp` 并在 `render` / `execute` / `verify` 阶段约束按需配方种子白名单 |
+| `recipes` | 可选，已通过 `answers.setup.recipes`（在含 Layer 0/种子的阶段）启用的按需配方 ID 数组（未启用时省略）；纳入 `planFp` 并在 `render` / `execute` / `verify` 阶段约束按需配方种子白名单（启用配方时其契约声明的全部种子动作必须完整出现在 `actions` 中，缺项以 `PLAN_ACTION_INVALID` 拒绝） |
 | `actions` | 确定性动作数组，见下方动作契约；路径唯一无冲突，动作顺序即写入顺序，纳入 `planFp` |
 | `targetBaseline` | 动作目标路径的写前快照（缺失、文件 sha256 与块外期待摘要、目录）；纳入 `planFp` 并直接用于执行前整表比对 |
 | `planFp` | 除 `planFp` 自身以外全部字段的摘要 |
@@ -285,7 +285,7 @@ AI 只写 `judgments` 段，不改 `facts`，不改 `machineFp`。AI 对某条�
 | `outcome` | `done`：计划有待写变更，且全部适用核验通过；`noop`：计划全是 `noop` / `preserve`，且全部适用核验通过；`partial`：其他核验通过，但存在适用的运行时核验而未验证（未授权、证据不全）；`blocked`：已运行核验失败、必需核验缺输入、运行时安全前置不满足，或任一动作落盘终态不符。Hook 不适用时不要求运行时证据 |
 | `actions` | 计划里每个动作的落盘终态 `{action, path, effect, status, ok, evidence?}`。直接看盘面与 Git 配置，不采信 `execute` 的自述；任一 `ok` 为 `false` 即 `blocked` |
 | `slots` | 原生 Hook 四槽的最终状态 `{slot, state, command, provenance, runtime}`，顺序 `format`、`lint`、`type`、`test`。`state` / `command` / `provenance` 取自 Hook 写入动作，`provenance` 取自出处行，Hook 没有出处行时为 `null`；计划没有原生 Hook 写入时为空数组 |
-| `checks` | 收尾核验：固定前三项 `managed-blocks` → `hook-static` → `hook-runtime`；若计划含 `execution-playbooks` 静态检查器种子则追加 `playbooks-static`。每项至少 `{id, command, cwd, expectExit, exit, ran, status, timedOut}`；没跑的项不省略，写 `ran: false`、`status: "not-run"`、`timedOut: false` 与 `reason`，`blocking: true` 表示缺输入或安全前置失败导致 `blocked` |
+| `checks` | 收尾核验：固定前三项 `managed-blocks` → `hook-static` → `hook-runtime`；若计划的 `recipes` 启用 `execution-playbooks` 则强制追加 `playbooks-static`。每项至少 `{id, command, cwd, expectExit, exit, ran, status, timedOut}`；没跑的项不省略，写 `ran: false`、`status: "not-run"`、`timedOut: false` 与 `reason`，`blocking: true` 表示缺输入或安全前置失败导致 `blocked` |
 | `kept` | 恒为 `null`：`verify` 只读，不产生需要保留的临时证据，结果文件本身就是证据 |
 
 ### `checks` 各项
@@ -295,7 +295,7 @@ AI 只写 `judgments` 段，不改 `facts`，不改 `machineFp`。AI 对某条�
 | `managed-blocks` | `managed_blocks.mjs verify --cwd <目标仓> --baseline <基线>` | 给了 `--baseline` 就跑，核对基线里的全部路径；计划含托管块写入却没给基线时不跑并 `blocking: true` | 退出 0 | `files`（基线条目数）、`failures`（`{path, code, reason}`，失败诊断原样来自 `managed_blocks.mjs`） |
 | `hook-static` | `verify_hook_install.mjs --cwd <目标仓> --mode new` 或 `existing` | 计划含原生 Hook 写入，或基线含写前已存在的 `.githooks/pre-commit`；基线仅记录故意缺席 Hook 且计划无 Hook 动作时不适用 | 退出 0 且 `code` 为 `CONFIGURED_STATIC_ONLY` | `mode`、`code`、`detail`、`executableBit`（`verified` / `failed` / `not-reached` / `skipped-windows`） |
 | `hook-runtime` | `git hook run pre-commit` | 本轮新建或更新 Hook、变更 `core.hooksPath` 或补加执行权限，并且带 `--hook-run authorized`；实跑前另须静态/托管块通过、命令事实无漂移、无计划外 configured hooks | 退出 0 且四槽各有至少一条真实门禁记录 | `invocation`（`verified` / `unverified`：有没有真实 `[lazypack]` 门禁证据）、`gate`（`passed` / `failed` / `unverified`）、非零退出时的 `detail` |
-| `playbooks-static` | 包内受信任 `assets/execution-playbooks/scripts/check_playbooks.mjs --root <目标仓> --json` | 仅在计划含该校验脚本种子时运行 | 退出 0 且 `ok: true` | `failures`（违规诊断数组 `{code, location, message}`） |
+| `playbooks-static` | 包内受信任 `assets/execution-playbooks/scripts/check_playbooks.mjs --root <目标仓> --json` | 计划在 `recipes` 中启用 `execution-playbooks` 时强制运行（且计划校验保证完整种子集在场） | 退出 0 且 `ok: true` | `failures`（违规诊断数组 `{code, location, message}`） |
 
 - **`--baseline` 必须是 `execute` 用过的那一份。** 工具先核对基线里的原始快照（`exists`、`originalSha256`，`write` 从不改这两项）与计划的写前 `targetBaseline` 逐路径一致，不一致退出 1 且不出结果文件；`managed_blocks.mjs verify` 再用基线里的原始块外字节与写后预期哈希核对盘面。写后另取的快照、别的计划的基线都过不了，这就是「保留写前基线以防自证」。
 - **`hook-static` 的模式**由写前基线决定：基线里 Hook 原本不存在（本轮新建）用 `new`，否则 `existing`；没有基线时按计划里 Hook 写入动作的 `effect`（`create` 为 `new`）。`verify_hook_install.mjs` 本身不改：读原始字节查 shebang、CR、唯一完整起止标记与正文 `fp`、路径安全，非 Windows 查当前用户执行位，并以 `git config --null` 读实际生效的 Hook 路由。Windows 没有可执行位，`executableBit` 记 `skipped-windows`。

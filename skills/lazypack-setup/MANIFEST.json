@@ -71,7 +71,7 @@
     },
     {
       "path": "assets/execution-playbooks/scripts/check_playbooks.mjs",
-      "sha256": "2e3c1fa48bceba00600fac86ec89f997f3f33bdb8125d5295f92520b3ca58504"
+      "sha256": "0568d220c961b2a928dc78e60788a24442de9edffa0b9822fe93b8d366f23936"
     },
     {
       "path": "assets/mutation/config/crontab.example",
@@ -343,7 +343,7 @@
     },
     {
       "path": "references/setup-pipeline.md",
-      "sha256": "8196848f637d14ad0d4e47164c9eea923cf753bb0edc0df4283af41a5d156739"
+      "sha256": "6b86e7817f6a4816074b85c9123a7e8e00543584813e5de251306baf943487f5"
     },
     {
       "path": "references/unit-matrix.md",
@@ -383,7 +383,7 @@
     },
     {
       "path": "scripts/setup_helper.mjs",
-      "sha256": "a599205921d12798e9c92739e91798080fff09386062a52c9cbec8ecf85d6df5"
+      "sha256": "42a1f25ad15f0e8fac4002075ab3317690496c4bf1eca1a05939746ce4d083c3"
     },
     {
       "path": "scripts/unit_contracts.mjs",

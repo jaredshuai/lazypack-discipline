@@ -184,7 +184,9 @@ test('bundled execution-playbooks assets contain all required files and pass sta
 
   const verifyTemplate = fs.readFileSync(path.join(ASSETS_SRC, '.agents', 'skills', 'verify-app-template', 'SKILL.md'), 'utf8');
   assert.match(verifyTemplate, /disable-model-invocation:\s*true/);
-  assert.match(verifyTemplate, /3\.\s*\*\*创建项目本地技能目录\*\*[\s\S]*disable-model-invocation:\s*true/);
+  const step3Match = verifyTemplate.match(/3\.\s*\*\*创建项目本地技能目录\*\*([\s\S]*?)4\.\s*\*\*编写/);
+  assert.ok(step3Match, 'verify-app-template/SKILL.md 应包含第 3 步到第 4 步段落');
+  assert.match(step3Match[1], /disable-model-invocation:\s*true/);
   assert.match(verifyTemplate, /Existing harnesses first/);
   assert.match(verifyTemplate, /Never weaken the journey/);
   assert.match(verifyTemplate, /交付前未真实运行过只是草稿/);
@@ -321,6 +323,44 @@ test('expected failures: missing extends, cycle, broken links/anchors, missing f
       code: 'FORBIDDEN_DIRECTIVE'
     },
     {
+      name: 'forbidden inline YAML list model in frontmatter exits non-zero',
+      mutate(root) {
+        const p = path.join(root, '.agents', 'playbooks', 'autonomous-run.md');
+        fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replace('when: ', 'model: [claude-opus-4]\nwhen: '));
+      },
+      code: 'FORBIDDEN_DIRECTIVE'
+    },
+    {
+      name: 'forbidden block YAML list model in frontmatter exits non-zero',
+      mutate(root) {
+        const p = path.join(root, '.agents', 'playbooks', 'autonomous-run.md');
+        fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replace('when: ', 'model:\n  - gpt-5\nwhen: '));
+      },
+      code: 'FORBIDDEN_DIRECTIVE'
+    },
+    {
+      name: 'derived verify-<app>/SKILL.md missing disable-model-invocation exits non-zero',
+      mutate(root) {
+        const skillPath = path.join(root, '.agents', 'skills', 'verify-demo', 'SKILL.md');
+        fs.mkdirSync(path.dirname(skillPath), { recursive: true });
+        fs.writeFileSync(skillPath, '---\nname: verify-demo\ndescription: demo verification\n---\n\n# Demo Verify\n', 'utf8');
+      },
+      code: 'VERIFY_SKILL_INVOCATION_GUARD_MISSING'
+    },
+    {
+      name: 'derived verify-<app>/SKILL.md with disable-model-invocation: false exits non-zero',
+      mutate(root) {
+        const skillPath = path.join(root, '.agents', 'skills', 'verify-demo', 'SKILL.md');
+        fs.mkdirSync(path.dirname(skillPath), { recursive: true });
+        fs.writeFileSync(
+          skillPath,
+          '---\nname: verify-demo\ndescription: demo verification\ndisable-model-invocation: false\n---\n\n# Demo Verify\n',
+          'utf8'
+        );
+      },
+      code: 'VERIFY_SKILL_INVOCATION_GUARD_MISSING'
+    },
+    {
       name: 'broken angle-bracket link with spaces exits non-zero without false positive on external angle links',
       mutate(root) {
         const p = path.join(root, '.agents', 'playbooks', 'feature.md');
@@ -338,11 +378,19 @@ test('expected failures: missing extends, cycle, broken links/anchors, missing f
       mutate(root, t2) {
         const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'lazypack-playbooks-outside-'));
         t2.after(() => fs.rmSync(outside, { recursive: true, force: true }));
-        fs.symlinkSync(
-          outside,
-          path.join(root, '.agents', 'playbooks', 'evil-link'),
-          process.platform === 'win32' ? 'junction' : 'dir'
-        );
+        try {
+          fs.symlinkSync(
+            outside,
+            path.join(root, '.agents', 'playbooks', 'evil-link'),
+            process.platform === 'win32' ? 'junction' : 'dir'
+          );
+        } catch (err) {
+          if (err.code === 'EPERM' || err.code === 'EACCES') {
+            t2.skip('当前宿主不允许创建目录符号链接/Junction');
+            return false;
+          }
+          throw err;
+        }
       },
       code: 'SYMLINK_NOT_ALLOWED'
     },
@@ -560,5 +608,41 @@ test('setup_helper with execution-playbooks keeps resident AGENTS.md +0 bytes, p
     assert.equal(badExec.status, 1);
     assert.match(badExec.out, /PLAN_ACTION_UNAUTHORIZED/);
     assert.equal(fs.existsSync(path.join(wsNoRecipe.repo, 'scripts', 'check_playbooks.mjs')), false);
+  });
+
+  // 已启用 execution-playbooks 却在计划中省略 checker 种子时，render/execute/verify 一律以 PLAN_ACTION_INVALID 拒绝
+  await t.test('plan selecting execution-playbooks but omitting checker seed is rejected by render, execute, and verify', (t2) => {
+    const wsOmit = makePipelineWorkspace(t2, { withRecipe: true });
+    const helperPath = path.join(wsOmit.skill, 'scripts', 'setup_helper.mjs');
+    const pass1 = runSetupPass(wsOmit, 'pass-1');
+    const omittedPlan = JSON.parse(fs.readFileSync(pass1.planPath, 'utf8'));
+    assert.deepEqual(omittedPlan.recipes, ['execution-playbooks']);
+    const beforeLen = omittedPlan.actions.length;
+    omittedPlan.actions = omittedPlan.actions.filter((a) => a.source !== 'assets/execution-playbooks/scripts/check_playbooks.mjs');
+    assert.equal(omittedPlan.actions.length, beforeLen - 1);
+    delete omittedPlan.targetBaseline['scripts/check_playbooks.mjs'];
+    const signedOmitted = resignPlan(omittedPlan);
+    const omittedPath = path.join(wsOmit.artifacts, 'omitted-checker-plan.json');
+    fs.writeFileSync(omittedPath, JSON.stringify(signedOmitted), 'utf8');
+
+    const badRender = run(process.execPath, [helperPath, 'render', '--plan', omittedPath], { cwd: wsOmit.repo });
+    assert.equal(badRender.status, 1);
+    assert.match(badRender.out, /PLAN_ACTION_INVALID/);
+
+    const badExec = run(
+      process.execPath,
+      [helperPath, 'execute', '--cwd', wsOmit.repo, '--plan', omittedPath, '--approved-fp', signedOmitted.planFp],
+      { cwd: wsOmit.repo }
+    );
+    assert.equal(badExec.status, 1);
+    assert.match(badExec.out, /PLAN_ACTION_INVALID/);
+
+    const badVerify = run(
+      process.execPath,
+      [helperPath, 'verify', '--cwd', wsOmit.repo, '--plan', omittedPath, '--baseline', pass1.execResult.baselinePath],
+      { cwd: wsOmit.repo }
+    );
+    assert.equal(badVerify.status, 1);
+    assert.match(badVerify.out, /PLAN_ACTION_INVALID/);
   });
 });

@@ -589,6 +589,35 @@ function checkForbiddenDirectives(rootReal, files, addError) {
   }
 }
 
+function checkForbiddenFrontmatterModel(rel, fm, addError) {
+  let flaggedModel = false;
+  for (const rawLine of fm.rawLines) {
+    if (FORBIDDEN_FRONTMATTER_MODEL_RE.test(rawLine.trim())) {
+      addError('FORBIDDEN_DIRECTIVE', rel, `禁止在 frontmatter 中硬编码厂商模型：${rawLine.trim()}`);
+      flaggedModel = true;
+    }
+  }
+  if (!flaggedModel && Object.hasOwn(fm.data, 'model')) {
+    const modelVal = fm.data.model;
+    if (typeof modelVal === 'string') {
+      if (FORBIDDEN_MODEL_VALUE_RE.test(modelVal.trim())) {
+        addError('FORBIDDEN_DIRECTIVE', rel, `禁止在 frontmatter 中硬编码厂商模型：${modelVal.trim()}`);
+      }
+    } else if (Array.isArray(modelVal)) {
+      const matchedVendor = modelVal.some((item) => typeof item === 'string' && FORBIDDEN_MODEL_VALUE_RE.test(item.trim()));
+      addError(
+        'FORBIDDEN_DIRECTIVE',
+        rel,
+        matchedVendor
+          ? `禁止在 frontmatter 列表中硬编码厂商模型：${JSON.stringify(modelVal)}`
+          : 'frontmatter 的 model 字段禁止使用列表或非标量值'
+      );
+    } else {
+      addError('FORBIDDEN_DIRECTIVE', rel, 'frontmatter 的 model 字段禁止使用非标量值');
+    }
+  }
+}
+
 /**
  * 对 rootDir 执行全部 execution-playbooks 静态校验。
  * 返回 { ok, root, playbooks, checkedFiles, errors }。
@@ -650,6 +679,25 @@ export function validatePlaybooks(rootDir) {
   if (!verifySkillFiles.some((f) => f.endsWith('/SKILL.md'))) {
     addError('VERIFY_SKILL_MISSING', '.agents/skills/', '缺少 .agents/skills/verify-app-template/SKILL.md（或派生 verify-<app>/SKILL.md）');
   }
+  for (const skillRel of verifySkillFiles.filter((f) => f.endsWith('/SKILL.md'))) {
+    const text = fs.readFileSync(path.join(rootReal, skillRel), 'utf8');
+    const fm = parseFrontmatter(text);
+    if (!fm.present || !fm.closed) {
+      addError('VERIFY_SKILL_FRONTMATTER_MISSING', skillRel, 'verify-*/SKILL.md 必须包含完整闭合的 YAML frontmatter（--- ... ---）');
+      continue;
+    }
+    const hasDisableGuard =
+      fm.data['disable-model-invocation'] === 'true' &&
+      fm.rawLines.some((rawLine) => /^disable-model-invocation\s*:\s*true(?:\s+#.*)?$/.test(rawLine.trim()));
+    if (!hasDisableGuard) {
+      addError(
+        'VERIFY_SKILL_INVOCATION_GUARD_MISSING',
+        skillRel,
+        'verify-*/SKILL.md 的 frontmatter 必须设置布尔值 disable-model-invocation: true，禁止缺失或设为 false'
+      );
+    }
+    checkForbiddenFrontmatterModel(skillRel, fm, addError);
+  }
 
   // 2. Playbooks Frontmatter 与 extends 校验
   const allPlaybookDirMd = safeListMarkdownFiles(rootReal, '.agents/playbooks', { recursive: false, addError });
@@ -670,16 +718,7 @@ export function validatePlaybooks(rootDir) {
       continue;
     }
 
-    let flaggedModel = false;
-    for (const rawLine of fm.rawLines) {
-      if (FORBIDDEN_FRONTMATTER_MODEL_RE.test(rawLine.trim())) {
-        addError('FORBIDDEN_DIRECTIVE', rel, `禁止在 frontmatter 中硬编码厂商模型：${rawLine.trim()}`);
-        flaggedModel = true;
-      }
-    }
-    if (!flaggedModel && typeof fm.data.model === 'string' && FORBIDDEN_MODEL_VALUE_RE.test(fm.data.model.trim())) {
-      addError('FORBIDDEN_DIRECTIVE', rel, `禁止在 frontmatter 中硬编码厂商模型：${fm.data.model.trim()}`);
-    }
+    checkForbiddenFrontmatterModel(rel, fm, addError);
 
     for (const reqField of ['name', 'description', 'when']) {
       const val = fm.data[reqField];
