@@ -869,11 +869,11 @@ function caseCreateIssuesFakeGh(base) {
     '应先 gh label list 检查标签'
   );
   assertCase(
-    log.some((argv) => argv[0] === 'label' && argv[1] === 'create' && argv[2] === 'mutation' && argv.includes('B60205')),
+    log.some((argv) => argv[0] === 'label' && argv[1] === 'create' && argv.at(-1) === 'mutation' && argv.at(-2) === '--' && argv.includes('B60205')),
     '应补建 mutation 标签（建议色 B60205）'
   );
   assertCase(
-    log.some((argv) => argv[0] === 'label' && argv[1] === 'create' && argv[2] === 'nightly' && argv.includes('1D76DB')),
+    log.some((argv) => argv[0] === 'label' && argv[1] === 'create' && argv.at(-1) === 'nightly' && argv.at(-2) === '--' && argv.includes('1D76DB')),
     '应补建 nightly 标签（建议色 1D76DB）'
   );
   // 每组一次 issue create，参数含标题/标签（VAL-ISSUES-004 / 007）
@@ -1085,7 +1085,7 @@ function caseLegacyCreateIssuesFlagNoop(base) {
 }
 
 /**
- * Issue #133 #5: nativeId 原样透传队列、渲染到 body 与 manifest，并拒绝非法 nativeId。
+ * Issue #133 #5: nativeId 原样透传队列并渲染到 body，manifest 不重复投影；拒绝非法 nativeId。
  */
 function caseNativeIdPassthroughAndRender(base) {
   const dir = makeCaseDir(base, 'native-id');
@@ -1125,10 +1125,7 @@ function caseNativeIdPassthroughAndRender(base) {
   assertCase(body.includes('- nativeId：`42`（`mutmut show 42` / `mutmut apply 42`）'), `body 应包含 nativeId 与 mutmut 命令提示，实际：${body}`);
   assertCase(body.includes('原生 ID：`42`, `43`'), `body 概览应包含全部原生 ID，实际：${body}`);
   const manifest = JSON.parse(fs.readFileSync(output, 'utf8'));
-  assertCase(
-    JSON.stringify(manifest.issues[0].nativeIds) === JSON.stringify(['42', '43']),
-    `manifest 应含 nativeIds，实际：${JSON.stringify(manifest.issues[0].nativeIds)}`
-  );
+  assertCase(!('nativeIds' in manifest.issues[0]), 'nativeId 权威配对只在队列，manifest 不维护未消费的重复投影');
 
   for (const [label, badVal] of [['empty', ''], ['whitespace', '4 2'], ['number', 42]]) {
     const badInput = writeJson(dir, `bad-native-${label}.json`, {
@@ -1165,7 +1162,7 @@ function caseCustomLabelsCliAndEnv(base) {
     labelListCall && labelListCall.includes('--limit') && labelListCall.includes('1000'),
     `gh label list 应传 --limit 1000，实际：${JSON.stringify(labelListCall)}`
   );
-  const createdLabels = log1.filter((argv) => argv[0] === 'label' && argv[1] === 'create').map((argv) => argv[2]);
+  const createdLabels = log1.filter((argv) => argv[0] === 'label' && argv[1] === 'create').map((argv) => argv.at(-1));
   assertCase(
     createdLabels.includes('nightly') && createdLabels.includes('route:credit-pool') && createdLabels.includes('team:core') && !createdLabels.includes('mutation'),
     `应只补建缺失自定义标签，实际：${JSON.stringify(createdLabels)}`
@@ -1194,7 +1191,7 @@ function caseCustomLabelsCliAndEnv(base) {
   assertCase(c2.status === 0, `env labels 退出码应为 0，实际 ${c2.status}: ${c2.stderr}`);
   const m2 = JSON.parse(fs.readFileSync(out2, 'utf8'));
   assertCase(
-    JSON.stringify(m2.issues[0].labels) === JSON.stringify(['mutation', 'route:auth', 'priority:p1']),
+    JSON.stringify(m2.issues[0].labels) === JSON.stringify(['mutation', 'nightly', 'route:auth', 'priority:p1']),
     `env + --label 结果不符，实际：${JSON.stringify(m2.issues[0].labels)}`
   );
 
@@ -1341,8 +1338,9 @@ function caseMinSurvivorsCliAndEnv(base) {
   assertCase(fs.existsSync(queuePath(d1, 'src/domain/pricing.ts')), '达标组队列文件应存在');
   assertCase(!fs.existsSync(queuePath(d1, 'src/services/cart.ts')), '低于阈值组不应写队列文件');
   const m1 = JSON.parse(fs.readFileSync(out1, 'utf8'));
-  assertCase(m1.minSurvivors === 2, 'manifest 应记录 minSurvivors=2');
-  assertCase(m1.summary.belowThresholdGroups === 1 && m1.summary.belowThresholdMutants === 1, 'manifest summary 应记录低于阈值计数');
+  assertCase(!('minSurvivors' in m1), 'manifest 不重复序列化仅 stdout 使用的阈值');
+  assertCase(!('belowThresholdGroups' in m1.summary) && !('belowThresholdMutants' in m1.summary),
+    'manifest 不维护无生产消费者的阈值统计字段');
 
   // 2. MUTATION_MIN_SURVIVORS=3：全部组低于阈值，不调用 gh、不建队列目录
   const d2 = makeCaseDir(dir, 'env-min-3');
@@ -1354,7 +1352,8 @@ function caseMinSurvivorsCliAndEnv(base) {
   assertCase(c2.status === 0, `全部低于阈值退出码应为 0，实际 ${c2.status}: ${c2.stderr}`);
   assertCase(!fs.existsSync(path.join(d2, '.mutation-queue')), '全部低于阈值不应创建 .mutation-queue');
   const m2 = JSON.parse(fs.readFileSync(out2, 'utf8'));
-  assertCase(m2.summary.belowThresholdGroups === 2 && m2.summary.belowThresholdMutants === 3, '全部过滤计数应为 2 组 3 条');
+  assertCase(m2.issues.length === 0, '全部低于阈值时 manifest issues 应为空');
+  assertCase(c2.stdout.includes('2 groups (3 mutants)'), 'stdout 保留全部过滤计数诊断');
 
   // 3. 非法阈值拒绝
   for (const badVal of ['0', '-1', 'abc', '1.5']) {
@@ -1377,6 +1376,115 @@ function caseQueueOverwrite(base) {
   const queue = JSON.parse(fs.readFileSync(staleQueue, 'utf8'));
   assertCase(queue.file === 'src/services/cart.ts', '队列文件应被本轮数据覆盖');
   assertCase(!('oldKey' in queue), '旧键不应残留');
+}
+
+function caseOptionValueCannotConsumeDryRun(base) {
+  const dir = makeCaseDir(base, 'option-value-dry-run');
+  const input = writeJson(dir, 'report.json', validReport());
+  const fake = setupFakeGh(dir, { labels: ['mutation', 'nightly'] });
+  const cli = runCli(['--input', input, '--label', '--dry-run'], dir, fake);
+  assertCase(cli.status === 1 && /missing value for --label/.test(cli.stderr),
+    `--label 不得吞噬 --dry-run，实际 ${cli.status}: ${cli.stderr}`);
+  assertCase(!fs.existsSync(fake.__logPath), '畸形预览参数不得触发任何 gh 调用');
+  assertCase(!fs.existsSync(path.join(dir, '.mutation-queue')), '畸形参数不得写队列');
+}
+
+function caseBuiltinNameAndOptionLikeLabels(base) {
+  const dir = makeCaseDir(base, 'label-own-metadata-and-terminator');
+  const input = writeJson(dir, 'report.json', {
+    tool: 'stryker', timestamp: REPORT_TS, mutants: [mutant()]
+  });
+  const fake = setupFakeGh(dir, { labels: ['mutation', 'nightly'] });
+  const cli = runCli(['--input', input, '--labels', 'constructor,toString,-blocked'], dir, fake);
+  assertCase(cli.status === 0, `继承属性/连字符标签应成功，实际 ${cli.status}: ${cli.stderr}`);
+  const creates = readGhLog(fake.__logPath).filter((argv) => argv[0] === 'label' && argv[1] === 'create');
+  assertCase(creates.length === 3, `应创建 3 个自定义标签，实际 ${JSON.stringify(creates)}`);
+  for (const name of ['constructor', 'toString', '-blocked']) {
+    const argv = creates.find((call) => call.at(-1) === name);
+    assertCase(argv && argv.at(-2) === '--' && argv.includes('5319E7'),
+      `${name} 应使用自定义元数据且位于 -- 后，实际 ${JSON.stringify(argv)}`);
+  }
+}
+
+function caseOpaqueAndTableSafeNativeIds(base) {
+  const dir = makeCaseDir(base, 'opaque-table-native-id');
+  const specialNative = 'vendor|`7';
+  const report = {
+    tool: 'mutmut', timestamp: REPORT_TS,
+    mutants: [
+      mutant({ id: 'mutmut-vendor|123', nativeId: 'vendor:123', file: 'app/a.py', original: 'a', mutated: 'b' }),
+      mutant({ id: 'mutmut-`x`|2', nativeId: specialNative, file: 'app/a.py', line: 9, original: 'c', mutated: 'd' })
+    ]
+  };
+  const input = writeJson(dir, 'report.json', report);
+  const cli = runCli(['--input', input, '--dry-run'], dir);
+  assertCase(cli.status === 0, `opaque nativeId 应合法，实际 ${cli.status}: ${cli.stderr}`);
+  const body = fs.readFileSync(previewPath(dir, 'app/a.py'), 'utf8');
+  assertCase(!body.includes('mutmut show vendor'), '非数字 nativeId 不得生成 mutmut 命令提示');
+  assertCase(body.includes('mutmut-vendor\\|123') && body.includes('vendor\\|`7'),
+    `表格中的管道符必须转义，实际：${body.slice(0, 1200)}`);
+  assertCase(body.includes('``mutmut-`x`\\|2``'), '含反引号 ID 应使用更长 code span 围栏');
+  const queue = JSON.parse(fs.readFileSync(queuePath(dir, 'app/a.py'), 'utf8'));
+  assertCase(queue.mutants[1].nativeId === specialNative && queue.mutants[1].id === 'mutmut-`x`|2',
+    '展示转义不得改变队列原值');
+}
+
+function caseIssueBodyBudget(base) {
+  const dir = makeCaseDir(base, 'issue-body-budget');
+  const mutants = [];
+  for (let index = 1; index <= 300; index++) {
+    mutants.push(mutant({
+      id: `mutmut-${index}`, nativeId: String(index), file: 'app/big.py',
+      line: index, column: 3, mutationType: 'StringLiteral',
+      original: `value-${index}`, mutated: `XXvalue-${index}XX`
+    }));
+  }
+  const input = writeJson(dir, 'report.json', { tool: 'mutmut', timestamp: REPORT_TS, mutants });
+  const cli = runCli(['--input', input, '--dry-run'], dir);
+  assertCase(cli.status === 0, `300 条存活体应使用紧凑降级，实际 ${cli.status}: ${cli.stderr}`);
+  const body = fs.readFileSync(previewPath(dir, 'app/big.py'), 'utf8');
+  assertCase([...body].length <= 65536, `issue body 超过 GitHub 上限：${[...body].length}`);
+  assertCase(body.includes('完整明细超过 GitHub') && body.includes('## 机读数据'),
+    '紧凑 body 应说明降级并保留机读入口');
+  assertCase(!body.includes('### mutmut-300：'), '紧凑 body 不应展开全部变异体明细');
+  const queue = JSON.parse(fs.readFileSync(queuePath(dir, 'app/big.py'), 'utf8'));
+  assertCase(queue.mutants.length === 300 && queue.mutants[299].nativeId === '300',
+    '紧凑降级不得截断机读队列');
+}
+
+function caseFilteredQueuesInvalidated(base) {
+  const dir = makeCaseDir(base, 'filtered-queue-invalidation');
+  const input = writeJson(dir, 'report.json', validReport());
+  const staleCart = queuePath(dir, 'src/services/cart.ts');
+  const stalePreview = previewPath(dir, 'src/services/cart.ts');
+  fs.mkdirSync(path.dirname(staleCart), { recursive: true });
+  fs.writeFileSync(staleCart, '{"version":"1.0","file":"src/services/cart.ts","mutants":[{"old":true}]}\n');
+  fs.writeFileSync(stalePreview, 'stale preview\n');
+  const unrelated = queuePath(dir, 'other/unrelated.ts');
+  fs.mkdirSync(path.dirname(unrelated), { recursive: true });
+  fs.writeFileSync(unrelated, '{"version":"1.0","file":"other/unrelated.ts","mutants":[]}\n');
+
+  const threshold = runCli(['--input', input, '--min-survivors', '2', '--dry-run'], dir);
+  assertCase(threshold.status === 0, `阈值清理应成功，实际 ${threshold.status}: ${threshold.stderr}`);
+  assertCase(!fs.existsSync(staleCart) && !fs.existsSync(stalePreview),
+    '低于阈值组的旧队列与预览必须删除');
+  assertCase(fs.existsSync(unrelated), '本轮报告未涉及的无关队列不得删除');
+
+  writeJson(dir, '.equivalent-mutants.json', {
+    version: '1.0',
+    exemptions: validReport().mutants.map((m, index) => ({
+      id: `equiv-00${index + 1}`, file: m.file, line: m.line, mutationType: m.mutationType,
+      reason: '回归夹具：确认全豁免后的旧产物失效。', exemptedBy: 'test',
+      exemptedAt: '2026-10-12T10:20:00Z', reviewRequired: false
+    }))
+  });
+  const exempted = runCli(['--input', input], dir, {
+    MUTATION_ISSUES_GH: 'definitely-not-a-real-gh-binary-xyz'
+  });
+  assertCase(exempted.status === 0, `全豁免清理应成功且零 gh 调用，实际 ${exempted.status}: ${exempted.stderr}`);
+  assertCase(!fs.existsSync(queuePath(dir, 'src/domain/pricing.ts')) &&
+    !fs.existsSync(previewPath(dir, 'src/domain/pricing.ts')), '全豁免组的旧队列与预览必须删除');
+  assertCase(fs.existsSync(unrelated), '全豁免仍不得清理无关队列');
 }
 
 /* ------------------------------------------------------------------ */
@@ -1427,7 +1535,12 @@ function main() {
     caseDedupLimit1000,
     caseAutoLoadDefaultExemptionsAndNoExemptions,
     caseMinSurvivorsCliAndEnv,
-    caseQueueOverwrite
+    caseQueueOverwrite,
+    caseOptionValueCannotConsumeDryRun,
+    caseBuiltinNameAndOptionLikeLabels,
+    caseOpaqueAndTableSafeNativeIds,
+    caseIssueBodyBudget,
+    caseFilteredQueuesInvalidated
   ];
   try {
     cases.forEach((runCase) => runCase(base));

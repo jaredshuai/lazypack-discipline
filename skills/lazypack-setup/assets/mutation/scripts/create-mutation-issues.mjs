@@ -12,7 +12,7 @@
  * 输出（docs/formats/mutation-issue-template.md，契约 v1.1）：
  *   - GitHub issue（人读，经 gh CLI 创建，标题 [Mutation] {file} - N survivors，
  *     默认标签 mutation + nightly、支持 --labels/--label 与
- *     MUTATION_ISSUE_LABELS 自定义并始终保留 mutation 作为去重锚点，body
+ *     MUTATION_ISSUE_LABELS 自定义并始终保留 mutation + nightly，body
  *     三小节固定，内置行区间轻量聚类概览与可选 nativeId）；
  *   - 机读队列文件 .mutation-queue/{file}.json（agent 解析；实跑创建组带
  *     新编号、去重跳过组带既有 open issue 编号，dry-run 省略 issueNumber）。
@@ -115,16 +115,17 @@ const TOOLS = new Set(['stryker', 'mutmut']);
 /** 豁免条目的八字段（equivalent-mutants.md §3，全部必填）。 */
 const EXEMPTION_KEYS = ['id', 'file', 'line', 'mutationType', 'reason', 'exemptedBy', 'exemptedAt', 'reviewRequired'];
 
-/** 需要取值的命令行旗标。 */
-const VALUE_FLAGS = new Set([
-  '--input',
-  '--exemptions',
-  '--output',
-  '--assignee',
-  '--labels',
-  '--label',
-  '--min-survivors'
-]);
+/** 单值选项到参数字段的唯一映射；--label 在赋值前单独走 repeatable 分支。 */
+const VALUE_FLAG_PROPS = {
+  input: 'input',
+  exemptions: 'exemptions',
+  output: 'output',
+  assignee: 'assignee',
+  labels: 'labels',
+  label: 'extraLabels',
+  'min-survivors': 'minSurvivorsRaw'
+};
+const BOOLEAN_FLAGS = new Set(['--help', '-h', '--dry-run', '--create-issues', '--no-exemptions']);
 
 /** 默认豁免文件名（契约 §1，项目根目录）。 */
 const DEFAULT_EXEMPTIONS_FILE = '.equivalent-mutants.json';
@@ -134,6 +135,9 @@ const GH_LIST_LIMIT = '1000';
 
 /** 轻量行区间聚类最大相邻行间隔（含首尾跨越 ≤5 行合并展示）。 */
 const CLUSTER_LINE_GAP = 5;
+
+/** GitHub issue body 的 65,536 字符硬上限。 */
+const MAX_ISSUE_BODY_CHARS = 65536;
 
 /** ISO-8601 UTC 全时刻（契约 §1 / equivalent-mutants.md §3.7）。 */
 const ISO_UTC_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
@@ -208,7 +212,7 @@ function parseLabelList(raw, sourceLabel) {
 /**
  * 解析最终标签集合：--labels 覆盖环境变量 MUTATION_ISSUE_LABELS（空白视为未设），
  * 缺省回退 DEFAULT_ISSUE_LABELS；--label 在基础列表上追加；去重保序并确保
- * 始终携带 "mutation" 以维持客户端去重锚点。
+ * 始终携带 mutation + nightly，分别维持去重锚点与夜跑来源过滤。
  * @param {{labels?: string, extraLabels: string[]}} args - CLI 参数
  * @returns {string[]} 标签名称数组
  */
@@ -230,10 +234,10 @@ function resolveIssueLabels(args) {
       deduped.push(name);
     }
   }
-  if (!seen.has('mutation')) {
-    deduped.unshift('mutation');
-  }
-  return deduped;
+  return [
+    ...DEFAULT_ISSUE_LABELS,
+    ...deduped.filter((name) => !DEFAULT_ISSUE_LABELS.includes(name))
+  ];
 }
 
 /**
@@ -278,14 +282,6 @@ function parseArgs(argv) {
     noExemptions: false,
     extraLabels: []
   };
-  const singlePropMap = {
-    input: 'input',
-    exemptions: 'exemptions',
-    output: 'output',
-    assignee: 'assignee',
-    labels: 'labels',
-    'min-survivors': 'minSurvivorsRaw'
-  };
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i];
     if (token === '--help' || token === '-h') {
@@ -305,18 +301,23 @@ function parseArgs(argv) {
       args.noExemptions = true;
       continue;
     }
-    if (!VALUE_FLAGS.has(token)) {
+    const valueName = token.startsWith('--') ? token.slice(2) : '';
+    if (!Object.hasOwn(VALUE_FLAG_PROPS, valueName)) {
       throw new CliError(`unknown option: ${token} (see --help)`);
     }
     if (i + 1 >= argv.length) {
       throw new CliError(`missing value for ${token}`);
     }
     const val = argv[++i];
+    const nextValueName = val.startsWith('--') ? val.slice(2) : '';
+    if (BOOLEAN_FLAGS.has(val) || Object.hasOwn(VALUE_FLAG_PROPS, nextValueName)) {
+      throw new CliError(`missing value for ${token}`);
+    }
     if (token === '--label') {
       args.extraLabels.push(...parseLabelList(val, '--label'));
       continue;
     }
-    const prop = singlePropMap[token.slice(2)];
+    const prop = VALUE_FLAG_PROPS[valueName];
     if (args[prop] !== undefined) {
       throw new CliError(`duplicate option: ${token}`);
     }
@@ -666,19 +667,31 @@ function pickFence(original, mutated) {
   return '`'.repeat(longest >= 3 ? longest + 1 : 3);
 }
 
+/** 表格单元格中的 code span：管道符转义，反引号串用更长围栏包裹。 */
+function tableCodeSpan(raw) {
+  const value = String(raw);
+  const longest = Math.max(0, ...(value.match(/`+/g) || []).map((run) => run.length));
+  const fence = '`'.repeat(longest + 1);
+  const padding = value.startsWith('`') || value.endsWith('`') ? ' ' : '';
+  return `${fence}${padding}${value.replace(/\|/g, '\\|')}${padding}${fence}`;
+}
+
+function issueBodyLength(body) {
+  return [...body].length;
+}
+
 /**
- * 对同一文件内的存活变异体按相邻行区间轻量聚类（相邻行距 ≤ maxGap 合并为同组）。
+ * 对同一文件内的存活变异体按相邻行区间轻量聚类（相邻行距 ≤ CLUSTER_LINE_GAP 合并）。
  * @param {object[]} mutants - 同文件变异体列表
- * @param {number} [maxGap=CLUSTER_LINE_GAP] - 相邻两条允许的最大行距
  * @returns {{startLine: number, endLine: number, lineRange: string, mutants: object[],
- *            typeSummary: string, ids: string[], nativeIds: string[]}[]}
+ *            typeSummary: string}[]}
  */
-function clusterMutantsByLine(mutants, maxGap = CLUSTER_LINE_GAP) {
+function clusterMutantsByLine(mutants) {
   const sorted = [...mutants].sort((a, b) => a.line - b.line || a.column - b.column);
   const rawClusters = [];
   for (const mutant of sorted) {
     const last = rawClusters[rawClusters.length - 1];
-    if (last && mutant.line - last.endLine <= maxGap) {
+    if (last && mutant.line - last.endLine <= CLUSTER_LINE_GAP) {
       last.endLine = Math.max(last.endLine, mutant.line);
       last.mutants.push(mutant);
     } else {
@@ -696,11 +709,7 @@ function clusterMutantsByLine(mutants, maxGap = CLUSTER_LINE_GAP) {
     const lineRange = cluster.startLine === cluster.endLine
       ? `L${cluster.startLine}`
       : `L${cluster.startLine}-L${cluster.endLine}`;
-    const ids = cluster.mutants.map((mutant) => mutant.id);
-    const nativeIds = cluster.mutants
-      .map((mutant) => mutant.nativeId)
-      .filter((value) => value !== undefined);
-    return { ...cluster, lineRange, typeSummary, ids, nativeIds };
+    return { ...cluster, lineRange, typeSummary };
   });
 }
 
@@ -714,7 +723,7 @@ function clusterMutantsByLine(mutants, maxGap = CLUSTER_LINE_GAP) {
 function renderMutantSection(mutant, fence, tool) {
   const lines = [`### ${mutant.id}：line ${mutant.line}`, ''];
   if (mutant.nativeId !== undefined) {
-    const hint = tool === 'mutmut'
+    const hint = tool === 'mutmut' && /^\d+$/.test(mutant.nativeId)
       ? `（\`mutmut show ${mutant.nativeId}\` / \`mutmut apply ${mutant.nativeId}\`）`
       : '';
     lines.push(`- nativeId：\`${mutant.nativeId}\`${hint}`);
@@ -771,7 +780,9 @@ function renderIssueBody(tool, timestamp, file, mutants, queuePath) {
   lines.push('| --- | --- | --- | --- |');
   for (const cluster of clusters) {
     const idSummary = cluster.mutants
-      .map((mutant) => (mutant.nativeId !== undefined ? `\`${mutant.id}\` (\`${mutant.nativeId}\`)` : `\`${mutant.id}\``))
+      .map((mutant) => (mutant.nativeId !== undefined
+        ? `${tableCodeSpan(mutant.id)} (${tableCodeSpan(mutant.nativeId)})`
+        : tableCodeSpan(mutant.id)))
       .join(', ');
     lines.push(`| ${cluster.lineRange} | ${cluster.mutants.length} | ${cluster.typeSummary} | ${idSummary} |`);
   }
@@ -786,7 +797,59 @@ function renderIssueBody(tool, timestamp, file, mutants, queuePath) {
   lines.push('## 补测指引');
   lines.push('');
   lines.push(GUIDE_TEXT);
-  return `${lines.join('\n')}\n`;
+  const body = `${lines.join('\n')}\n`;
+  return issueBodyLength(body) <= MAX_ISSUE_BODY_CHARS
+    ? body
+    : renderCompactIssueBody(tool, timestamp, file, mutants, queuePath, clusters);
+}
+
+/** 超长组保留聚类索引与完整机读队列，在任何 gh 调用前完成长度预算。 */
+function renderCompactIssueBody(tool, timestamp, file, mutants, queuePath, clusters) {
+  const assemble = (rows, omittedClusters, omittedMutants) => {
+    const lines = [
+      '## 存活变异体',
+      '',
+      `\`${file}\` 在 ${timestamp} 的夜跑中有 ${mutants.length} 个存活变异体（工具：${tool}）。以下清单与机读数据一致，处理方法见文末指引。`,
+      '',
+      `本组完整明细超过 GitHub 的 ${MAX_ISSUE_BODY_CHARS} 字符上限；以下仅展示可放入的聚类索引，全部 ID、nativeId、original 与 mutated 以机读队列为准。`,
+      '',
+      '| 区间 | 条数 | 变异类型 | ID / 原生 ID |',
+      '| --- | --- | --- | --- |',
+      ...rows
+    ];
+    if (omittedClusters > 0) {
+      lines.push('', `另有 ${omittedClusters} 个区间（${omittedMutants} 条）未在 issue 展开；请读取机读队列。`);
+    }
+    lines.push('', '## 机读数据', '', `补测 agent 读取：[${queuePath}](${queuePath})`,
+      '', '## 补测指引', '', GUIDE_TEXT);
+    return `${lines.join('\n')}\n`;
+  };
+
+  const rows = [];
+  let includedMutants = 0;
+  let index = 0;
+  for (; index < clusters.length; index++) {
+    const cluster = clusters[index];
+    const idSummary = cluster.mutants
+      .map((mutant) => (mutant.nativeId !== undefined
+        ? `${tableCodeSpan(mutant.id)} (${tableCodeSpan(mutant.nativeId)})`
+        : tableCodeSpan(mutant.id)))
+      .join(', ');
+    const row = `| ${cluster.lineRange} | ${cluster.mutants.length} | ${cluster.typeSummary} | ${idSummary} |`;
+    const candidateRows = [...rows, row];
+    const omittedClusters = clusters.length - index - 1;
+    const omittedMutants = mutants.length - includedMutants - cluster.mutants.length;
+    if (issueBodyLength(assemble(candidateRows, omittedClusters, omittedMutants)) > MAX_ISSUE_BODY_CHARS) {
+      break;
+    }
+    rows.push(row);
+    includedMutants += cluster.mutants.length;
+  }
+  const body = assemble(rows, clusters.length - index, mutants.length - includedMutants);
+  if (issueBodyLength(body) > MAX_ISSUE_BODY_CHARS) {
+    throw new CliError(`issue body for ${file} exceeds ${MAX_ISSUE_BODY_CHARS} characters even without detail sections`);
+  }
+  return body;
 }
 
 /**
@@ -844,6 +907,12 @@ function removeStaleQueueFile(queuePath) {
   fs.rmSync(queuePath, { force: true });
 }
 
+/** 本轮仍存活但被豁免或阈值压制的文件，其旧队列与预览都必须失效。 */
+function removeSuppressedGroupFiles(file) {
+  removeStaleQueueFile(queuePathFor(file));
+  removeStaleQueueFile(previewPathFor(file));
+}
+
 /**
  * 解析 gh 可执行 argv：默认 ['gh']，可用 MUTATION_ISSUES_GH 换成
  * "|"-分隔的 argv 前缀（测试钩子）。
@@ -898,16 +967,17 @@ function ensureLabels(labels) {
     if (names.has(name)) {
       continue;
     }
-    const meta = BUILTIN_LABEL_META[name] || CUSTOM_LABEL_META;
+    const meta = Object.hasOwn(BUILTIN_LABEL_META, name) ? BUILTIN_LABEL_META[name] : CUSTOM_LABEL_META;
     try {
       runGh([
         'label',
         'create',
-        name,
         '--color',
         meta.color,
         '--description',
-        meta.description
+        meta.description,
+        '--',
+        name
       ]);
       names.add(name);
     } catch (err) {
@@ -1054,7 +1124,7 @@ function printHelp() {
     '  --no-exemptions       Disable auto-loading .equivalent-mutants.json from cwd',
     '  --labels <csv>        Comma-separated issue labels (overrides',
     '                        MUTATION_ISSUE_LABELS; default: mutation,nightly;',
-    '                        "mutation" is always kept for dedup)',
+    '                        "mutation" and "nightly" are always kept)',
     '  --label <name>        Append extra label(s), repeatable (e.g. route:*)',
     '  --min-survivors <N>   Minimum post-exemption survivors in a file group to',
     '                        open an issue / queue entry (overrides',
@@ -1087,9 +1157,11 @@ function printHelp() {
     'Issue contract:',
     '  Title: "[Mutation] {file} - N survivors" (always plural; N is the count at',
     '  creation time). Labels: default mutation + nightly (configurable via',
-    '  --labels/--label/MUTATION_ISSUE_LABELS, always keeping "mutation"). Body:',
+    '  --labels/--label/MUTATION_ISSUE_LABELS, always keeping "mutation" and',
+    '  "nightly"). Body:',
     '  three fixed sections (survivor list with line-range clustering overview,',
-    '  optional nativeId, machine-readable data link, fixed testing guide).',
+    '  optional nativeId, machine-readable data link, fixed testing guide). Bodies over',
+    '  65,536 Unicode code points use a compact queue-backed overview before any gh call.',
     '  Dedup key: open issue whose title starts with "[Mutation] {file} - " and has',
     '  the mutation label (fetched with --limit 1000); matches are skipped and',
     '  counted, and their queue file carries the existing issue number.',
@@ -1164,6 +1236,7 @@ function main(argv) {
     : null;
   const applied = applyExemptions(survivors, exemptions);
 
+  const currentSurvivorGroups = groupByFile(survivors);
   const allGroups = groupByFile(applied.kept);
   const groups = [];
   let belowThresholdGroups = 0;
@@ -1174,6 +1247,12 @@ function main(argv) {
       belowThresholdMutants += group.mutants.length;
     } else {
       groups.push(group);
+    }
+  }
+  const activeFiles = new Set(groups.map((group) => group.file));
+  for (const group of currentSurvivorGroups) {
+    if (!activeFiles.has(group.file)) {
+      removeSuppressedGroupFiles(group.file);
     }
   }
   const plans = groups.map((group) => {
@@ -1245,21 +1324,15 @@ function main(argv) {
       generatedAt: isoTimestampUtc(),
       input: args.input,
       exemptionsFile,
-      minSurvivors,
       summary: {
         totalMutants: report.mutants.length,
         exempted: applied.exemptedCount,
         nonSurvivedDropped,
-        belowThresholdGroups,
-        belowThresholdMutants,
         issuesCreated,
         issuesSkipped
       },
       staleExemptionIds: applied.staleIds,
       issues: plans.map((plan) => {
-        const nativeIds = plan.mutants
-          .map((mutant) => mutant.nativeId)
-          .filter((value) => value !== undefined);
         return {
           file: plan.file,
           title: plan.title,
@@ -1268,7 +1341,6 @@ function main(argv) {
           ...(createMode ? {} : { previewPath: plan.previewPath }),
           mutantCount: plan.mutants.length,
           mutantIds: plan.mutants.map((mutant) => mutant.id),
-          ...(nativeIds.length > 0 ? { nativeIds } : {}),
           status: plan.status,
           ...(plan.status === 'created' ? { issueNumber: plan.issueNumber, issueUrl: plan.issueUrl } : {}),
           ...(plan.status === 'skipped' ? { skippedIssueNumber: plan.skippedIssueNumber } : {})

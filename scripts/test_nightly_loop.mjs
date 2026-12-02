@@ -4,7 +4,7 @@
  * 夜跑变异测试闭环端到端验证（Milestone 4 scrutiny 门禁命令）。
  *
  * 用 scripts/fixtures/sample-{ts,py} 夹具在系统临时目录的独立沙箱里各走一遍
- * 完整闭环，逐步验证退出码、输出文件存在性与 JSON 契约（统一报告 v1.1、
+ * 完整闭环，逐步验证退出码、输出文件存在性与 JSON 契约（统一报告 v1.2、
  * 基线 v1.0、队列/manifest 的闭合字段集与基线 score 两位小数上限），
  * 再覆盖两个跨环节场景：
  *   - 基线回归：把报告改差后 check 必须以退出码 2 拒绝（VAL-CROSS-004）；
@@ -72,7 +72,7 @@ const SPAWN_TIMEOUT_MS = {
 };
 
 /** 与夹具 pyproject.toml [dev] extras 一致的依赖范围（venv 自动装配用）。 */
-const PY_DEV_DEPENDENCIES = ['pytest>=7.0,<9', 'mutmut>=2.4,<3'];
+const PY_DEV_DEPENDENCIES = ['pytest>=7.0,<9', 'mutmut>=2.5.1,<3'];
 
 const MUTMUT_STATUSES = ['killed', 'timeout', 'survived', 'suspicious', 'skipped', 'untested'];
 
@@ -290,6 +290,8 @@ function ensurePythonVenv() {
 
 /**
  * 以 venv 环境运行 mutmut 子命令（PATH 注入 venv，PYTHONPATH 指向沙箱 src）。
+ * PYTHONUTF8=1 与 mutmut_nightly.py 一致：mutmut 按系统编码读 setup.cfg，
+ * 中文 Windows 的 GBK 解不开夹具里的 UTF-8 注释。
  */
 function runMutmut(venv, args, sandbox) {
   return spawnSync(venv.mutmutExe, args, {
@@ -301,7 +303,8 @@ function runMutmut(venv, args, sandbox) {
     env: {
       ...process.env,
       PATH: `${venv.binDir}${path.delimiter}${process.env.PATH}`,
-      PYTHONPATH: path.join(sandbox, 'src')
+      PYTHONPATH: path.join(sandbox, 'src'),
+      PYTHONUTF8: '1'
     }
   });
 }
@@ -309,7 +312,7 @@ function runMutmut(venv, args, sandbox) {
 /**
  * 经夹具 run_mutmut.py 包装器运行 mutmut 子命令（沙箱内副本）。包装器只把
  * 0（干净跑完）与 2（存在存活变异体）归一化为 0，其余退出码透传非零——
- * 与 runMutmut 同一套环境约定，仅供 `run` 这类会因存活变异体退非零的
+ * 与 runMutmut 同一套环境约定（含 PYTHONUTF8=1），仅供 `run` 这类会因存活变异体退非零的
  * 子命令使用。
  */
 function runMutmutWrapper(venv, args, sandbox) {
@@ -322,7 +325,8 @@ function runMutmutWrapper(venv, args, sandbox) {
     env: {
       ...process.env,
       PATH: `${venv.binDir}${path.delimiter}${process.env.PATH}`,
-      PYTHONPATH: path.join(sandbox, 'src')
+      PYTHONPATH: path.join(sandbox, 'src'),
+      PYTHONUTF8: '1'
     }
   });
 }

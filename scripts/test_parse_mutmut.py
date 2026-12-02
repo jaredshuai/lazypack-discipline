@@ -42,8 +42,8 @@ def assert_case(condition, message):
         raise AssertionError(message)
 
 
-def run_cli(args):
-    proc = subprocess.run([sys.executable, CLI] + list(args), capture_output=True)
+def run_cli(args, cli_path=CLI):
+    proc = subprocess.run([sys.executable, cli_path] + list(args), capture_output=True)
     return {
         'status': proc.returncode,
         'stdout': proc.stdout.decode('utf-8'),
@@ -1063,8 +1063,75 @@ def case_native_id_sources(base):
     assert_case('nativeId' not in by_file['src/c.py'], '无原生 id 来源时应省略 nativeId')
 
 
+def case_same_line_native_pairing(base):
+    dir_path = make_case_dir(base, 'same-line-native-pairing')
+    text = '\n'.join([
+        'Survived (2)',
+        'src/a.py:4 - Mutation 17',
+        'src/a.py:4 - Mutation 18',
+        'Killed (1)',
+        'src/a.py:4 - Mutation 19',
+        '# mutant 19',
+        '--- src/a.py', '+++ src/a.py', '@@ -4 +4 @@', '-x = 0', '+x = 9',
+        '# mutant 18',
+        '--- src/a.py', '+++ src/a.py', '@@ -4 +4 @@', '-x = 2', '+x = 3',
+        '# mutant 17',
+        '--- src/a.py', '+++ src/a.py', '@@ -4 +4 @@', '-x = 1', '+x = 2',
+        ''
+    ]) + '\n'
+    input_path = write_text(dir_path, 'capture.txt', text)
+    report = parse_stdout_json(run_cli(['--input', input_path]), '标记同行配对')
+    assert_case(len(report['mutants']) == 2, 'killed 块不得进入存活报告')
+    by_native = {m.get('nativeId'): m for m in report['mutants']}
+    assert_case(by_native['17']['original'] == '1' and by_native['18']['original'] == '2',
+                '标记块必须按 native ID 而非首个同行结果配对：%r' % report['mutants'])
+    assert_case(all(m['status'] == 'Survived' for m in report['mutants']),
+                '同行首个 killed 状态不得污染 survivor')
+
+    unmarked = '\n'.join([
+        'Survived (2)',
+        'src/a.py:4 - Mutation 17',
+        'src/a.py:4 - Mutation 18',
+        '--- src/a.py', '+++ src/a.py', '@@ -4 +4 @@', '-x = 1', '+x = 2',
+        '--- src/a.py', '+++ src/a.py', '@@ -4 +4 @@', '-x = 2', '+x = 3',
+        ''
+    ]) + '\n'
+    unmarked_path = write_text(dir_path, 'unmarked.txt', unmarked)
+    report2 = parse_stdout_json(run_cli(['--input', unmarked_path]), '无标记同行配对')
+    assert_case(len(report2['mutants']) == 2, '两个无标记同行 diff 都应保留')
+    assert_case(all('nativeId' not in m for m in report2['mutants']),
+                '同位置有多个候选时不得伪造 nativeId：%r' % report2['mutants'])
+    assert_case([m['original'] for m in report2['mutants']] == ['1', '2'],
+                '无标记块不得都继承首个结果')
+
+
+def case_unicode_keyword_identifier(base):
+    dir_path = make_case_dir(base, 'unicode-keyword')
+    input_path = write_json(dir_path, 'export.json', {
+        'survived': [{'file': 'src/unicode.py', 'line': 2, 'original': 'élan', 'mutated': 'élanXX'}]
+    })
+    report = parse_stdout_json(run_cli(['--input', input_path]), 'Unicode 关键字')
+    assert_case(report['mutants'][0]['mutationType'] == 'KeywordArgument',
+                'Python Unicode 标识符应归类 KeywordArgument：%r' % report['mutants'][0])
+
+
+def case_old_native_id_consumer_rejected(base):
+    dir_path = make_case_dir(base, 'old-native-consumer')
+    scripts_dir = make_case_dir(dir_path, 'scripts')
+    parser_copy = os.path.join(scripts_dir, 'parse_mutmut_report.py')
+    shutil.copyfile(CLI, parser_copy)
+    write_text(scripts_dir, 'create-mutation-issues.mjs', '/**\n * @version 1.0.0\n */\n')
+    input_path = write_json(dir_path, 'export.json', {
+        'survived': [{'file': 'src/a.py', 'line': 2, 'original': 'a', 'mutated': 'b', 'nativeId': 42}]
+    })
+    cli = run_cli(['--input', input_path], cli_path=parser_copy)
+    assert_case(cli['status'] == 1, '旧消费者必须拒绝 nativeId 报告，实际 %s' % cli['status'])
+    assert_case('>=1.1.0' in cli['stderr'] and 'Upgrade' in cli['stderr'],
+                '错误应要求协同升级消费者：%s' % cli['stderr'])
+
+
 def case_syntax_compat(base):
-    """VAL-MUTMUT-012（本机仅 3.14 可用）：源码可编译，无高版本语法。"""
+    """VAL-MUTMUT-012：源码可编译，无高版本语法。"""
     py_compile.compile(CLI, cfile=os.path.join(base, 'parse_mutmut_report.pyc'), doraise=True)
 
 
@@ -1113,6 +1180,9 @@ def main():
         case_show_flag_with_text_input,
         case_mutmut2_classification_extensions,
         case_native_id_sources,
+        case_same_line_native_pairing,
+        case_unicode_keyword_identifier,
+        case_old_native_id_consumer_rejected,
         case_syntax_compat
     ]
     try:

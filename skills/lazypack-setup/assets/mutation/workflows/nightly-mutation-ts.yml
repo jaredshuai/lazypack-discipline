@@ -66,7 +66,7 @@ jobs:
       - name: Run mutation tests (Stryker)
         run: npx stryker run
 
-      # 5. 解析存活变异体为统一变异体报告（契约 v1.1）
+      # 5. 解析存活变异体为统一变异体报告（契约 v1.2）
       #    统一报告落项目根：解析器的 --output 不创建父目录（与
       #    .vscode/tasks.json 模板同一口径）
       - name: Parse surviving mutants into unified report

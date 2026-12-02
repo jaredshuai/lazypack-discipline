@@ -83,7 +83,7 @@ const NODE_MODULES_CANARY = path.join(
 
 /** 模板头注「工具脚本随迁」清单（与 run 块引用集合断言相等）。 */
 const TS_TOOL_SCRIPTS = ['parse-stryker-report.mjs', 'mutation-baseline.mjs', 'create-mutation-issues.mjs'];
-const PY_TOOL_SCRIPTS = ['parse_mutmut_report.py', 'mutation-baseline.mjs', 'create-mutation-issues.mjs'];
+const PY_TOOL_SCRIPTS = ['parse_mutmut_report.py', 'mutmut_nightly.py', 'mutation-baseline.mjs', 'create-mutation-issues.mjs'];
 
 /** 允许出现的 actions（版本大号钉位）。 */
 const ALLOWED_ACTIONS = new Set([
@@ -97,7 +97,7 @@ const ALLOWED_ACTIONS = new Set([
 const EXPECTED_CRON = '0 2 * * *';
 
 /** 与夹具 pyproject.toml [dev] extras 一致的依赖范围（venv 自动装配用）。 */
-const PY_DEV_DEPENDENCIES = ['pytest>=7.0,<9', 'mutmut>=2.4,<3'];
+const PY_DEV_DEPENDENCIES = ['pytest>=7.0,<9', 'mutmut>=2.5.1,<3'];
 
 const SPAWN_MAX_BUFFER = 64 * 1024 * 1024;
 const SPAWN_TIMEOUT_MS = {
@@ -327,7 +327,8 @@ function ensurePythonVenv() {
 function pyEnv(venv, sandbox) {
   return {
     PATH: `${venv.binDir}${path.delimiter}${process.env.PATH}`,
-    PYTHONPATH: path.join(sandbox, 'src')
+    PYTHONPATH: path.join(sandbox, 'src'),
+    PYTHONUTF8: '1'
   };
 }
 
@@ -757,6 +758,10 @@ function caseArtifactUpload(results, state) {
       assertCase(typeof withSection.path === 'string' && withSection.path.trim().length > 0, `${wfName}: artifacts 应有 path`);
       assertCase(withSection['if-no-files-found'] === 'warn', `${wfName}: if-no-files-found 应为 warn`);
       assertCase(withSection['retention-days'] === 30, `${wfName}: retention-days 应为 30`);
+      if (lang === 'py') {
+        assertCase(withSection['include-hidden-files'] === true,
+          'py 必须上传隐藏 .mutmut-cache，供数字 nativeId 在对应源码修订 replay');
+      }
       const paths = withSection.path.split('\n').map((line) => line.trim()).filter(Boolean);
       state.artifactPaths.set(lang, paths);
       notes.push(`${wfName}: ${withSection.name}（${paths.length} 路径）`);
@@ -934,26 +939,24 @@ function caseSimulatePyWorkflow(base, results, state) {
     return 'requirements.txt 安装步骤模拟执行成功（venv 内，未触全局环境）';
   });
 
-  // 步骤 5 mutmut run（continue-on-error：存活变异体导致的非零码要容忍，
-  // 与 test_nightly_loop 相同按位标志裁决：奇数退出码才是致命错误位）
+  // 步骤 5 以非空超时变量执行共享辅助器，并核对实际组装的 mutmut 调用。
   step(results, ctx, '[py-wf] mutmut run', () => {
     const block = findRunBlock(doc, wfName, 'Run mutation tests (mutmut)');
-    assertCase(block.includes('rm -f mutmut-results-export.json'), `${wfName}: 变异前应清理残留导出与中间产物`);
-    assertCase(block.includes('MUTMUT_TEST_TIME_MULTIPLIER') && block.includes('--test-time-multiplier'),
-      `${wfName}: 变异步骤应支持转发 MUTMUT_TEST_TIME_MULTIPLIER`);
-    assertCase(block.includes('MUTMUT_TEST_TIME_BASE') && block.includes('--test-time-base'),
-      `${wfName}: 变异步骤应支持转发 MUTMUT_TEST_TIME_BASE`);
-    assertCase(/\bmutmut run\b/.test(block), `${wfName}: 变异步骤应包含 mutmut run，实际 ${JSON.stringify(block)}`);
-    const run = runBashBlock(block, sandbox, pyEnv(venv, sandbox), SPAWN_TIMEOUT_MS.mutmut);
-    assertCase(run.status !== null, `mutmut run 未能执行：${run.error}`);
-    assertCase((run.status & 1) === 0,
-      `mutmut run 命中致命错误位（奇数退出码 ${run.status}）：${(run.stderr || run.stdout || '').slice(-600)}`);
+    assertCase(block.includes('python scripts/mutmut_nightly.py run'),
+      `${wfName}: 变异步骤应调用共享辅助器，实际 ${JSON.stringify(block)}`);
+    const run = runBashBlock(block, sandbox, {
+      ...pyEnv(venv, sandbox),
+      MUTMUT_TEST_TIME_MULTIPLIER: '3.5',
+      MUTMUT_TEST_TIME_BASE: '1.5'
+    }, SPAWN_TIMEOUT_MS.mutmut);
+    assertBashOk(run, 'mutmut_nightly run（合法存活结果应归一为成功）');
+    assertCase(run.stdout.includes('invoking') && run.stdout.includes('--test-time-multiplier 3.5 --test-time-base 1.5'),
+      `mutmut 实际调用应包含两个配置值，实际：${run.stdout.slice(-800)}`);
     assertCase(fs.existsSync(path.join(sandbox, '.mutmut-cache')), 'mutmut run 后应生成 .mutmut-cache');
-    return `mutmut 退出 ${run.status}（存活变异体位，预期；workflow 用 continue-on-error 容忍）`;
+    return '共享辅助器完成版本/参数/缓存校验，实际调用含 multiplier=3.5 base=1.5';
   });
 
-  // 步骤 6 导出结果 JSON（heredoc 原文执行；此前从未被真实执行过，
-  // test_nightly_loop 是用 JS 复刻的等价逻辑）
+  // 步骤 6 通过共享辅助器导出结果 JSON，并与真实 mutmut result-ids 对齐。
   step(results, ctx, '[py-wf] export results JSON', () => {
     const block = findRunBlock(doc, wfName, 'Export mutmut results JSON (baseline input)');
     assertBashOk(runBashBlock(block, sandbox, pyEnv(venv, sandbox), SPAWN_TIMEOUT_MS.quick), 'export mutmut results');

@@ -8,6 +8,14 @@
 - 本文件的相对链接由 [文档关系声明](agents/doc-pairs.md) 的 P4 覆盖。
 
 ## 每轮记录
+### 2026-12-03 PR #144 首轮评审修复收尾
+
+- 检查范围：P1–P5、P8–P11 全部 9 条；人工核对 Cubic 15 条与 Factory-Droid 30 条 inline 及 3 条 body 已落在工作区，确认未修改 `docs/DECISIONS.md`，本条不写仓外路径。
+- 依据版本：开工 `3bc825b`；收尾为本轮工作区；声明文件 `docs/agents/doc-pairs.md`，检查器 `node scripts/check_doc_pairs.mjs`。
+- 处理结果：已同步；去掉误建的仓库根转发脚本，保留新增分发脚本 `skills/lazypack-setup/assets/mutation/scripts/mutmut_nightly.py` 并已登记。本地门禁通过：`node scripts/run_tests.mjs --fast` 为 18 通过、3 项按分类跳过；`node scripts/test_nightly_loop.mjs --lang py` 为 13/13；`node scripts/test_workflow_templates.mjs --lang py` 为 17/17；包清单六项、单元契约、文档关系与 `git diff --check` 均无错误。Windows 上夜跑夹具调用改为设置 `PYTHONUTF8=1`，与共享辅助器一致。
+- 未覆盖范围：本机未跑 TypeScript 夜跑闭环、TypeScript workflow 模板模拟与 Linux 真实工具链作业，留待 CI；未使用 Docker，未新建 worktree。
+- 未决事项：推送后的远端 Tests CI 与自动复审仍待核验。
+
 ### 2026-12-02 Issue #133：mutmut 2.x 配方、夜跑脚本、解析器、建单工具与文档对齐
 
 - 检查范围：P1–P5、P8–P11 全部 9 条；逐项核对 `jaredshuai/lazypack-discipline#133` 14 项缺陷与随包版本/清单/预设/契约联动，确认 `docs/DECISIONS.md` 与 `skills/lazypack-setup/references/DECISIONS.md` 未修改。

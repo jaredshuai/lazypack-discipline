@@ -204,4 +204,4 @@ set +f  # 恢复 pathname expansion
 - 若 diff 未触及任何非测试源码（管道输出为空），命令退化为无参数的 `mutmut run` 全量变异，宁多勿漏；
 - 配置文件替代方案：setup.cfg `[mutmut]` 的 `only_mutate` / `do_not_mutate` glob（pyproject.toml 为 `[tool.mutmut]` 数组形式）；旧配置键 `paths_to_mutate` 已废弃，应改名为 `source_paths`；
 - mutmut 3.x 依赖 `fork`（Linux / macOS / WSL），原生 Windows 不受支持；本节命令面向 CI Linux 环境。
-- 若项目同时启用 `mutation-testing` 配方（[recipes/mutation-testing.md](../recipes/mutation-testing.md)）的夜跑闭环，因解析器读取 `.mutmut-cache`，需改按该配方固定 `mutmut<3`（`setup.cfg [mutmut]` 的 `paths_to_mutate` / `paths_to_exclude` 口径），避免与 3.x 的 `mutants/` 目录混淆。
+- 若项目同时启用 `mutation-testing` 配方（[recipes/mutation-testing.md](../recipes/mutation-testing.md)）的夜跑闭环，因解析器读取 `.mutmut-cache`，需改按该配方固定 `mutmut>=2.5.1,<3`（`setup.cfg [mutmut]` 的 `paths_to_mutate` / `paths_to_exclude` 口径），避免与 3.x 的 `mutants/` 目录混淆。

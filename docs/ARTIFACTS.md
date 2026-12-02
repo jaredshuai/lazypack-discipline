@@ -98,11 +98,12 @@
 | [../scripts/test_unit_contracts.mjs](../scripts/test_unit_contracts.mjs) | 本仓执行辅助 | current | #111 单元契约的回归测试：删任一必填字段、引用缺失、版本不符、覆盖缺口、矩阵过期等情形都失败；经 tests.yml 运行 |
 | [../skills/lazypack-setup/assets/mutation/scripts/mutation-baseline.mjs](../skills/lazypack-setup/assets/mutation/scripts/mutation-baseline.mjs) | setup 派发工具 | current | 变异分数基线 CLI（夜跑闭环 M1）：init 冻结、check 比较、update 只涨不跌，读写基线文件。零 npm 依赖 |
 | [../scripts/test_mutation_baseline.mjs](../scripts/test_mutation_baseline.mjs) | 本仓执行辅助 | current | 变异基线工具的测试，临时夹具加子进程运行；经 tests.yml 在 PR 与 main 上运行 |
-| [../skills/lazypack-setup/assets/mutation/scripts/parse-stryker-report.mjs](../skills/lazypack-setup/assets/mutation/scripts/parse-stryker-report.mjs) | setup 派发工具 | current | Stryker JSON 报告解析器（夜跑闭环 M2）：提取存活变异体并转成统一变异体报告 v1.1。零 npm 依赖 |
+| [../skills/lazypack-setup/assets/mutation/scripts/parse-stryker-report.mjs](../skills/lazypack-setup/assets/mutation/scripts/parse-stryker-report.mjs) | setup 派发工具 | current | Stryker JSON 报告解析器（夜跑闭环 M2）：提取存活变异体并转成统一变异体报告 v1.2。零 npm 依赖 |
 | [../scripts/test_parse_stryker.mjs](../scripts/test_parse_stryker.mjs) | 本仓执行辅助 | current | Stryker 报告解析器的测试，临时夹具加子进程运行；经 tests.yml 在 PR 与 main 上运行 |
 | [../skills/lazypack-setup/assets/mutation/scripts/parse_mutmut_report.py](../skills/lazypack-setup/assets/mutation/scripts/parse_mutmut_report.py) | setup 派发工具 | current | mutmut 结果解析器（夜跑闭环 M2，v1.1）：读文本、导出 JSON 或缓存库，输出统一报告 v1.2（含可选 nativeId）。只用 Python 标准库 |
+| [../skills/lazypack-setup/assets/mutation/scripts/mutmut_nightly.py](../skills/lazypack-setup/assets/mutation/scripts/mutmut_nightly.py) | setup 派发工具 | current | runner 与 Python workflow 共用的 mutmut 辅助器：版本/超时参数、缓存完成与范围校验、六类结果原子导出。只用标准库 |
 | [../scripts/test_parse_mutmut.py](../scripts/test_parse_mutmut.py) | 本仓执行辅助 | current | mutmut 报告解析器的测试，临时夹具加子进程运行；经 tests.yml 在 PR 与 main 上运行 |
-| [../skills/lazypack-setup/assets/mutation/scripts/create-mutation-issues.mjs](../skills/lazypack-setup/assets/mutation/scripts/create-mutation-issues.mjs) | setup 派发工具 | current | 补测 issue 创建 CLI（v1.1）：自动载入豁免、--limit 1000 去重、自定义标签、行聚类与 --min-survivors 控噪。默认实跑 |
+| [../skills/lazypack-setup/assets/mutation/scripts/create-mutation-issues.mjs](../skills/lazypack-setup/assets/mutation/scripts/create-mutation-issues.mjs) | setup 派发工具 | current | 补测 issue 创建 CLI（v1.1）：自动豁免、去重、双必选标签、行聚类、阈值控噪、旧队列失效与超长 body 紧凑降级。默认实跑 |
 | [../scripts/test_create_issues.mjs](../scripts/test_create_issues.mjs) | 本仓执行辅助 | current | 补测 issue 创建脚本的测试，离线替换 gh，临时夹具加子进程运行；经 tests.yml 在 PR 与 main 上运行 |
 | [../scripts/test_nightly_loop.mjs](../scripts/test_nightly_loop.mjs) | 本仓执行辅助 | current | 夜跑变异闭环的端到端测试：用 TS、Python 两个夹具在临时沙箱各走一遍完整闭环。需夹具依赖，经 tests.yml 的 integration 作业运行 |
 | [../scripts/test_workflow_templates.mjs](../scripts/test_workflow_templates.mjs) | 本仓执行辅助 | current | 夜跑 workflow 模板的验证：act 不可用时的等效做法，用夹具组装测试仓库逐步核对。经 tests.yml 的 integration 作业运行 |
@@ -118,8 +119,8 @@
 | [../skills/lazypack-setup/recipes/react-vite-app-shell.md](../skills/lazypack-setup/recipes/react-vite-app-shell.md) | setup 配方 | current | #72 首个可复现 UI 标准装配配方（v1.0.1）：App Shell 1 加 shadcn Base Nova。只在记录的环境与起始副本实测，不外推 |
 | [../skills/lazypack-setup/assets/react-vite-app-shell-1/](../skills/lazypack-setup/assets/react-vite-app-shell-1/) | 官方起始模板 | current | #72 起始副本（0.1.0）：任务目录页加 App Shell 1，`SHA256SUMS` 固定关键文件。按钮、路由、API 均未接线 |
 | [../skills/lazypack-setup/assets/mutation/workflows/nightly-mutation-ts.yml](../skills/lazypack-setup/assets/mutation/workflows/nightly-mutation-ts.yml) | setup 派发工具 | current | 夜跑闭环的 GitHub Actions 定时 workflow 模板（TypeScript/Stryker）。工具脚本须随迁，基线文件须提交进版本库 |
-| [../skills/lazypack-setup/assets/mutation/workflows/nightly-mutation-py.yml](../skills/lazypack-setup/assets/mutation/workflows/nightly-mutation-py.yml) | setup 派发工具 | current | 夜跑闭环的 GitHub Actions 定时 workflow 模板（Python/mutmut 2.x），与 TS 模板同构。同仓启用宜错峰 |
-| [../skills/lazypack-setup/assets/mutation/scripts/nightly-mutation-runner.sh](../skills/lazypack-setup/assets/mutation/scripts/nightly-mutation-runner.sh) | setup 派发工具 | current | 夜跑闭环本地包装脚本：清旧产物、兼容全缓存命中、py 必导出并检基线、支持超时参数与路由标签。须保持 LF |
+| [../skills/lazypack-setup/assets/mutation/workflows/nightly-mutation-py.yml](../skills/lazypack-setup/assets/mutation/workflows/nightly-mutation-py.yml) | setup 派发工具 | current | Python/mutmut 定时 workflow：共享辅助器校验本轮运行并导出，基线必检，隐藏缓存随报告上传。同仓启用宜错峰 |
+| [../skills/lazypack-setup/assets/mutation/scripts/nightly-mutation-runner.sh](../skills/lazypack-setup/assets/mutation/scripts/nightly-mutation-runner.sh) | setup 派发工具 | current | 夜跑本地包装脚本：项目锁防重叠，py 经共享辅助器校验范围/完成状态并导出检基线，支持超时与标签。须保持 LF |
 | [../skills/lazypack-setup/assets/mutation/config/crontab.example](../skills/lazypack-setup/assets/mutation/config/crontab.example) | setup 派发工具 | current | 夜跑闭环的 crontab 示例：TS 02:00、PY 03:30 错峰（本机时区），调用包装脚本。含占位符，使用前须替换 |
 | [../skills/lazypack-setup/assets/mutation/config/mutation-testing.service](../skills/lazypack-setup/assets/mutation/config/mutation-testing.service) | setup 派发工具 | current | 夜跑闭环的 user 级 systemd service 模板（无需 root），调用包装脚本。含占位路径，使用前须替换 |
 | [../skills/lazypack-setup/assets/mutation/config/mutation-testing.timer](../skills/lazypack-setup/assets/mutation/config/mutation-testing.timer) | setup 派发工具 | current | 夜跑闭环的 user 级 systemd timer 模板，每天本地时间 02:00 触发同名 service，与 Actions 的 UTC 口径不同 |
@@ -127,7 +128,7 @@
 | [quality-gates/nightly-mutation-loop.md](quality-gates/nightly-mutation-loop.md) | 给 agent 的按需说明 | current | 夜跑变异闭环运营指引：GitHub Actions、cron、systemd、VS Code 的设置与基线管理。本仓不运行该闭环，不表示任何目标项目已装配 |
 | [formats/unified-mutation-report.md](formats/unified-mutation-report.md) | 给 agent 的按需说明 | current | 统一变异体报告格式契约 v1.2（新增可选 nativeId），是两个解析器的输出契约 |
 | [formats/mutation-baseline.md](formats/mutation-baseline.md) | 给 agent 的按需说明 | current | 基线文件契约 v1.0（`.mutation-baseline.json`），是基线工具的读写契约。更换工具或变异范围须重新 init |
-| [formats/equivalent-mutants.md](formats/equivalent-mutants.md) | 给 agent 的按需说明 | current | 等价变异体豁免文件契约 v1.0，是建 issue 工具豁免过滤的读取契约。运营手册 §2.4 的内联格式不是本契约 |
+| [formats/equivalent-mutants.md](formats/equivalent-mutants.md) | 给 agent 的按需说明 | current | 等价变异体豁免文件契约 v1.0，是建 issue 工具豁免过滤的读取契约。运营手册 §2.4 直接引用本契约 |
 | [formats/mutation-issue-template.md](formats/mutation-issue-template.md) | 给 agent 的按需说明 | current | 补测 issue 模板契约 v1.1（新增行聚类总览与 nativeId）：产出 GitHub issue 与队列文件，是建 issue 工具输出契约 |
 | [../CHANGELOG.md](../CHANGELOG.md) | 本仓对外变更记录 | current | 本仓对外变更记录，非受管文件。版本区段由 `changelog.mjs release` 从提交历史编译；手动运行，文件存在不等于后续区段会自动生成 |
 | [agents/changelog-tool.md](agents/changelog-tool.md) | 给 agent 的按需说明 | current | `templates/changelog.mjs` 的唯一判定口径：子命令、退出码、check 结构、release 的提交映射与 setup 播种边界 |

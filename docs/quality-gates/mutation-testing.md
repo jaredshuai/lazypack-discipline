@@ -33,10 +33,10 @@ npx stryker run
 
 ### Python 项目（mutmut 2.x）
 
-1. 安装（**固定安装 `mutmut<3`**；Windows 需在 WSL 内运行，mutmut 依赖 `fork`）：
+1. 安装（**固定安装 `mutmut>=2.5.1,<3`**；Windows 需在 WSL 内运行，mutmut 依赖 `fork`）：
 
 ```bash
-pip install "mutmut<3"
+pip install "mutmut>=2.5.1,<3"
 mutmut version   # 核验可用性；注意 2.x 中 mutmut --version 会退出码 2
 ```
 
@@ -80,7 +80,7 @@ mutmut run
 4. **验证门禁生效。** 人为削弱一个断言再跑：分数应跌破冻结值、Stryker 退出码变 1。验证后恢复测试。
 5. **进入棘轮循环。** 分数每次提升后立即上调 `break` 或基线文件；分数永不回落。
 
-mutmut 基线文件示例（版本库内，与 `equivalent-mutants.json` 平级）：
+mutmut 基线文件示例（版本库内，与 `.equivalent-mutants.json` 平级）：
 
 ```json
 {
@@ -179,7 +179,7 @@ CRAP 超标表示「复杂度高 × 覆盖差」，是变异测试的重点目�
 2. **审查**：打开工具报告中的变异 diff，人工回答一个问题——是否存在任何输入使变异前后行为不同？
    - 能找到这样的输入：不是等价体，是测试缺口，回 §2.3 决策树补测试或重构。
    - 确定不存在（给出可检验的论证：数学恒等、不可达分支、代码不变式）：判定等价。
-3. **记录**：等价判定必须落盘到版本库内的 `equivalent-mutants.json`（schema 见 §2.4），并写明 `reason`。「大概等价」没有论证，不允许入清单。
+3. **记录**：等价判定必须落盘到版本库内的 `.equivalent-mutants.json`（schema 见 §2.4），并写明 `reason`。「大概等价」没有论证，不允许入清单。
 
 > **位置约定**：`.equivalent-mutants.json` 放在项目根、纳入版本库，与工具状态目录平级（Stryker 的 `reports/`、mutmut 2.x 的 `.mutmut-cache`）。不要放进 Stryker 的 `.stryker-tmp/`——那是每次运行后会被清理的沙箱，放进去等于丢记录。
 
@@ -201,40 +201,38 @@ CRAP 超标表示「复杂度高 × 覆盖差」，是变异测试的重点目�
    │      └─ 否（有论证的行为恒等）→ 判定等价 → Q3
    │
    └─ Q3. 等价体是系统性模式吗？（同一模块同一操作符反复等价）
-          ├─ 是 → 配置级豁免（仍须在 equivalent-mutants.json 记一条 reason，注明「配置豁免」）
+          ├─ 是 → 配置级豁免（仍须在 .equivalent-mutants.json 记一条 reason，注明「配置豁免」）
           │        Stryker：mutator.excludedMutations 排除该操作符，并用 mutate 范围限定到该模块
-          │        mutmut 2.x：paths_to_exclude 配置，或行尾 # pragma: no mutate 注释
-          └─ 否（孤立个案）→ 记入 equivalent-mutants.json（§2.4），继续跑
+          │        mutmut 2.x：行尾 # pragma: no mutate，或 mutmut_config.py 的 pre_mutation 按上下文 skip；
+          │        paths_to_exclude 只按文件/目录 basename 过滤，不能排除单个操作符
+          └─ 否（孤立个案）→ 记入 .equivalent-mutants.json（§2.4），继续跑
 ```
 
 三个出口对应三种处置：**补测试或重构**（Q2 为「是」分支）、**配置豁免**（Q3 系统性模式）、**个案豁免**（Q3 孤立个案）。凡判定等价的条目，在相关代码被修改后必须重新审查——等价性常依赖代码不变式，不变式没了，等价就不成立了。
 
-### 2.4 记录格式：equivalent-mutants.json
+### 2.4 记录格式：.equivalent-mutants.json
 
-`equivalent-mutants.json` 内容为记录对象组成的数组。单条记录：
+项目根的 `.equivalent-mutants.json` 使用[豁免文件契约](../formats/equivalent-mutants.md)的顶层 `version` + `exemptions` 对象结构；旧的无点文件名、顶层数组及 `mutantId` / `operator` / `reviewedBy` / `date` 字段均不会被夜跑消费者读取。每条记录必须填写 `id`、`file`、`line`、`mutationType`、`reason`、`exemptedBy`、`exemptedAt`、`reviewRequired` 八字段，例如：
 
 ```json
 {
-  "mutantId": 42,
-  "file": "src/services/access.ts",
-  "line": 17,
-  "operator": "EqualityOperator",
-  "reason": "条件 `user.isAdmin || user.role === 'admin'` 的第二子句被取反不改变整体：赋值侧不变式保证 role 为 'admin' 时 isAdmin 必为 true，因此任一输入下析取结果恒等。若该不变式被移除，本条目须重审。",
-  "reviewedBy": "alice",
-  "date": "2026-10-05"
+  "version": "1.0",
+  "exemptions": [
+    {
+      "id": "equiv-001",
+      "file": "src/services/access.ts",
+      "line": 17,
+      "mutationType": "EqualityOperator",
+      "reason": "赋值侧不变式保证 role 为 'admin' 时 isAdmin 必为 true，因此条件 `user.isAdmin || user.role === 'admin'` 的第二子句被取反不改变整体。若该不变式被移除，本条目须重审。",
+      "exemptedBy": "alice",
+      "exemptedAt": "2026-10-05T10:00:00Z",
+      "reviewRequired": false
+    }
+  ]
 }
 ```
 
-字段说明：
-
-| 字段 | 说明 |
-| --- | --- |
-| `mutantId` | 工具报告中的变异体标识（Stryker JSON 报告的 id；mutmut 2.x 为整数 mutant ID，对应 `mutmut show <id>`） |
-| `file` / `line` | 变异所在的文件与行号 |
-| `operator` | 变异操作符，用工具报告里的名称（如 StrykerJS 的 `EqualityOperator`） |
-| `reason` | 为什么等价：给出可检验的论证（恒等式、不变式或不可达性），不接受「看起来等价」 |
-| `reviewedBy` | 人工审查者标识 |
-| `date` | 审查日期，ISO 格式（YYYY-MM-DD） |
+`file` / `line` / `mutationType` 从统一报告复制；匹配语义、碰撞规则与重审要求均以[权威契约](../formats/equivalent-mutants.md)为准。
 
 ---
 
@@ -372,19 +370,19 @@ def main(argv: list[str]) -> int:
 
 ### 3.6 mutmut 2.x 配置示例（Python）
 
-文件：项目根 `setup.cfg`（固定 `mutmut<3` 口径；注意 `paths_to_mutate`、`paths_to_exclude` 与 `runner` 为 2.x 键名，**不要**使用 3.x 的 `source_paths` 或 `do_not_mutate`）：
+文件：项目根 `setup.cfg`（固定 `mutmut>=2.5.1,<3` 口径；注意 `paths_to_mutate`、`paths_to_exclude` 与 `runner` 为 2.x 键名，**不要**使用 3.x 的 `source_paths` 或 `do_not_mutate`）：
 
 ```ini
 [mutmut]
 paths_to_mutate = src/domain/,src/services/
 tests_dir = tests/
-paths_to_exclude = *__init__.py,src/adapters/*
+paths_to_exclude = *__init__.py,adapters
 runner = python -m pytest -x --assert=plain --continue-on-collection-errors
 ```
 
 - `paths_to_mutate`：只列逻辑层目录，适配层不列入即为结构性豁免；**必须单行逗号/冒号分隔**（`ConfigParser` 会保留续行里的 `\n`，导致路径拆分失败）。
 - `runner`：**必加 `--continue-on-collection-errors`**（同时须单行）。`mutmut 2.x` 的 `tests_pass` 仅把 pytest 退出码 `1` 视为测试失败；当变异触发 import 期崩溃时 pytest 以收集错误（退出码 `2`）结束，若不加该参数会被误标为 `Survived`。
-- `paths_to_exclude`：按 fnmatch 排除模式在 `paths_to_mutate` 内部进一步过滤（如 `*__init__.py`）。
+- `paths_to_exclude`：mutmut 2.5.1 对遍历到的目录名与文件名 basename 分别应用 `fnmatch`，不匹配项目相对路径；例如 `adapters` 排除同名目录，`*__init__.py` 排除对应文件，`src/adapters/*` 不会排除该目录。它只能做文件/目录级排除，不能排除某个操作符；操作符级需求使用行级 pragma 或 `mutmut_config.py` 的 `pre_mutation(context)` 设置 `context.skip = True`。
 - 使用 `pyproject.toml` 时，`mutmut 2.5.1` 读取 `[tool.mutmut]` 段中的同名 2.x 键（`paths_to_mutate`、`tests_dir`、`paths_to_exclude`、`runner`），且优先级高于 `setup.cfg`；请勿写入 3.x 的 `source_paths`、`pytest_add_cli_args_test_selection` 等未知键。
 
 **mutmut 2.x 常见陷阱（必读）**：
@@ -392,13 +390,13 @@ runner = python -m pytest -x --assert=plain --continue-on-collection-errors
 1. **`test_time_multiplier` 与 `test_time_base`**：`mutmut 2.x` 仅在 CLI 参数取假值时才读取配置文件，而 CLI 默认 `--test-time-multiplier=2.0` 恒真，导致配置里的 `test_time_multiplier` 被静默忽略；`setup.cfg` 里的 `test_time_base` 还会被 `ConfigParser` 读作字符串并在运行时引发 `TypeError`。需要调高可疑阈值避免 CI 抖动误判时，请通过 CLI `--test-time-multiplier` / `--test-time-base` 或环境变量 `MUTMUT_TEST_TIME_MULTIPLIER` / `MUTMUT_TEST_TIME_BASE` 传给 `nightly-mutation-runner.sh` / workflow。
 2. **不存在的路径被静默丢弃**：`paths_to_mutate` 写错目录不会报错而是被 `split_paths` 静默忽略（仅全部失效时报错）；配好后须核对 `mutmut results` 覆盖到的文件。
 3. **改 `runner` 不会自动失效 `.mutmut-cache`**：缓存只哈希源码与测试文件，修改 `runner` 参数后须手动 `rm -f .mutmut-cache` 清缓存再重跑。
-4. **`from __future__ import annotations` 下的 `str | None` → `str & None`**：开启延迟求值注解后，`mutmut 2.x` 对类型注解中 `|` 的变异不会触发运行时类型求值错误，属于必然等价变异体，可用行尾 `# pragma: no mutate` 豁免。
+4. **`from __future__ import annotations` 下的 `str | None` → `str & None`**：延迟求值只在注解始终作为字符串处理时使两者不可区分；`typing.get_type_hints()`、Pydantic 等运行时解析会重新求值，并在 `str & None` 上抛出 `TypeError`。只有审查确认该注解不会被运行时解析后，才可用行尾 `# pragma: no mutate` 或 `.equivalent-mutants.json` 豁免；否则它是真实测试缺口。
 
 mutmut 没有内置分数阈值选项：门禁线用 §1.3 的基线文件加脚本比对实现。个别确认等价的代码行使用 mutmut 2.x 行级 pragma（2.x **没有** `# pragma: no mutate block` 块级写法）：
 
 ```python
 def render(row):
-    label: str | None = row.get("label")  # pragma: no mutate（from __future__ annotations 下 | -> & 等价）
+    label: str | None = row.get("label")  # pragma: no mutate 仅在确认无 get_type_hints 等运行时解析后使用
     return str(label or "")
 ```
 

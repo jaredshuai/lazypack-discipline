@@ -57,9 +57,9 @@ multi_language_priority: 0
 
 | TypeScript 路径 | Python 路径 | 最终行为 |
 |---|---|---|
-| 完全支持 | 完全支持 | 安装 Stryker + mutmut，分发 4 个脚本，提供 TS + Python 双语言触发面 |
-| 完全支持 | 未命中 | 仅安装 Stryker，分发 4 个脚本，提供 TS 触发面 |
-| 未命中 | 完全支持 | 仅安装 mutmut，分发 4 个脚本，提供 Python 触发面 |
+| 完全支持 | 完全支持 | 安装 Stryker + mutmut，分发 5 个脚本，提供 TS + Python 双语言触发面 |
+| 完全支持 | 未命中 | 仅安装 Stryker，分发 5 个脚本，提供 TS 触发面 |
+| 未命中 | 完全支持 | 仅安装 mutmut，分发 5 个脚本，提供 Python 触发面 |
 | 受限分支 | 未命中 | 跳过变异测试工具安装，**继续分发工具脚本**，提示手动配置 |
 | 未命中 | 未命中 | **退出本配方**；通用 setup 继续装配通用纪律文档 |
 
@@ -107,12 +107,12 @@ multi_language_priority: 0
 
 ### 3.3 Python 变异测试工具
 
-**固定工具**：mutmut 2.x（`pip install "mutmut<3"`）
+**固定工具**：mutmut >=2.5.1,<3（`pip install "mutmut>=2.5.1,<3"`；`result-ids` 与缓存校验需要此下限）
 
 **版本约束说明**：
 - mutmut 3.x 改用 `mutants/` 缓存目录，不再写 `.mutmut-cache`
 - 本配方的解析器、runner 脚本与 workflow 模板均按 2.x 口径读取 `.mutmut-cache`
-- 固定安装 2.x 确保工具链兼容性
+- 固定 >=2.5.1,<3，确保 `result-ids` 与共享缓存校验可用
 
 ### 3.4 mutmut 2.x 配置与运营必知注意事项
 
@@ -124,7 +124,7 @@ multi_language_priority: 0
 3. **`paths_to_mutate` 与 `runner` 必须单行**：`ConfigParser` 会保留多行续行值中的 `\n`，导致路径拆分异常或命令失效；多路径请写在同一行并用逗号分隔（如 `paths_to_mutate = src/domain/,src/services/`）。
 4. **不存在的路径会被静默丢弃**：mutmut 2.x 按路径存在性过滤 `paths_to_mutate`，写错目录名不会报错而是静默跳过。首次配置后须核对 `mutmut results` 或 `.mutmut-cache` 实际纳入的文件列表。
 5. **改 `runner` 不会自动失效 `.mutmut-cache`**：缓存仅校验源码与测试文件哈希；调整 `runner` 参数（例如补加 `--continue-on-collection-errors`）后须先执行 `rm -f .mutmut-cache` 再重跑。
-6. **`from __future__ import annotations` 下的 `str | None` → `str & None`**：mutmut 2.x 会把延迟求值注解中的 `|` 翻转为 `&`（统一报告归类 `ArithmeticOperator`），该变异必然等价；建议行尾加 `# pragma: no mutate` 或记入 `.equivalent-mutants.json`。
+6. **`from __future__ import annotations` 下的 `str | None` → `str & None`**：mutmut 2.x 会把延迟求值注解中的 `|` 翻转为 `&`（统一报告归类 `ArithmeticOperator`）。只有确认代码不通过 `typing.get_type_hints()`、Pydantic 等在运行时解析该注解时才可能等价；运行时解析会对 `str & None` 抛出 `TypeError`，此时必须补测试，不得用 pragma 或 `.equivalent-mutants.json` 豁免。
 
 ---
 
@@ -132,20 +132,21 @@ multi_language_priority: 0
 
 ### 4.1 核心工具脚本清单
 
-本配方分发 **4 个核心工具脚本**（作为完整工具链统一分发）：
+本配方分发 **5 个核心工具脚本**（作为完整工具链统一分发）：
 
 | 脚本文件 | 语言 | 用途 | 版本标记位置 |
 |---|---|---|---|
 | `mutation-baseline.mjs` | JavaScript | 基线管理（init / check / update），支持 TS + Python | 文件头部 `@version 1.1.0` |
 | `parse-stryker-report.mjs` | JavaScript | Stryker JSON 报告解析器，输出统一报告格式 | 文件头部 `@version 1.1.0` |
 | `parse_mutmut_report.py` | Python | mutmut 缓存解析器，输出统一报告格式（含可选 `nativeId`） | docstring `@version 1.1.0` |
+| `mutmut_nightly.py` | Python | runner/workflow 共享的 mutmut 版本、参数、缓存范围/完成校验与结果导出 | docstring `@version 1.1.0` |
 | `create-mutation-issues.mjs` | JavaScript | GitHub issue 创建工具（按文件分组、行区间聚类、自定义标签、自动豁免与阈值） | 文件头部 `@version 1.1.0` |
 
-**版本策略**：4 个脚本共享统一版本号（`1.1.0`），避免组合兼容性问题。
+**版本策略**：5 个脚本共享统一版本号（`1.1.0`），避免组合兼容性问题。
 
 ### 4.2 分发触发时机与机制
 
-**触发时机**：用户首次选择"启用变异测试"时立即复制全部 4 个脚本
+**触发时机**：用户首次选择"启用变异测试"时立即复制全部 5 个脚本
 
 **存放位置**：目标项目的 `scripts/` 根目录（与其他项目脚本平级）
 
@@ -153,6 +154,7 @@ multi_language_priority: 0
 - 直接文件复制，保留原始内容和注释
 - **不添加 lazypack 托管标记**（这些是独立工具，不是托管配置）
 - 已有脚本处理：跳过复制，保留现有文件（遵循 V08=FINGERPRINT 保护原则）
+- **消费者协同升级**：1.0 版 `create-mutation-issues.mjs` 不允许可选 `nativeId`；带该字段的 v1.2 报告必须配 >=1.1.0 消费者。解析器发现同目录旧消费者时会拒绝输出，setup 不得把“保留旧文件”解释成允许新旧混跑
 
 ### 4.3 版本检测与提取
 
@@ -164,7 +166,7 @@ multi_language_priority: 0
 - 高效无副作用（不执行脚本）
 
 **版本比对逻辑**：
-- 4 个脚本必须版本号一致（统一版本策略）
+- 5 个脚本必须版本号一致（统一版本策略）
 - 若版本不一致，报告版本不一致并列出每个脚本的具体版本号
 - 仅信息性提示，不阻塞，继续其他 setup 流程
 
@@ -174,45 +176,46 @@ multi_language_priority: 0
 ```
 用户选择"启用变异测试" 
 → 探测 scripts/ 目录
-→ 不存在 4 个脚本：从 lazypack-discipline 复制全部 4 个脚本到目标项目 scripts/
-→ 提示：✓ 已安装变异测试工具脚本 (v1.0.0)
+→ 不存在 5 个脚本：从 lazypack-discipline 复制全部 5 个脚本到目标项目 scripts/
+→ 提示：✓ 已安装变异测试工具脚本 (v1.1.0)
 → 继续其他 setup 流程（触发面接线等）
 ```
 
 **重跑（已有脚本，版本一致）**：
 ```
 用户选择"启用变异测试"
-→ 探测到 scripts/ 下已有 4 个脚本
-→ 提取版本号：全部为 1.0.0
-→ 源仓库版本：1.0.0
+→ 探测到 scripts/ 下已有 5 个脚本
+→ 提取版本号：全部为 1.1.0
+→ 源仓库版本：1.1.0
 → 版本一致，无提示
 → 继续其他 setup 流程
 ```
 
-**重跑（已有脚本，版本低于源）**：
+**重跑（历史存量示例：已有脚本 1.0.0，低于当前源 1.1.0）**：
 ```
 用户选择"启用变异测试"
-→ 探测到 scripts/ 下已有 4 个脚本
+→ 探测到 scripts/ 下已有 5 个脚本
 → 提取版本号：全部为 1.0.0
 → 源仓库版本：1.1.0
 → 提示：
   ℹ️ 变异测试工具有新版本可用：1.0.0 → 1.1.0
-     要升级：删除 scripts/ 下的这 4 个脚本后重跑 setup
+     要升级：删除 scripts/ 下的这 5 个脚本后重跑 setup
 → 继续其他 setup 流程
 ```
 
 **重跑（版本不一致）**：
 ```
 用户选择"启用变异测试"
-→ 探测到 scripts/ 下已有 4 个脚本
+→ 探测到 scripts/ 下已有 5 个脚本
 → 提取版本号并发现不一致：
   ⚠️ 变异测试工具脚本版本不一致：
      scripts/mutation-baseline.mjs: 1.0.0
      scripts/parse-stryker-report.mjs: 1.0.0
      scripts/parse_mutmut_report.py: 1.1.0  ← 版本不匹配
+     scripts/mutmut_nightly.py: 1.1.0  ← 版本不匹配
      scripts/create-mutation-issues.mjs: 1.0.0
   
-  建议：删除 scripts/ 下的这 4 个脚本后重跑 setup，或手动统一版本。
+  建议：删除 scripts/ 下的这 5 个脚本后重跑 setup，或手动统一版本。
 → 继续其他 setup 流程
 ```
 
@@ -220,7 +223,7 @@ multi_language_priority: 0
 ```
 用户选择"启用变异测试"
 → 探测到 scripts/ 下仅有 2 个脚本
-→ 补全缺失的 2 个脚本
+→ 补全缺失的 3 个脚本
 → 检测已有 2 个脚本的版本并提示（如果有差异）
 → 继续其他 setup 流程
 ```
@@ -228,9 +231,9 @@ multi_language_priority: 0
 ### 4.5 升级路径
 
 用户想升级工具脚本时：
-1. 手动删除 `scripts/` 下的 4 个脚本（mutation-baseline.mjs, parse-stryker-report.mjs, parse_mutmut_report.py, create-mutation-issues.mjs）
+1. 手动删除 `scripts/` 下的 5 个脚本（mutation-baseline.mjs, parse-stryker-report.mjs, parse_mutmut_report.py, mutmut_nightly.py, create-mutation-issues.mjs）
 2. 重跑 `/lazypack-setup`，选择"启用变异测试"
-3. Setup 会自动复制最新版本的 4 个脚本
+3. Setup 会自动复制最新版本的 5 个脚本
 
 或：
 - 手动从 lazypack-discipline 复制单个/全部脚本到目标项目 `scripts/`
@@ -275,7 +278,7 @@ npx stryker --version
 
 ```bash
 # 固定安装 2.x（3.x 不兼容本工具链）
-pip install "mutmut<3"
+pip install "mutmut>=2.5.1,<3"
 ```
 
 **可调用核验**：
@@ -358,6 +361,7 @@ mutmut version
 
 **源模板位置**：
 - `assets/mutation/scripts/nightly-mutation-runner.sh`
+- `assets/mutation/scripts/mutmut_nightly.py`
 - `assets/mutation/config/crontab.example`
 - `assets/mutation/config/mutation-testing.service`
 - `assets/mutation/config/mutation-testing.timer`
@@ -477,7 +481,9 @@ mutmut version
 **Python (mutmut)**：
 - `.mutmut-cache` - mutmut 2.x 缓存数据库（3.x 为 `mutants/`）
 - `.mutmut-show-all.txt` - `mutmut show all` 输出捕获（解析器输入；解析出的统一报告保留可选 `nativeId`，可直接传给 `mutmut show <id>` / `mutmut apply <id>`）
-- `mutmut-results-export.json` - 由 `mutmut result-ids` 导出的基线统计输入（workflow 与 runner 每次运行前先清理旧文件再重生成）
+- `mutmut-results-export.json` - 由共享 `mutmut_nightly.py` 导出的基线统计输入（每次运行先清理旧文件再原子重生成）
+- `.mutmut-run-output.txt` - 本轮运行输出与完成信号；导出前用于阻止陈旧缓存
+- `.mutation-nightly.lock/` - 本地 runner 的项目级互斥锁，仅在运行期间持有；异常残留须确认无运行实例后手动删除
 
 **变异测试队列**：
 - `.mutation-queue/` - issue 创建工具输出的任务队列目录
@@ -558,7 +564,7 @@ mutmut version
 ### 10.2 清理范围
 
 **工具脚本**：
-- **不自动删除** `scripts/` 下的 4 个工具脚本
+- **不自动删除** `scripts/` 下的 5 个工具脚本
 - 理由：脚本是独立工具，不是托管配置，用户可能有手动修改或依赖
 - 若用户需要删除，手动执行
 

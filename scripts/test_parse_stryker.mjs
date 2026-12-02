@@ -280,7 +280,7 @@ function caseValidReport(base) {
 }
 
 /**
- * 输出 JSON 严格贴合契约 v1.1：顶层恰好四字段，mutant 恰好八字段（§6 手写断言）。
+ * 输出 JSON 严格贴合契约 v1.2：顶层恰好四字段，mutant 恰好八字段（§6 手写断言）。
  */
 function caseSchemaStrictShape(base) {
   const dir = makeCaseDir(base, 'schema-shape');

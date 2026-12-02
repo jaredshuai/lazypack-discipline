@@ -71,7 +71,7 @@
 | 字段 | 类型 | 必填 | 约束 | 说明 |
 | --- | --- | --- | --- | --- |
 | `id` | string | 是 | `<tool>-<原生id或序号>`；报告内唯一 | 变异体标识。**只保证单次报告内唯一，不跨运行稳定**，禁止用作跨运行关联键（§3.1、§8） |
-| `nativeId` | string | 否 | 非空无空白字符串（`\S+`） | 1.2 新增可选字段：保留工具原生变异体编号（如 mutmut `.mutmut-cache` 主键 ID 或 `Mutation <n>`），便于补测 Agent 直接运行 `mutmut show <nativeId>` / `mutmut apply <nativeId>`；无可靠来源时省略 |
+| `nativeId` | string | 否 | 非空无空白字符串（`\S+`） | 1.2 新增可选字段：保留工具原生变异体编号（如 mutmut `.mutmut-cache` 主键 ID 或 `Mutation <n>`）；无可靠来源时省略。仅数字 mutmut ID 可配 `show`/`apply` 提示，且 replay 必须持有同一缓存与源码修订 |
 | `file` | string | 是 | 项目根相对 POSIX 路径 | 变异体所在源文件，规则见 §3.2 |
 | `line` | integer | 是 | ≥ 1 | 变异体所在行，1-based（§3.3） |
 | `column` | integer | 是 | ≥ 1 | `original` 首字符所在列，1-based（§3.3） |
@@ -90,7 +90,7 @@
 ### 3.1 id
 
 - Stryker：`stryker-<Stryker 原生 mutant id>`。原生 id 无论数字还是字符串，统一转为字符串。
-- mutmut：`mutmut-<序号>`。序号是解析器对本次存活变异体按 §3.5 排序后从 1 起数的序号（维持向后兼容）。当输入源携带原生编号（`.mutmut-cache` 主键 `id`、`mutmut show all` 的 `# mutant <id>`、`mutmut results` 的 `Mutation <n>` 或导出对象的 `nativeId`/`id`）时，额外写入可选字段 `nativeId`（字符串），以便下游直接调用 `mutmut show <nativeId>` / `mutmut apply <nativeId>`。
+- mutmut：`mutmut-<序号>`。序号是解析器对本次存活变异体按 §3.5 排序后从 1 起数的序号（维持向后兼容）。当输入源携带原生编号（`.mutmut-cache` 主键 `id`、`mutmut show all` 的 `# mutant <id>`、`mutmut results` 的 `Mutation <n>` 或导出对象的 `nativeId`/`id`）时，额外写入可选字段 `nativeId`（字符串）。只有数字 ID 才附带 `mutmut show` / `mutmut apply` 命令提示；非数字 opaque ID 仅展示，不冒充 mutmut 缓存主键。
 - 格式约束：`<tool>-` 前缀加非空白字符（schema 用 `^(stryker|mutmut)-\S+$` 限制）。`id` 前缀必须与 `tool` 字段一致（`"stryker"` 配 `stryker-`，`"mutmut"` 配 `mutmut-`）；这是跨字段约束，schema 只限词形，一致性由解析器测试保证。
 - **稳定性警告**：id 不保证跨运行相同（Stryker 的 id 随变异体集合变化，mutmut 的序号随结果集变化）。跨运行关联必须用 §8 的语义键，禁止用 id。
 
@@ -452,7 +452,7 @@ mutmut 没有公开稳定的机器可读变异类型标签，解析器按 `mutmu
 - **门槛检查**：统一报告只含存活变异体、不含 killed/total 计数，1.0 **不能**直接算出变异分数（需要 killed/total）；1.1 新增的顶层 `score` 是解析器写出的展示性字段（§1），消费者不得依赖它做门槛判断。baseline 工具 `mutation-baseline.mjs` 的分数数据源为原始工具报告；本文档不预留 killed/total 统计字段。
 - **分数字段（1.1）**：顶层 `score` 仅供人读与日志展示，旧消费者可安全忽略，1.0 报告不含此字段；其口径与兜底规则见 §1 表。
 - **issue 创建**：按 `file` 精确分组（大小写敏感），每组生成一个人读 issue 与一个机读 JSON（`.mutation-queue/` 下）。机读 JSON 可复用 mutant 对象的字段子集；issue 与 queue 文件的具体格式由 `create-mutation-issues.mjs` 的施工票定义，不在本契约内。
-- **补测 agent**：读 issue 附带的 JSON（含 `file`、`line`、`mutationType`、`original`、`mutated` 及可选 `nativeId`）即可生成针对性测试，无需读统一报告全文；携带 `nativeId` 时可直接执行 `mutmut show <nativeId>` / `mutmut apply <nativeId>` 复现。
+- **补测 agent**：读 issue 附带的 JSON（含 `file`、`line`、`mutationType`、`original`、`mutated` 及可选 `nativeId`）即可生成针对性测试，无需读统一报告全文。数字 `nativeId` 是某一份 mutmut SQLite 缓存的主键，不是可移植标识：只有在同一源码修订且持有产生报告的 `.mutmut-cache` 时才能用 `mutmut show <nativeId>` / `mutmut apply <nativeId>` replay；CI 必须随报告上传该隐藏缓存，agent 在 apply 前必须核对 show diff。非数字 ID 只作展示。
 
 ## 9. 演进规则
 
@@ -460,6 +460,7 @@ mutmut 没有公开稳定的机器可读变异类型标签，解析器按 `mutmu
 2. 禁止重命名既有字段或改变其类型；需要不兼容变更时引入顶层版本字段、升大版本，并在本文档保留迁移说明。
 3. 新增来源工具（如 Stryker4s）：新增 `tool` 枚举值，并在 §3、§4、§5 各补一张归一化映射表，升 minor 版本。
 4. 本文档是格式的唯一权威；解析器、测试与示例与本文冲突时，改实现与示例，不改契约语义——语义变更走本节流程。
+5. **nativeId 消费者协同升级**：契约所称“旧消费者可忽略”要求其实现确实允许可选字段；1.0 版 `create-mutation-issues.mjs` 的八字段白名单不满足这一点。带 `nativeId` 的报告必须与 >=1.1.0 的建单消费者配套，解析器在同目录发现旧消费者时拒绝输出并提示升级；setup 保留旧脚本不等于允许新解析器与其混跑。
 
 ## 参考
 

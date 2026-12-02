@@ -15,7 +15,7 @@ dependencies = []
 # （见 skills/lazypack-setup/assets/mutation/workflows/nightly-mutation-py.yml 头注）。
 dev = [
   "pytest>=7.0,<9",
-  "mutmut>=2.4,<3",
+  "mutmut>=2.5.1,<3",
 ]
 
 [tool.setuptools]

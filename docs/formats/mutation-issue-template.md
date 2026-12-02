@@ -22,6 +22,12 @@
 
 `src/services/cart.ts` 在 2026-10-05T18:30:00Z 的夜跑中有 1 个存活变异体（工具：stryker）。以下清单与机读数据一致，处理方法见文末指引。
 
+行区间聚类（共 1 条，合并为 1 个区间）：
+
+| 区间 | 条数 | 变异类型 | ID / 原生 ID |
+| --- | --- | --- | --- |
+| L23 | 1 | `StringLiteral` | `stryker-63` |
+
 ### stryker-63：line 23
 
 - column：12
@@ -61,7 +67,7 @@ mutated：
 - 标题恒为 `[Mutation] {file} - N survivors` 形状（§2），它同时是去重键（§7）。
 - body 三个二级小节固定出现、顺序固定：存活变异体清单（含行区间轻量聚类概览）、机读数据链接、补测指引（§3）。
 - 每个变异体小节逐字段呈现统一报告的 mutant 对象（携带 `nativeId` 时一并呈现），与队列文件逐字段一致（§3.2、§4.4）。
-- 标签默认 `mutation` + `nightly`，支持 `--labels`/`--label` 与 `MUTATION_ISSUE_LABELS` 配置并始终保留 `mutation`（§5）；默认不指派 assignee（§6）。
+- 标签默认 `mutation` + `nightly`，支持 `--labels`/`--label` 与 `MUTATION_ISSUE_LABELS` 配置并始终保留 `mutation` + `nightly`（§5）；默认不指派 assignee（§6）。
 
 生产者与消费者：
 
@@ -75,6 +81,7 @@ mutated：
 ## 1. 分组与生成范围
 
 - **输入**：豁免过滤后的统一变异体报告，并按可选最小可行动存活体阈值（`--min-survivors` / `MUTATION_MIN_SURVIVORS`，默认 `1`）过滤低噪文件组。被豁免的变异体或低于阈值的文件组不得出现在任何 issue 或队列文件中；若调用方未传 `--exemptions` 且当前目录存在 `.equivalent-mutants.json`（未传 `--no-exemptions`），脚本自动加载并校验它（[equivalent-mutants.md §9](equivalent-mutants.md)）。
+- **过滤后的旧产物失效**：本轮报告中仍有存活者、但因豁免或阈值而未进入计划的文件，其既有 `.mutation-queue/{file}.json` 与 `.body.md` 必须在声明该组缺席前删除，包括所有组都被过滤的情况；不得借此删除本轮报告未涉及或无关的队列条目。
 - **分组键**：mutant 的 `file` 字段，字节级精确相等（项目根相对 POSIX 路径，保留大小写与子目录，同[统一格式文档 §3.2](unified-mutation-report.md)）。不做路径归一，不做目录折叠，不做大小写折叠。
 - **每组产出**：恰好一个 issue（§2、§3）加恰好一个队列文件（§4）。
 - **空输入**：报告 `mutants` 为空数组，或全部被豁免剔除时，不创建任何 issue、不写任何队列文件，脚本按成功处理（空输入是合法状态，同[统一格式文档 §1](unified-mutation-report.md)）。
@@ -111,7 +118,7 @@ mutated：
 
 ### {id}：line {line}
 
-[- nativeId：`{nativeId}`（`mutmut show {nativeId}` / `mutmut apply {nativeId}`）]
+[- nativeId：`{nativeId}`（仅数字 ID 附 `mutmut show {nativeId}` / `mutmut apply {nativeId}`）]
 - column：{column}
 - mutationType：`{mutationType}`
 - status：`{status}`
@@ -154,7 +161,7 @@ mutated：
 | `{id}` / `{nativeId}` / `{line}` / `{column}` / `{mutationType}` / `{status}` / `{original}` / `{mutated}` | mutant 同名字段 | 原样代入；`nativeId` 存在时补充呈现；`mutationType`、`status` 以反引号包裹 |
 | `{queuePath}` | §4.1 命名规则 | 即 `.mutation-queue/{file}.json` |
 
-所有占位符一律**原样代入**：脚本不得改写、截断、省略或重新计算任何字段值。`original` / `mutated` 尤其禁止截断——代码块里的片段就是数据本体，人靠它读 diff，agent 靠它与队列文件对齐。
+常规 body 的占位符一律**原样代入**：脚本不得改写、截断、省略或重新计算任何字段值；唯一展示层例外是表格 code span 中的 `|` 写成 `\|`、反引号串改用更长围栏，队列值保持不变。`original` / `mutated` 尤其禁止截断——代码块里的片段就是数据本体，人靠它读 diff，agent 靠它与队列文件对齐。超长组的唯一降级路径见 §3.3。
 
 ### 3.3 渲染规则
 
@@ -162,6 +169,7 @@ mutated：
 - `original` / `mutated` 放入围栏代码块，info string 固定为 `text`。围栏长度规则：默认三个反引号；若片段内任何一行含连续三个及以上的反引号，改用比片段内最长反引号串更长的围栏（CommonMark 规则），保证片段逐字节呈现。
 - 多行片段按真实换行渲染在代码块内，不折叠空白。
 - 除骨架固定文案外不添加任何小节。仓库想补充上下文（关联 PR、排查笔记），用 issue 评论，不改动 body 模板。
+- **65,536 字符预算**：完整 body 超过 GitHub 上限时，生产者在任何远端调用前改出紧凑版：保留三个二级小节、固定指引和能放入预算的聚类表行，省略逐变异体 original/mutated 明细，并明确完整 ID/nativeId/片段均在队列中；队列仍完整原样写出。若连紧凑骨架也超限则报错，不调用 GitHub。
 
 ### 3.4 补测指引固定文案
 
@@ -256,7 +264,7 @@ issue body 清单与队列文件 `mutants` 必须来自同一分组、同序、�
 | `mutation` | 是 | `B60205` | 夜跑变异测试：存活变异体补测 | 本闭环所有 issue 的唯一类别标签；去重检索（§7）与人工过滤都按它进行 |
 | `nightly` | 是 | `1D76DB` | 由夜跑自动补强闭环创建 | 标记来源是自动化夜跑，与人工创建的 issue 区分 |
 
-- 每个创建的 issue 默认带 `mutation` + `nightly` 两个标签；支持通过 CLI `--labels` / `--label` 或环境变量 `MUTATION_ISSUE_LABELS` 自定义或追加路由标签（如 `route:*`），但脚本始终自动保留 `mutation` 以保证 §7 去重锚点有效。
+- 每个创建的 issue 都带 `mutation` + `nightly` 两个必选标签；支持通过 CLI `--labels` / `--label` 或环境变量 `MUTATION_ISSUE_LABELS` 配置额外自定义/路由标签（如 `route:*`）。脚本始终自动保留 `mutation` 以保证 §7 去重锚点有效，并保留 `nightly` 以维持按夜跑来源过滤的既有消费者。
 - **创建前确保标签存在**：脚本先读 `gh label list --limit 1000`，缺哪个用 `gh label create` 补哪个（幂等，可安全重跑）。颜色与描述是建议值（自定义标签采用默认色与说明）；同名标签已存在时不改动它。
 - 不引入工具标签（`stryker` / `mutmut`）：工具信息在 body 与队列文件里，标签集合保持最小，去重检索的结果才干净。想按工具过滤的仓库用 body 检索即可。
 
@@ -288,6 +296,13 @@ issue body 清单与队列文件 `mutants` 必须来自同一分组、同序、�
 ## 存活变异体
 
 `src/domain/pricing.ts` 在 2026-10-05T18:30:00Z 的夜跑中有 2 个存活变异体（工具：stryker）。以下清单与机读数据一致，处理方法见文末指引。
+
+行区间聚类（共 2 条，合并为 2 个区间）：
+
+| 区间 | 条数 | 变异类型 | ID / 原生 ID |
+| --- | --- | --- | --- |
+| L8 | 1 | `ConditionalExpression` | `stryker-42` |
+| L15 | 1 | `ArithmeticOperator` | `stryker-57` |
 
 ### stryker-42：line 8
 
@@ -342,7 +357,7 @@ fee -= 300
 
 ## 9. 演进规则
 
-1. 契约版本记录在本文档头部与队列文件 `version` 字段。**1.0 期间只允许向后兼容的增量**：body 新增可忽略的展示细节、队列文件新增可被旧消费者忽略的字段，升 minor（如 1.1）并同步本文档。改变标题形状（§2）、增删或重排 body 小节、改动固定文案（§3.4）、改变标签语义或队列文件命名规则（§4.1），都是不兼容变更，升大版本（如 2.0）并在本文档保留迁移说明。
+1. **文档/body 契约版本**记录在本文档头部，当前为 1.1；**队列协议版本**独立记录在队列文件 `version` 字段，当前为 1.0，两者不要求同号。body 新增可忽略的展示细节时文档/body 契约升 minor（如 1.1），队列协议可保持 1.0；队列协议自身的兼容演进才修改 §4.3 枚举与消费者。改变标题形状（§2）、增删或重排 body 小节、改动固定文案（§3.4）、改变标签语义或队列文件命名规则（§4.1），都是不兼容变更，对应契约升大版本并在本文档保留迁移说明。
 2. §2 标题与 §4.1 队列路径的字符串形状是机器匹配面：任何字符级改动（含空格、连字符、冒号）都视为不兼容变更。
 3. 本文档是格式的唯一权威；创建脚本、测试与示例与本文冲突时，改实现与示例，不改契约语义——语义变更走本节流程。
 

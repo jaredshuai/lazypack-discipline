@@ -9,6 +9,7 @@
 **配套工具**（随 setup 包分发，源在 `skills/lazypack-setup/assets/mutation/scripts/`，复制到目标仓 `scripts/`）：
 - `parse-stryker-report.mjs` - Stryker JSON 报告解析器
 - `parse_mutmut_report.py` - mutmut 报告解析器
+- `mutmut_nightly.py` - 本地/CI 共享的运行、缓存校验与结果导出辅助器
 - `mutation-baseline.mjs` - 基线管理工具（init/check/update）
 - `create-mutation-issues.mjs` - GitHub issue 创建工具
 
@@ -16,7 +17,7 @@
 - `workflows/nightly-mutation-ts.yml` - TypeScript/JavaScript 项目 GitHub Actions 工作流
 - `workflows/nightly-mutation-py.yml` - Python 项目 GitHub Actions 工作流
 - `scripts/nightly-mutation-runner.sh` - 本地 cron / systemd 运行器脚本（CLI 旗标配置）
-- `config/crontab.example` - crontab 示例（含 PATH 补齐、py 错峰与 flock 防重叠说明）
+- `config/crontab.example` - crontab 示例（含 PATH 补齐、py 错峰与 runner 内置锁说明）
 - `config/mutation-testing.service` / `config/mutation-testing.timer` - Linux systemd **user 级**定时器配置（无需 root）
 
 VS Code 任务模板不在 setup 包内：它是本仓根目录的 [`.vscode/tasks.json`](../../.vscode/tasks.json)（触发面调研见 `docs/research/vscode-scheduled-tasks.md`）。
@@ -59,7 +60,7 @@ VS Code 任务模板不在 setup 包内：它是本仓根目录的 [`.vscode/tas
 在开始部署前，确保（工具链以下列版本验证）：
 
 1. **运行时**：Node.js ≥ 24（验证环境 v24.19.0；解析器、基线与 issue 创建工具均为 Node 程序）；Python ≥ 3.8（验证环境 3.14.0；mutmut 解析器要求）
-2. **变异测试工具**：StrykerJS（`reporters` 必须含 `"json"`）；mutmut 2.x（安装固定 `pip install "mutmut<3"`——3.x 不再写本链路读取的 `.mutmut-cache`；用 `mutmut version` 核验可用性）
+2. **变异测试工具**：StrykerJS（`reporters` 必须含 `"json"`）；mutmut 2.x（安装固定 `pip install "mutmut>=2.5.1,<3"`——3.x 不再写本链路读取的 `.mutmut-cache`；用 `mutmut version` 核验可用性）
 3. **GitHub CLI**：gh ≥ 2.87（验证环境 2.87.3），已 `gh auth login` 或提供 `GH_TOKEN`
 4. **已完成首次变异测试基线冻结**（见 [mutation-testing.md §1](mutation-testing.md#1-门槛冻结策略threshold-freezing-strategy)）
 5. **已识别并豁免等价变异体**（见 [mutation-testing.md §2](mutation-testing.md#2-等价变异豁免流程equivalent-mutant-exemption-process)）
@@ -147,58 +148,30 @@ cp skills/lazypack-setup/assets/mutation/workflows/nightly-mutation-py.yml \
   with:
     python-version: '3.12'
 
-# 安装依赖并固定 mutmut 2.x（3.x 不再写模板链路读取的 .mutmut-cache）
+# 安装依赖并固定 mutmut >=2.5.1,<3（3.x 不再写模板链路读取的 .mutmut-cache）
 - name: Install dependencies
   run: |
     pip install -r requirements.txt
-    pip install "mutmut<3"
+    pip install "mutmut>=2.5.1,<3"
 
-# 运行变异测试。运行前先清理残留产物；如配置了仓库变量
-# MUTMUT_TEST_TIME_MULTIPLIER / MUTMUT_TEST_TIME_BASE 则经 CLI 传参。
-# mutmut 在存在存活/可疑变异体时以非零码退出，模板用 continue-on-error
-# 容忍该退出码；致命错误由下一步导出裁决（缓存缺失或导出失败时 workflow
-# 直接失败，不会静默放过）
+# 共享辅助器负责清理残留、组装超时参数、分类退出码并校验缓存完成状态与范围。
+# 只有合法存活/超时/可疑结果才归一为本步成功；致命或残缺运行会立即失败。
 - name: Run mutation tests (mutmut)
-  continue-on-error: true
   env:
     MUTMUT_TEST_TIME_MULTIPLIER: ${{ vars.MUTMUT_TEST_TIME_MULTIPLIER }}
     MUTMUT_TEST_TIME_BASE: ${{ vars.MUTMUT_TEST_TIME_BASE }}
-  run: |
-    rm -f mutmut-results-export.json .mutmut-show-all.txt unified-mutation-report.json .mutmut-run-output.txt
-    mutmut_args=()
-    if [ -n "${MUTMUT_TEST_TIME_MULTIPLIER:-}" ]; then
-      mutmut_args+=(--test-time-multiplier "${MUTMUT_TEST_TIME_MULTIPLIER}")
-    fi
-    if [ -n "${MUTMUT_TEST_TIME_BASE:-}" ]; then
-      mutmut_args+=(--test-time-base "${MUTMUT_TEST_TIME_BASE}")
-    fi
-    mutmut run ${mutmut_args[@]+"${mutmut_args[@]}"}
+  run: python scripts/mutmut_nightly.py run
 ```
 
 > **mutmut 2.x 配置提醒**：`setup.cfg [mutmut]` 的 `runner` 必加 `--continue-on-collection-errors`（且 `paths_to_mutate` / `runner` 必须单行）；请勿依赖配置文件写 `test_time_multiplier` 或 `test_time_base`，改用上述仓库变量经 CLI 传入（详见 [mutation-testing.md §3.6](mutation-testing.md#36-mutmut-2x-配置示例python)）。
 
-3. **导出基线输入并解析统一报告**（在 workflow 内联组装，仓库不提供独立的导出脚本）：
+3. **导出基线输入并解析统一报告**（runner 与 workflow 共用 `mutmut_nightly.py`，不维护第二份内联导出逻辑）：
 
-mutmut 2.x 没有一键导出 JSON 的子命令（`results` 是人读文本、`junitxml` 是 XML），而基线工具不读 `.mutmut-cache`。模板用官方 `mutmut result-ids <status>` 子命令按六类状态取变异体 ID，组装出基线工具约定的 `mutmut-results-export.json`；diff 片段则用 `mutmut show all` 捕获后交给解析器：
+mutmut 2.x 没有一键导出 JSON 的子命令（`results` 是人读文本、`junitxml` 是 XML），而基线工具不读 `.mutmut-cache`。共享辅助器用官方 `mutmut result-ids <status>` 按同一常量表取六类 ID，保留真实失败退出码并原子写出 `mutmut-results-export.json`；导出前再次核对本轮运行输出与缓存范围。diff 片段则用 `mutmut show all` 捕获后交给解析器：
 
 ```bash
-# 六类状态 → mutmut-results-export.json（基线步骤输入；完整脚本见模板步骤 6）
-python - <<'PY'
-import json
-import subprocess
-import sys
-
-statuses = ("killed", "timeout", "survived", "suspicious", "skipped", "untested")
-export = {}
-for status in statuses:
-    proc = subprocess.run(["mutmut", "result-ids", status], capture_output=True, text=True)
-    if proc.returncode != 0:
-        sys.exit(f"mutmut result-ids {status} failed: {proc.stderr.strip()}")
-    export[status] = proc.stdout.split()
-with open("mutmut-results-export.json", "w", encoding="utf-8") as f:
-    json.dump(export, f, indent=2)
-    f.write("\n")
-PY
+# 六类状态 → mutmut-results-export.json（基线步骤输入）
+python scripts/mutmut_nightly.py export
 
 # 捕获 diff 并把 .mutmut-cache 解析为统一报告（issue 创建输入）
 mutmut show all > .mutmut-show-all.txt
@@ -245,9 +218,10 @@ cp skills/lazypack-setup/assets/mutation/scripts/nightly-mutation-runner.sh your
 chmod +x your-project/scripts/nightly-mutation-runner.sh
 
 # 工具脚本一并复制到目标项目 scripts/（runner 逐步调用它们）：
-# TypeScript：parse-stryker-report.mjs；Python：parse_mutmut_report.py
+# TypeScript：parse-stryker-report.mjs；Python：parse_mutmut_report.py、mutmut_nightly.py
 # 两种语言共用：mutation-baseline.mjs、create-mutation-issues.mjs
 cp skills/lazypack-setup/assets/mutation/scripts/parse-stryker-report.mjs skills/lazypack-setup/assets/mutation/scripts/parse_mutmut_report.py \
+   skills/lazypack-setup/assets/mutation/scripts/mutmut_nightly.py \
    skills/lazypack-setup/assets/mutation/scripts/mutation-baseline.mjs skills/lazypack-setup/assets/mutation/scripts/create-mutation-issues.mjs \
    your-project/scripts/
 ```
@@ -280,7 +254,7 @@ your-project/scripts/nightly-mutation-runner.sh \
 | `--min-survivors N` | 文件组最小存活阈值（覆盖 `MUTATION_MIN_SURVIVORS`，默认 1） |
 | `-h, --help` | 显示帮助并退出 |
 
-3. **Python 链路行为说明**：`--lang py` 运行前会先清理陈旧的 `mutmut-results-export.json` / `.mutmut-show-all.txt` / `unified-mutation-report.json`，运行 `mutmut run` 后校验 `.mutmut-cache`（合法全缓存命中重跑不重写 mtime 时，联合核对 SQLite 表结构与 `"2. Checking mutants"` 完成信号后放行），并经 `mutmut result-ids` 自动导出 `mutmut-results-export.json` 完成基线 init/check，不再跳过基线比对或拿旧残留比对。
+3. **Python 链路行为说明**：`--lang py` 经 `mutmut_nightly.py run` 清理陈旧产物、检查 mutmut >=2.5.1,<3 并组装超时参数。运行后同时校验 SQLite 结构、`"2. Checking mutants"` 完成信号及缓存源码是否仍属于当前 `paths_to_mutate` / `paths_to_exclude`；范围缩窄或源码删除会使旧缓存失效并重跑，合法全缓存命中仍可直接复用。随后由同一辅助器导出基线输入，任何真实失败都会阻止解析后的 baseline/issue 步骤。runner 在全部语言运行期间持有项目根 `.mutation-nightly.lock`，防止手动与定时实例互相清理固定报告；异常残留锁须确认无运行实例后手动删除。
 
 4. **测试运行**：
 
@@ -292,7 +266,7 @@ cd your-project
 
 成功时退出码为 0；基线检查失败时退出码 2（门槛失败），其余失败沿用失败工具的退出码。
 
-4. **配置 crontab**（Linux/macOS）：
+5. **配置 crontab**（Linux/macOS）：
 
 ```bash
 # 编辑 crontab
@@ -302,9 +276,9 @@ crontab -e
 0 2 * * * /path/to/your/project/scripts/nightly-mutation-runner.sh --lang ts --project-dir /path/to/your/project >/dev/null 2>&1
 ```
 
-注意 cron 的三个常见坑：PATH 很短（node/npx/mutmut/gh 装在 nvm、homebrew、`~/.local` 等位置时必须在 crontab 顶部补 `PATH=`）；cron 不加载 `.bashrc`/`.profile`，环境靠显式声明；时间按本机时区解释（GitHub Actions 的 cron 按 UTC）。完整示例（含 py 03:30 错峰与 flock 防重叠）见 `skills/lazypack-setup/assets/mutation/config/crontab.example`。
+注意 cron 的三个常见坑：PATH 很短（node/npx/mutmut/gh 装在 nvm、homebrew、`~/.local` 等位置时必须在 crontab 顶部补 `PATH=`）；cron 不加载 `.bashrc`/`.profile`，环境靠显式声明；时间按本机时区解释（GitHub Actions 的 cron 按 UTC）。完整示例（含 py 03:30 错峰与 runner 内置锁说明）见 `skills/lazypack-setup/assets/mutation/config/crontab.example`。
 
-5. **配置 Windows Task Scheduler**：
+6. **配置 Windows Task Scheduler**：
 
 - 打开任务计划程序
 - 创建基本任务 → 名称："Nightly Mutation Testing"
@@ -569,7 +543,7 @@ node scripts/create-mutation-issues.mjs \
 - `--output <path>` 写的是本次运行的**清单 JSON**（issue 列表 + 元数据 + summary，含 `exempted`、`belowThresholdGroups`/`belowThresholdMutants` 计数与 `staleExemptionIds` 陈旧豁免提示），例如 `--output manifest.json`，不是队列目录；
 - 被豁免的变异体不会出现在 `.mutation-queue/*.json` 中，也不会创建 GitHub issue；
 - 当某文件过滤后剩余存活体少于 `--min-survivors`（或环境变量 `MUTATION_MIN_SURVIVORS`，默认 `1`）时，跳过建单与队列写入，避免纯等价/日志噪声关单后反复重开；
-- 实跑去重通过 `gh issue list --state open --label mutation --limit 1000` 拉取候选，避免 open issue > 30 条时漏判重复；标签支持 `--labels` / `--label` / `MUTATION_ISSUE_LABELS` 定制（默认 `mutation,nightly`，始终保留 `mutation`）。
+- 实跑去重通过 `gh issue list --state open --label mutation --limit 1000` 拉取候选，避免 open issue > 30 条时漏判重复；标签支持 `--labels` / `--label` / `MUTATION_ISSUE_LABELS` 定制（默认 `mutation,nightly`，始终保留 `mutation` + `nightly`）。
 
 ### 6.4 豁免文件维护
 
@@ -616,7 +590,7 @@ node scripts/create-mutation-issues.mjs \
 }
 ```
 
-`mutants` 是统一报告中该文件存活变异体的对象副本（含 8 个必填字段 `id` / `file` / `line` / `column` / `mutationType` / `original` / `mutated` / `status`，以及 mutmut 等保留原始标识来源的可选 `nativeId`），保持报告顺序；补测 Agent 读取到 `nativeId` 后可直接运行 `mutmut show <nativeId>` / `mutmut apply <nativeId>` 复现差异；实跑时被既有 open issue 去重跳过的分组，其队列文件携带既有 issue 编号。
+`mutants` 是统一报告中该文件存活变异体的对象副本（含 8 个必填字段 `id` / `file` / `line` / `column` / `mutationType` / `original` / `mutated` / `status`，以及 mutmut 等保留原始标识来源的可选 `nativeId`），保持报告顺序；补测 Agent 仅在数字 `nativeId`、同一源码修订与本轮 `.mutmut-cache` 同时可用时才可运行 `mutmut show <nativeId>` / `mutmut apply <nativeId>`；workflow 通过 `include-hidden-files: true` 上传该缓存，apply 前必须核对 show diff；实跑时被既有 open issue 去重跳过的分组，其队列文件携带既有 issue 编号。
 
 ### 7.3 Agent 工作流示例
 
@@ -1023,14 +997,14 @@ mutmut version
 2. **固定安装 2.x**（mutmut 3.x 改用 `mutants/` 目录，不再写 `.mutmut-cache`）：
 
 ```bash
-pip install "mutmut<3"
+pip install "mutmut>=2.5.1,<3"
 ```
 
 3. **确认 runner 与配置文件口径**（见 [mutation-testing.md §3.6](mutation-testing.md#36-mutmut-2x-配置示例python)）：
    - `setup.cfg [mutmut]` 的 `runner` 必加 `--continue-on-collection-errors`，避免 import 期崩溃（pytest 退出码 2）被 mutmut 2.x 误记为 `Survived`；
    - `paths_to_mutate` 与 `runner` 必须写为单行；不存在的路径会被静默丢弃；改 `runner` 后须手动删除 `.mutmut-cache` 再重跑；
    - 请勿在配置文件写 `test_time_multiplier`（会被 2.x CLI 默认值 `2.0` 静默覆盖）或 `test_time_base`（`setup.cfg` 中会被读作字符串触发 `TypeError`），改用 CLI 或环境变量 `MUTMUT_TEST_TIME_MULTIPLIER` / `MUTMUT_TEST_TIME_BASE` 传参；
-   - `from __future__ import annotations` 下的 `str | None` → `str & None` 必然等价，可用行尾 `# pragma: no mutate` 或 `.equivalent-mutants.json` 豁免。
+   - `from __future__ import annotations` 下的 `str | None` → `str & None` 仅在确认注解不被运行时解析时才可豁免；`typing.get_type_hints()` 会对 `str & None` 抛出 `TypeError`，存在该路径时必须补测试，不得用 pragma 或 `.equivalent-mutants.json` 隐藏它。
 
 4. **确认结果命令口径**：mutmut 2.x 的 `results` 不接旗标，diff 用 `mutmut show all`（或 `mutmut show <id>`）捕获，见 §2.2 步骤 3。
 

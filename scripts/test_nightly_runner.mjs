@@ -120,6 +120,10 @@ set -euo pipefail
 
 cmd="\${1:-}"
 case "$cmd" in
+  version)
+    printf 'mutmut version %s\n' "\${FAKE_MUTMUT_VERSION:-2.5.1}"
+    exit 0
+    ;;
   run)
     shift
     if [ -n "\${FAKE_MUTMUT_ARGS_LOG:-}" ]; then
@@ -202,6 +206,10 @@ EOF
     ;;
   result-ids)
     status="\${2:-}"
+    if [ "\${FAKE_MUTMUT_RESULT_FAIL_STATUS:-}" = "$status" ]; then
+      printf 'simulated result-ids failure: %s\n' "$status" >&2
+      exit "\${FAKE_MUTMUT_RESULT_FAIL_RC:-7}"
+    fi
     case "$status" in
       killed) printf '103 104\\n' ;;
       survived) printf '101 102\\n' ;;
@@ -279,6 +287,11 @@ function createSandbox(base, name) {
     '    return x + 1'
   ];
   fs.writeFileSync(path.join(srcDir, 'calc.py'), calcLines.join('\n') + '\n', 'utf8');
+  fs.writeFileSync(
+    path.join(sandbox, 'setup.cfg'),
+    '[mutmut]\npaths_to_mutate = src/\ntests_dir = tests/\n',
+    'utf8'
+  );
 
   writeExecutableLf(path.join(fakeBin, 'mutmut'), FAKE_MUTMUT_SH);
   writeExecutableLf(path.join(fakeBin, 'gh'), FAKE_GH_SH);
@@ -630,6 +643,78 @@ function casePyLabelsAndMinSurvivorsForwarding(base, bashExe, pythonExe) {
   }
 }
 
+function casePyExportFailurePreservesStatusAndStopsBaseline(base, bashExe, pythonExe) {
+  const ctx = createSandbox(base, 'export-failure-stops-baseline');
+  const first = runRunner(bashExe, pythonExe, ctx, ['--lang', 'py', '--dry-run'], {
+    FAKE_MUTMUT_MODE: 'fresh-survived'
+  });
+  assertCase(first.status === 0, `前置运行应成功：${first.combined}`);
+  const run = runRunner(bashExe, pythonExe, ctx, ['--lang', 'py', '--dry-run'], {
+    FAKE_MUTMUT_MODE: 'cache-hit-survived',
+    FAKE_MUTMUT_RESULT_FAIL_STATUS: 'survived',
+    FAKE_MUTMUT_RESULT_FAIL_RC: '7'
+  });
+  assertCase(run.status === 7, `result-ids 原始失败码 7 不得被吞，实际 ${run.status}：${run.combined}`);
+  assertCase(!run.stdout.includes('==> 检查 baseline') && !run.stdout.includes('==> 初始化 baseline'),
+    `导出失败后 baseline 不得启动，实际：${run.stdout}`);
+  assertCase(!fs.existsSync(path.join(ctx.sandbox, 'mutmut-results-export.json')),
+    '导出失败不得留下可被后续消费的旧 JSON');
+}
+
+function casePyMinimumVersionAndLock(base, bashExe, pythonExe) {
+  const oldCtx = createSandbox(base, 'minimum-version');
+  const old = runRunner(bashExe, pythonExe, oldCtx, ['--lang', 'py', '--dry-run'], {
+    FAKE_MUTMUT_VERSION: '2.0.0',
+    FAKE_MUTMUT_MODE: 'fresh-survived'
+  });
+  assertCase(old.status === 1 && old.combined.includes('>=2.5.1,<3'),
+    `旧 mutmut 应在运行前拒绝，实际 ${old.status}：${old.combined}`);
+  assertCase(!fs.existsSync(path.join(oldCtx.sandbox, '.mutmut-cache')), '旧版本不得启动变异运行');
+
+  const lockCtx = createSandbox(base, 'project-lock');
+  fs.mkdirSync(path.join(lockCtx.sandbox, '.mutation-nightly.lock'));
+  fs.writeFileSync(path.join(lockCtx.sandbox, '.mutation-nightly.lock', 'pid'), '12345\n');
+  const locked = runRunner(bashExe, pythonExe, lockCtx, ['--lang', 'py', '--dry-run']);
+  assertCase(locked.status === 1 && locked.combined.includes('已有另一轮夜跑'),
+    `已有项目锁时第二实例应失败，实际 ${locked.status}：${locked.combined}`);
+  assertCase(!fs.existsSync(path.join(lockCtx.sandbox, '.mutmut-cache')), '锁冲突不得触碰共享缓存');
+  assertCase(fs.existsSync(path.join(lockCtx.sandbox, '.mutation-nightly.lock', 'pid')),
+    '锁冲突不得删除其他实例的锁');
+}
+
+function casePyChangedScopeInvalidatesCache(base, bashExe, pythonExe) {
+  const ctx = createSandbox(base, 'changed-cache-scope');
+  const first = runRunner(bashExe, pythonExe, ctx, ['--lang', 'py', '--dry-run'], {
+    FAKE_MUTMUT_MODE: 'fresh-survived'
+  });
+  assertCase(first.status === 0, `前置运行应成功：${first.combined}`);
+  fs.mkdirSync(path.join(ctx.sandbox, 'src', 'narrow'), { recursive: true });
+  fs.writeFileSync(path.join(ctx.sandbox, 'src', 'narrow', 'other.py'), 'x = 1\n');
+  fs.writeFileSync(
+    path.join(ctx.sandbox, 'setup.cfg'),
+    '[mutmut]\npaths_to_mutate = src/narrow/\ntests_dir = tests/\n',
+    'utf8'
+  );
+  const run = runRunner(bashExe, pythonExe, ctx, ['--lang', 'py', '--dry-run'], {
+    FAKE_MUTMUT_MODE: 'cache-hit-survived'
+  });
+  assertCase(run.status !== 0, '假工具不重建新范围缓存时不得导出旧结果');
+  assertCase(run.combined.includes('缓存范围已变化') && run.combined.includes('src/calc.py'),
+    `应先识别并删除范围外旧缓存，实际：${run.combined}`);
+  assertCase(!fs.existsSync(path.join(ctx.sandbox, 'mutmut-results-export.json')),
+    '范围失效后的旧结果不得进入 baseline');
+}
+
+function casePyLeadingZeroThresholdUsesConsumerValidation(base, bashExe, pythonExe) {
+  const ctx = createSandbox(base, 'leading-zero-threshold');
+  const run = runRunner(bashExe, pythonExe, ctx, ['--lang', 'py', '--min-survivors', '02', '--dry-run'], {
+    FAKE_MUTMUT_MODE: 'fresh-survived'
+  });
+  assertCase(run.status === 0, `与 issue 消费者一致的 02 阈值应接受，实际 ${run.status}：${run.combined}`);
+  assertCase(fs.existsSync(path.join(ctx.sandbox, '.mutation-queue', 'src', 'calc.py.json')),
+    '02 应按消费者的数值 2 处理并生成队列');
+}
+
 function main() {
   const runnerBytes = fs.readFileSync(RUNNER_SRC);
   assertCase(!runnerBytes.includes(13), 'nightly-mutation-runner.sh 必须保持 LF，不得包含 CR 字节');
@@ -670,6 +755,22 @@ function main() {
     [
       'casePyLabelsAndMinSurvivorsForwarding',
       () => casePyLabelsAndMinSurvivorsForwarding(base, bashExe, pythonExe)
+    ],
+    [
+      'casePyExportFailurePreservesStatusAndStopsBaseline',
+      () => casePyExportFailurePreservesStatusAndStopsBaseline(base, bashExe, pythonExe)
+    ],
+    [
+      'casePyMinimumVersionAndLock',
+      () => casePyMinimumVersionAndLock(base, bashExe, pythonExe)
+    ],
+    [
+      'casePyChangedScopeInvalidatesCache',
+      () => casePyChangedScopeInvalidatesCache(base, bashExe, pythonExe)
+    ],
+    [
+      'casePyLeadingZeroThresholdUsesConsumerValidation',
+      () => casePyLeadingZeroThresholdUsesConsumerValidation(base, bashExe, pythonExe)
     ]
   ];
 
