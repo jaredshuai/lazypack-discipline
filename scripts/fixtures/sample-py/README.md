@@ -25,7 +25,7 @@ sample-py/
 ## 前置条件
 
 - Python 3.9+（本仓验证于 3.12.10，与 py workflow 模板的 setup-python 版本一致）。
-- mutmut 固定 **2.x**（`"mutmut<3"`）：夜跑闭环工具链读取的是 2.x 写的
+- mutmut 固定 **>=2.5.1,<3**（`"mutmut>=2.5.1,<3"`）：夜跑闭环工具链读取的是 2.x 写的
   `.mutmut-cache`（SQLite），3.x 不再写该文件。3.x 也不认 setup.cfg 的
   `[mutmut]` 段。
 - 首次安装需要访问 PyPI；之后 `pytest` / `mutmut run` 全部本地运行，不需要
@@ -34,7 +34,7 @@ sample-py/
 ## 快速开始
 
 ```bash
-# 建议在虚拟环境里安装；[dev] extras 带 pytest 与 mutmut<3
+# 建议在虚拟环境里安装；[dev] extras 带 pytest 与 mutmut>=2.5.1,<3
 pip install -e ".[dev]"
 # 或按 py workflow 模板的方式安装（清单与 [dev] extras 同源，见 requirements.txt）：
 #   pip install -r requirements.txt && pip install -e .

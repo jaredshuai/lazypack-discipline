@@ -51,7 +51,7 @@ config_owner: tool-or-user
 |---|---|---|---|
 | **format** | `ruff` | `uv run --no-sync ruff format --check` | 附加 `--check`：格式化只读校验，返回非零若存在未格式化代码，不修改源码。附加 `--no-sync`：跳过自动同步虚拟环境。 |
 | **lint** | `ruff` | `uv run --no-sync ruff check --no-fix` | 显式附加 `--no-fix`：官方已证实项目配置中可能包含 `fix = true`，显式 `--no-fix` 杜绝代码检查阶段静默修改源码。附加 `--no-sync`。 |
-| **type** | `ty` | `uv run --no-sync ty check` | Astral 原生类型检查器，执行 `ty check` 只读类型检查。附加 `--no-sync`。当前成熟度与未验证边界如实说明。 |
+| **type** | `ty` | `uv run --no-sync ty check` | Astral 原生类型检查器（已发布 1.0），执行 `ty check` 只读类型检查，附加 `--no-sync`；各平台验证状态见 [验证矩阵](../references/unit-matrix.md)。 |
 | **test** | `pytest` | `uv run --no-sync pytest` | 标准测试运行器。附加 `--no-sync`。零用例收集退出码详见第 5 节。 |
 
 ### 3.1 承重参数 `--no-sync` 的关键约束与边界
@@ -204,3 +204,4 @@ set +f  # 恢复 pathname expansion
 - 若 diff 未触及任何非测试源码（管道输出为空），命令退化为无参数的 `mutmut run` 全量变异，宁多勿漏；
 - 配置文件替代方案：setup.cfg `[mutmut]` 的 `only_mutate` / `do_not_mutate` glob（pyproject.toml 为 `[tool.mutmut]` 数组形式）；旧配置键 `paths_to_mutate` 已废弃，应改名为 `source_paths`；
 - mutmut 3.x 依赖 `fork`（Linux / macOS / WSL），原生 Windows 不受支持；本节命令面向 CI Linux 环境。
+- 若项目同时启用 `mutation-testing` 配方（[recipes/mutation-testing.md](../recipes/mutation-testing.md)）的夜跑闭环，因解析器读取 `.mutmut-cache`，需改按该配方固定 `mutmut>=2.5.1,<3`（`setup.cfg [mutmut]` 的 `paths_to_mutate` / `paths_to_exclude` 口径），避免与 3.x 的 `mutants/` 目录混淆。

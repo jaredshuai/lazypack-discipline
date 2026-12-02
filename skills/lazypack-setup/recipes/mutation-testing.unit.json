@@ -1,7 +1,7 @@
 {
   "schema": "lazypack-unit/1",
   "id": "mutation-testing",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "kind": "recipe",
   "card": "mutation-testing.md",
   "applies_when": [],
@@ -12,6 +12,7 @@
     { "source": "assets/mutation/scripts/mutation-baseline.mjs", "target": "scripts/mutation-baseline.mjs", "mode": "0644", "managed": false },
     { "source": "assets/mutation/scripts/parse-stryker-report.mjs", "target": "scripts/parse-stryker-report.mjs", "mode": "0644", "managed": false },
     { "source": "assets/mutation/scripts/parse_mutmut_report.py", "target": "scripts/parse_mutmut_report.py", "mode": "0644", "managed": false },
+    { "source": "assets/mutation/scripts/mutmut_nightly.py", "target": "scripts/mutmut_nightly.py", "mode": "0644", "managed": false },
     { "source": "assets/mutation/scripts/create-mutation-issues.mjs", "target": "scripts/create-mutation-issues.mjs", "mode": "0644", "managed": false },
     { "source": "assets/mutation/scripts/nightly-mutation-runner.sh", "target": "scripts/nightly-mutation-runner.sh", "mode": "0755", "managed": false },
     { "source": "assets/mutation/workflows/nightly-mutation-ts.yml", "target": ".github/workflows/nightly-mutation-ts.yml", "mode": "0644", "managed": false },

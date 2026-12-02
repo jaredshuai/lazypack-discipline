@@ -4,4 +4,4 @@
 # mutmut 固定 2.x：3.x 不再写夜跑闭环工具链读取的 .mutmut-cache，
 # 也不认 setup.cfg 的 [mutmut] 段（另需 pip install -e . 安装本包本身）。
 pytest>=7.0,<9
-mutmut>=2.4,<3
+mutmut>=2.5.1,<3

@@ -8,6 +8,22 @@
 - 本文件的相对链接由 [文档关系声明](agents/doc-pairs.md) 的 P4 覆盖。
 
 ## 每轮记录
+### 2026-12-03 PR #144 首轮评审修复收尾
+
+- 检查范围：P1–P5、P8–P11 全部 9 条；人工核对 Cubic 15 条与 Factory-Droid 30 条 inline 及 3 条 body 已落在工作区，确认未修改 `docs/DECISIONS.md`，本条不写仓外路径。
+- 依据版本：开工 `3bc825b`；收尾为本轮工作区；声明文件 `docs/agents/doc-pairs.md`，检查器 `node scripts/check_doc_pairs.mjs`。
+- 处理结果：已同步；去掉误建的仓库根转发脚本，保留新增分发脚本 `skills/lazypack-setup/assets/mutation/scripts/mutmut_nightly.py` 并已登记。本地门禁通过：`node scripts/run_tests.mjs --fast` 为 18 通过、3 项按分类跳过；`node scripts/test_nightly_loop.mjs --lang py` 为 13/13；`node scripts/test_workflow_templates.mjs --lang py` 为 17/17；包清单六项、单元契约、文档关系与 `git diff --check` 均无错误。Windows 上夜跑夹具调用改为设置 `PYTHONUTF8=1`，与共享辅助器一致。
+- 未覆盖范围：本机未跑 TypeScript 夜跑闭环、TypeScript workflow 模板模拟与 Linux 真实工具链作业，留待 CI；未使用 Docker，未新建 worktree。
+- 未决事项：推送后的远端 Tests CI 与自动复审仍待核验。
+
+### 2026-12-02 Issue #133：mutmut 2.x 配方、夜跑脚本、解析器、建单工具与文档对齐
+
+- 检查范围：P1–P5、P8–P11 全部 9 条；逐项核对 `jaredshuai/lazypack-discipline#133` 14 项缺陷与随包版本/清单/预设/契约联动，确认 `docs/DECISIONS.md` 与 `skills/lazypack-setup/references/DECISIONS.md` 未修改。
+- 依据版本：开工 `db10f99`；收尾为本轮 `fix/mutation-recipe-133` 工作区；声明文件 `docs/agents/doc-pairs.md`，检查器 `node scripts/check_doc_pairs.mjs`。
+- 处理结果：已同步；`skills/lazypack-setup/recipes/mutation-testing.md`（1.1.0）、`docs/quality-gates/mutation-testing.md`、`docs/quality-gates/nightly-mutation-loop.md` 与 `scripts/fixtures/sample-py/setup.cfg` 已统一为 `mutmut<3`（`mutmut version`、`--continue-on-collection-errors`、`setup.cfg [mutmut]`、单行规则与 core `command` runner）；`parse_mutmut_report.py` 与 `create-mutation-issues.mjs` 升至 `1.1.0`（扩展 2.x 变异分类、可选 `nativeId`、`--labels`/`--label`/`MUTATION_ISSUE_LABELS`、`--limit 1000`、行聚类、自动豁免与 `--min-survivors`）；`nightly-mutation-runner.sh` 与 `nightly-mutation-py.yml` 已修复运行前清理、跨平台 `mutmut result-ids` 导出与基线必检、全缓存命中识别、`test_time_multiplier`/`test_time_base` 转发；`docs/formats/unified-mutation-report.md` 升 `1.2`、`docs/formats/mutation-issue-template.md` 升 `1.1`、`presets/python-uv-ruff.md` 同步 `ty` `1.0`；修正 `docs/ARTIFACTS.md` 第 86 行并新增 `scripts/test_nightly_runner.mjs` 登记，重生成 `references/unit-matrix.md` 与 `MANIFEST.json`。
+- 未覆盖范围：本机缺少 `scripts/fixtures/sample-ts/node_modules`，`test_nightly_loop.mjs --lang ts`、`test_workflow_templates.mjs --lang ts` 与 Linux `test_preset_real_toolchains.mjs` 本地未执行，留待 CI `integration` / `real-toolchains` 作业验证；未使用 Docker 或新建 git worktree。
+- 未决事项：待 `fix/mutation-recipe-133` 推送开 PR 后，观察远端 CI（含 TS 端到端与 Linux 工具链实跑）及代码审查反馈。
+
 ### 2026-12-02 PR #143 Cubic 复审四条意见收口
 
 - 检查范围：P1–P5、P8–P11 全部 9 条；人工核对 Cubic 提出的 3 条 P2 与 1 条 P3，覆盖 execute 幂等重放基线、Git 多值配置恢复、运行时前置失败与 blind-Git 未验证语义、登记表边界说明，确认未修改 `docs/DECISIONS.md`。

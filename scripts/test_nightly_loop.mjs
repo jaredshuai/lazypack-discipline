@@ -4,7 +4,7 @@
  * 夜跑变异测试闭环端到端验证（Milestone 4 scrutiny 门禁命令）。
  *
  * 用 scripts/fixtures/sample-{ts,py} 夹具在系统临时目录的独立沙箱里各走一遍
- * 完整闭环，逐步验证退出码、输出文件存在性与 JSON 契约（统一报告 v1.1、
+ * 完整闭环，逐步验证退出码、输出文件存在性与 JSON 契约（统一报告 v1.2、
  * 基线 v1.0、队列/manifest 的闭合字段集与基线 score 两位小数上限），
  * 再覆盖两个跨环节场景：
  *   - 基线回归：把报告改差后 check 必须以退出码 2 拒绝（VAL-CROSS-004）；
@@ -72,7 +72,7 @@ const SPAWN_TIMEOUT_MS = {
 };
 
 /** 与夹具 pyproject.toml [dev] extras 一致的依赖范围（venv 自动装配用）。 */
-const PY_DEV_DEPENDENCIES = ['pytest>=7.0,<9', 'mutmut>=2.4,<3'];
+const PY_DEV_DEPENDENCIES = ['pytest>=7.0,<9', 'mutmut>=2.5.1,<3'];
 
 const MUTMUT_STATUSES = ['killed', 'timeout', 'survived', 'suspicious', 'skipped', 'untested'];
 
@@ -96,8 +96,11 @@ const MUTATION_TYPES = new Set([
 /** 统一报告顶层允许的字段（契约 §1；score 为 1.1 起可选，旧消费者可忽略）。 */
 const REPORT_TOP_KEYS = ['tool', 'timestamp', 'mutants', 'score'];
 
-/** mutant 对象的八字段（契约 §2，全部必填、不得有其他字段）。 */
+/** mutant 对象的八个必填字段（契约 §2，全部必填）。 */
 const MUTANT_KEYS = ['id', 'file', 'line', 'column', 'mutationType', 'original', 'mutated', 'status'];
+
+/** mutant 对象允许的字段全集（契约 §2 v1.2：八必填 + 可选 nativeId）。 */
+const MUTANT_ALLOWED_KEYS = [...MUTANT_KEYS, 'nativeId'];
 
 /** 基线文件顶层允许的字段（基线契约 §2）。 */
 const BASELINE_TOP_KEYS = ['version', 'updated', 'baseline'];
@@ -287,6 +290,8 @@ function ensurePythonVenv() {
 
 /**
  * 以 venv 环境运行 mutmut 子命令（PATH 注入 venv，PYTHONPATH 指向沙箱 src）。
+ * PYTHONUTF8=1 与 mutmut_nightly.py 一致：mutmut 按系统编码读 setup.cfg，
+ * 中文 Windows 的 GBK 解不开夹具里的 UTF-8 注释。
  */
 function runMutmut(venv, args, sandbox) {
   return spawnSync(venv.mutmutExe, args, {
@@ -298,7 +303,8 @@ function runMutmut(venv, args, sandbox) {
     env: {
       ...process.env,
       PATH: `${venv.binDir}${path.delimiter}${process.env.PATH}`,
-      PYTHONPATH: path.join(sandbox, 'src')
+      PYTHONPATH: path.join(sandbox, 'src'),
+      PYTHONUTF8: '1'
     }
   });
 }
@@ -306,7 +312,7 @@ function runMutmut(venv, args, sandbox) {
 /**
  * 经夹具 run_mutmut.py 包装器运行 mutmut 子命令（沙箱内副本）。包装器只把
  * 0（干净跑完）与 2（存在存活变异体）归一化为 0，其余退出码透传非零——
- * 与 runMutmut 同一套环境约定，仅供 `run` 这类会因存活变异体退非零的
+ * 与 runMutmut 同一套环境约定（含 PYTHONUTF8=1），仅供 `run` 这类会因存活变异体退非零的
  * 子命令使用。
  */
 function runMutmutWrapper(venv, args, sandbox) {
@@ -319,7 +325,8 @@ function runMutmutWrapper(venv, args, sandbox) {
     env: {
       ...process.env,
       PATH: `${venv.binDir}${path.delimiter}${process.env.PATH}`,
-      PYTHONPATH: path.join(sandbox, 'src')
+      PYTHONPATH: path.join(sandbox, 'src'),
+      PYTHONUTF8: '1'
     }
   });
 }
@@ -453,18 +460,25 @@ function hasAtMost2Decimals(value) {
 }
 
 /**
- * 校验单个 mutant 对象的八字段契约（docs/formats/unified-mutation-report.md §2）：
- * 闭合字段集（additionalProperties:false）、八个必填字段存在且非空、
- * id 词形/前缀/唯一性、file 为项目根相对 POSIX 路径、line/column 为 >=1
- * 整数、mutationType 在 §4 闭合枚举内、original/mutated 为字符串且不相等、
+ * 校验单个 mutant 对象的契约（docs/formats/unified-mutation-report.md §2 v1.2）：
+ * 闭合字段集（additionalProperties:false，允许可选 nativeId）、八个必填字段存在且非空、
+ * 可选 nativeId 为非空无空白字符串（\S+）、id 词形/前缀/唯一性、
+ * file 为项目根相对 POSIX 路径、line/column 为 >=1 整数、
+ * mutationType 在 §4 闭合枚举内、original/mutated 为字符串且不相等、
  * status 恒为 Survived。seenIds 用于同文件内 id 去重。
  */
 function assertMutantObject(mutant, filePath, expectedTool, seenIds) {
-  assertNoUnknownFields(mutant, MUTANT_KEYS, filePath, 'mutant');
+  assertNoUnknownFields(mutant, MUTANT_ALLOWED_KEYS, filePath, 'mutant');
   for (const field of MUTANT_KEYS) {
     assertCase(
       mutant[field] !== undefined && mutant[field] !== null && mutant[field] !== '',
       `${filePath}: mutant 缺字段 ${field}：${JSON.stringify(mutant)}`
+    );
+  }
+  if (mutant.nativeId !== undefined) {
+    assertCase(
+      typeof mutant.nativeId === 'string' && /^\S+$/.test(mutant.nativeId),
+      `${filePath}: mutant.nativeId 应为非空无空白字符串，实际 ${JSON.stringify(mutant.nativeId)}`
     );
   }
   assertCase(
@@ -901,6 +915,12 @@ function casePythonPath(base, results) {
       readJson(path.join(sandbox, 'unified-mutation-report.json')), 'mutmut',
       path.join(sandbox, 'unified-mutation-report.json')
     );
+    for (const mutant of unified.mutants) {
+      assertCase(
+        typeof mutant.nativeId === 'string' && /^\d+$/.test(mutant.nativeId),
+        `[py] 从 .mutmut-cache 解析的 mutant 应保留数字 nativeId，实际 ${JSON.stringify(mutant.nativeId)}`
+      );
+    }
     Object.assign(parsed, unified);
     return `统一报告 ${unified.mutants.length} 个存活变异体，score=${unified.score}`;
   });
@@ -1103,6 +1123,7 @@ export {
   assertBaselineFile,
   REPORT_TOP_KEYS,
   MUTANT_KEYS,
+  MUTANT_ALLOWED_KEYS,
   BASELINE_TOP_KEYS,
   BASELINE_STAT_KEYS,
   QUEUE_TOP_KEYS

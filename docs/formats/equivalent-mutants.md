@@ -1,24 +1,12 @@
 # 等价变异体豁免文件格式（Equivalent Mutants File Format）
 
-本文档定义夜跑变异测试闭环中「等价变异体豁免文件」`.equivalent-mutants.json` 的 JSON 契约。豁免文件记录经人工审查判定为等价的变异体（**等价变异体**：变异改变了代码文本，但在所有可达输入下行为与原代码完全一致，定义见[变异测试运营手册](../quality-gates/mutation-testing.md) §2.1），夜跑管线据此把它们从存活报告中剔除，不再转化为补测 issue。它把运营手册 §2.4 的非正式记录格式细化为可校验的契约：每条豁免用 `file + line + mutationType` 三元组精确定位变异体，用必填的 `reason` 留下可检验的等价论证，用 `exemptedBy` / `exemptedAt` / `reviewRequired` 留下审查留痕。
+本文档定义夜跑变异测试闭环中「等价变异体豁免文件」`.equivalent-mutants.json` 的 JSON 契约。豁免文件记录经人工审查判定为等价的变异体（**等价变异体**：变异改变了代码文本，但在所有可达输入下行为与原代码完全一致，定义见[变异测试运营手册](../quality-gates/mutation-testing.md) §2.1），夜跑管线据此把它们从存活报告中剔除，不再转化为补测 issue。它是运营手册 §2.4 指向的可校验契约：每条豁免用 `file + line + mutationType` 三元组精确定位变异体，用必填的 `reason` 留下可检验的等价论证，用 `exemptedBy` / `exemptedAt` / `reviewRequired` 留下审查留痕。
 
 **契约版本**：1.0（演进规则见 §10）。
 
 **状态与边界**：本文档先于实现冻结契约。文中提到的豁免过滤位于 issue 创建脚本（`scripts/create-mutation-issues.mjs`）内部，属夜跑闭环后续施工范围，落地之前本文档只是契约，不表示豁免已自动生效。本仓不运行夜跑闭环，也不安装 Stryker 或 mutmut；识别、审查、记录的人工流程与决策树见[变异测试运营手册](../quality-gates/mutation-testing.md) §2。
 
-与运营手册 §2.4 的关系：手册里那份记录格式（`mutantId`/`operator`/`reviewedBy`/`date` 字段、顶层数组）是解释豁免流程时的非正式示意，**不是**本契约；夜跑闭环读写的 `.equivalent-mutants.json` 以本文档为准。字段对应关系：
-
-| 手册 §2.4 字段 | 本契约字段 | 变化 |
-| --- | --- | --- |
-| （无） | `version`（顶层） | 新增：契约版本 |
-| （顶层数组） | `exemptions`（顶层） | 数组移入顶层 `exemptions` 字段 |
-| `mutantId` | `id` | 工具原生标识换成 `equiv-` 前缀的记录号；工具 id 跨运行不稳定（[统一格式文档 §3.1](unified-mutation-report.md)），不得作为跨运行键 |
-| `file` / `line` | `file` / `line` | 含义不变；路径收紧为项目根相对 POSIX 路径 |
-| `operator` | `mutationType` | 工具原生名称换成统一枚举（[统一格式文档 §4](unified-mutation-report.md)） |
-| `reason` | `reason` | 必填不变；本文档 §5 给出可检验论证的结构要求 |
-| `reviewedBy` | `exemptedBy` | 语义相同，口径见 §3.6 |
-| `date` | `exemptedAt` | `YYYY-MM-DD` 升级为 ISO-8601 UTC 全时刻 |
-| （无） | `reviewRequired` | 新增：待复核标记（§3.8） |
+与运营手册 §2.4 的关系：手册直接链接本文档并使用同一份点文件与八字段结构，不维护第二份 schema。夜跑闭环读写的 `.equivalent-mutants.json` 只以本文档为准；工具原生 ID 跨运行不稳定（[统一格式文档 §3.1](unified-mutation-report.md)），不得作为跨运行键。
 
 背景与依据：夜跑 agent 自动补强闭环（规划参考 issue #43），基于 #37（质检分层节奏）与 #42（变异测试运营手册）。
 
@@ -241,7 +229,7 @@ reason 必须落到以下至少一种可检验的论证上（与[运营手册 §
 
 场景：审查发现 `src/domain/tree.ts` 里每个 `OptionalChaining` 变异都存活且等价——模块入口 `buildTree` 保证子节点已规范化，`?.` 的空值短路在该模块不可达。这是[决策树 Q3](../quality-gates/mutation-testing.md) 的系统性模式，处置是**配置豁免 + 登记一条留痕**：
 
-1. 工具配置按手册 Q3 排除该操作符并限定范围（Stryker：`mutator.excludedMutations` + `mutate` 限定；mutmut：`do_not_mutate_patterns`），配置改动随 PR 评审。
+1. 工具配置按手册 Q3 排除该操作符并限定范围（Stryker：`mutator.excludedMutations` + `mutate` 限定）。mutmut 2.x 的 `paths_to_exclude` 只能按文件/目录 basename 排除，不能选择 `OptionalChaining` 等操作符；Python 的操作符级豁免须用行尾 `# pragma: no mutate`，或在 `mutmut_config.py` 的 `pre_mutation(context)` 中按源码上下文设置 `context.skip = True`。配置改动随 PR 评审。
 2. 在豁免文件登记触发判定的那个变异体：
 
 ```json

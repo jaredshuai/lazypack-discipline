@@ -196,8 +196,8 @@ description: >-
       - **推荐时机**：在基础配方推荐之后、作为独立可选层询问；
       - **推荐内容**：
         · TypeScript：安装 `@stryker-mutator/{runner}`（根据探测到的测试框架选择 vitest-runner / jest-runner / mocha-runner / karma-runner）；
-        · Python：安装 `mutmut<3`（固定 2.x 以兼容工具链）；
-        · 分发 4 个核心工具脚本到 `scripts/`（mutation-baseline.mjs, parse-stryker-report.mjs, parse_mutmut_report.py, create-mutation-issues.mjs；源在包内 `assets/mutation/scripts/`）；
+        · Python：安装 `mutmut>=2.5.1,<3`（result-ids 与缓存校验下限）；
+        · 分发 5 个核心工具脚本到 `scripts/`（mutation-baseline.mjs, parse-stryker-report.mjs, parse_mutmut_report.py, mutmut_nightly.py, create-mutation-issues.mjs；源在包内 `assets/mutation/scripts/`）；
         · 多选触发面配置（GitHub Actions / 本地 cron/systemd / VS Code tasks）。
       - **未探测到测试框架处理**：若 TypeScript 项目未探测到支持的测试框架，给出信息性警告并跳过 Stryker 安装，但**仍分发工具脚本**（框架无关，可用于手动配置）；
       - **退出处理**：用户可选择退出变异测试配方；退出后不自动删除工具脚本与触发面文件（保护用户修改），再次 setup 时将其作为未接线的环境既有工具展示，需用户显式选择是否重新启用；
