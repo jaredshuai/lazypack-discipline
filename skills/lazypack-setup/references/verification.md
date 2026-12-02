@@ -45,10 +45,10 @@
 2. **探测现有 `core.hooksPath`**：
    - 若仓库已有自定义 `core.hooksPath`（且非 `.githooks`）：
      * 若属于已知管理器目录，按管理器规范接线；
-     * 若为未知自定义路径且无明确管理器配置，**禁止盲目覆盖改写为 `.githooks`**。在整体计划中列出冲突并明确兼容方式；若无法安全判断则暂停 Hook 接管并在报告中说明原因。
+    * 若为未知自定义路径且无明确管理器配置，**禁止盲目覆盖改写为 `.githooks`**。在整体计划中列出冲突并明确兼容方式；若无法安全判断则暂停 Hook 接管并在报告中说明原因。管线口径：`hookManager: native` 时，`setup_helper.mjs plan` 读到非 `.githooks` 的本地值即退出 1、不出计划，不覆盖。
 3. **无管理器且无冲突（默认方案）**：
    - 在版本控制内生成 `.githooks/pre-commit`。
-   - 在写盘前的一次性确认清单中明确提示用户将执行：`git config core.hooksPath .githooks`。
+   - 在写盘前的一次性确认清单中明确提示用户将执行：`git config core.hooksPath .githooks`（由 `setup_helper.mjs plan` 列为 `git-config-set` 动作、`render` 写进清单；执行时先读 `git config --local --get core.hooksPath`，当前值已是 `.githooks` 就不写入）。
 
 ### 2.2 跨平台兼容性与激活证据划分
 - **POSIX**：本技能新建的原生 `.githooks/pre-commit` 第一行固定 `#!/bin/sh` + LF，且整份新文件统一 LF；静态检查器对 `new` 与 `existing` 两种模式都拒绝 shebang 之后的任何 CR 字节（`NEW_HOOK_NON_LF` / `EXISTING_HOOK_NON_LF`），因为 CR 行尾会让 `sh` 报 `\r: not found` 并阻断每次提交。既有合法解释器（如 `#!/bin/bash`、`#!/usr/bin/env bash`）原样保留；文件含 CR 行尾（首行或正文）时，只能在确认后保留原解释器并把整份文件行尾转为 LF——受管块 `fp` 基于 LF 归一化正文计算，转换后仍匹配。BOM 不得被移到解释器之后；无法安全移除时暂停。赋予权限（`chmod +x`）后用当前用户的有效执行权限（等价 `test -x`）核验；管理器入口遵循自身契约。
@@ -60,9 +60,9 @@
      - `core.hooksPath`（或管理器配置）已正确指向对应目录；
      - POSIX 系统下脚本具备执行权限（`test -x`）。
      - 这**仅代表本地静态配置就绪，绝不能宣称 Git 真实激活**！
-     - 原生 `.githooks/pre-commit` 在 Node 可用时，还需在写盘和 Git 路由配置完成后执行只读检查（既有解释器检查只涵盖 shebang 语法，不证明目标解释器已安装）：`node <lazypack-setup目录>/scripts/verify_hook_install.mjs --cwd <目标仓根> --mode new`（新建）或 `--mode existing`（既有有效解释器）。退出码 0、`code=CONFIGURED_STATIC_ONLY` 仅表示首行字节、唯一完整受管块与 `fp`、路径无符号链接越界、POSIX 有效执行权限和 Hook 路由等静态检查通过；不得写成 Runtime Verified。非零应暂停并报告原因码；BOM、CRLF、错误 shebang 必须明确处理，不能将 BOM 移入第二行或未经确认覆盖既有合法解释器。Node 不可用或管理器入口不适用时，记录替代静态核验的实际证据或如实标未验证；
+     - 原生 `.githooks/pre-commit` 在 Node 可用时，还需在写盘和 Git 路由配置完成后执行只读检查（既有解释器检查只涵盖 shebang 语法，不证明目标解释器已安装）：`node <lazypack-setup目录>/scripts/setup_helper.mjs verify`，它调用 `scripts/verify_hook_install.mjs --cwd <目标仓根> --mode new`（新建）或 `--mode existing`（既有有效解释器），模式由写前基线决定（Hook 原本不存在用 `new`，否则 `existing`）。退出码 0、`code=CONFIGURED_STATIC_ONLY` 仅表示首行字节、唯一完整受管块与 `fp`、路径无符号链接越界、POSIX 有效执行权限和 Hook 路由等静态检查通过；不得写成 Runtime Verified。非零应暂停并报告原因码；BOM、CRLF、错误 shebang 必须明确处理，不能将 BOM 移入第二行或未经确认覆盖既有合法解释器。Node 不可用或管理器入口不适用时，记录替代静态核验的实际证据或如实标未验证；
   2. **运行时已验证 (Runtime Verified)**：
-     - 必须在本地由 Git 原生机制实际触发调用（例如在验证环境中执行 `git hook run <hook-name>`），且记录 Git 实际调用的命令、退出码与独立可观测证据。当前本技能仅管理 `pre-commit`，后续扩展到其他 hook 类型时按同一模板执行。
+     - 必须在本地由 Git 原生机制实际触发调用（例如在验证环境中执行 `git hook run <hook-name>`），且记录 Git 实际调用的命令、退出码与独立可观测证据。当前本技能仅管理 `pre-commit`，后续扩展到其他 hook 类型时按同一模板执行。管线入口是 `setup_helper.mjs verify --hook-run authorized`（默认不实跑，结果文件记 `ran: false` 与原因），四槽 `[lazypack]` 行写进验证结果文件的 `slots[].runtime`。
      - **验证方式限定**：运行时验证只认 Git 原生触发（`git hook run <hook-name>`），**严禁以真实 `git commit` 充当验证手段**（真实提交会留下提交记录并改动暂存区与分支历史）；以 `sh <file>` 等显式解释器直调不属于 Git 原生触发——解释器直调不要求 shebang，无法暴露首行缺失，其结果不得作为运行时验证证据。
      - **`git hook run` 边界声明**：执行 `git hook run pre-commit` 仅为触发 Hook 脚本运行，**并不是创建 Git 提交（not a commit）**；若项目处于全拒绝分支（未创建 Hook），`git hook run` 不触发或报错，**绝不能把 Hook 文件不存在误判为门禁通过**，必须明确断言 Hook 文件的缺席且无自动生成。
      - **执行已到达受管门禁的证据**：只有 Git 退出码 0、没有 `[lazypack]` 四槽输出时，不能认定门禁运行成功。应从真实输出逐槽确认 `format`、`lint`、`type`、`test` 已执行或明确跳过；若已有 Hook 的前置 `exit 0` 使受管块不可达，则即使 `git hook run` 退出 0 也应标 `运行时未验证`，不得称质量门禁通过。静态检查器只对紧靠受管块前的明显无条件 `exit` 做保守失败检查（返回非零退出码），不声称可以解析所有 shell 控制流。

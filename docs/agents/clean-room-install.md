@@ -7,20 +7,21 @@
 ## 测试做什么
 
 - 把 `skills/lazypack-setup/` 拷到系统临时目录，夹具仓库拷到旁边并 `git init`。装配全程只调用拷出的那份 skill 里的脚本，不调用本仓库其他脚本。
-- 用夹具旁的 `answers.json` 组装管线输入 `answers.setup`，先做第 1 步的包完整性检查，再由 `managed_blocks.mjs snapshot` 冻结原始写前基线，然后调用 `setup_helper.mjs` 的 `scan → plan → render → execute --baseline` 顺序完成首遍装配，再原样跑第二遍。包检查没通过就在写任何文件之前停下。
+- 用夹具旁的 `answers.json` 组装管线输入 `answers.setup`，先做第 1 步的包完整性检查，再由 `managed_blocks.mjs snapshot` 冻结原始写前基线，然后调用 `setup_helper.mjs` 的 `scan → plan → render → execute --baseline → verify` 顺序完成首遍装配，再原样跑第二遍。包检查没通过就在写任何文件之前停下。
 - 第一遍之后断言：
   - 拷出的 skill 通过包完整性检查；
   - `render --plan` 输出含计划指纹的确认清单，且 `execute --baseline` 返回 `status === 'applied'`；
-  - `.githooks/pre-commit` 存在，第一行是 `#!/bin/sh`，全文没有 CR，POSIX 上有可执行位，`core.hooksPath` 指向 `.githooks`，并通过 `verify_hook_install.mjs`；
+  - `.githooks/pre-commit` 存在，第一行是 `#!/bin/sh`，全文没有 CR，POSIX 上有可执行位，`core.hooksPath` 指向 `.githooks`，并通过 `setup_helper.mjs verify`（内含 `verify_hook_install.mjs`）；
   - 既有门禁命令（如 `mixed-language` 已有的 `lint`/`test`/`type`）原样保留且出处为 `wired:existing:pre-existing`，仅空缺槽位由配方补齐，并通过 `setup_helper.mjs readback`；Hook 里恰有一行出处行，配方身份与四槽出处整行核对；
-  - 缺失产物走 `create`，已有的常驻入口走 `append` 且原有字节保留在托管块之前；独立无标记既有文件（如 `doc-stale` 的 `RELEASE.md`）保持 `PAUSE` 跳过写入且逐字节不变；已写入的受管文件都不残留占位符，并携带原始写前基线通过 `managed_blocks.mjs verify`；
+  - 缺失产物走 `create`，已有的常驻入口走 `append` 且原有字节保留在托管块之前；独立无标记既有文件（如 `doc-stale` 的 `RELEASE.md`）保持 `PAUSE` 跳过写入且逐字节不变；已写入的受管文件都不残留占位符，并由 `verify` 携带 `execute` 用过的写前基线通过 `managed_blocks.mjs verify`；
   - 常驻入口的四行固定指针跟随依赖的真实状态：登记册未写或独立文档处于 `PAUSE` 时省略对应指针行；
   - 留存段落写进角色文件，想法池种子与纪要目录跟随第 3 步的选择；
   - 三份原样复制的种子与模板逐字节相同，`CHANGELOG.md` 由随包 `templates/changelog.mjs init` 建出。
-- 第二遍之后断言：无变更重跑时 `render --plan` 输出空串（零确认），已写入的托管产物全部 `noop`，种子全部原位保留，两项核验仍通过。工作树里（不含 `.git`）每个文件的字节和修改时间都没有变化，权限位只在 POSIX 上核对，Windows 上不核对。`.git` 目录里只核对 `.git/config` 的字节没有变化：第二遍照样执行 `git config`，git 会重写这个文件，它的修改时间不在核对范围内。
+  - 验证结果文件（`lazypack-result/1`）三项核验齐全：`managed-blocks` 与 `hook-static` 通过，`hook-runtime` 未运行并写明原因，首遍 `outcome` 为 `partial`（静态就绪、运行时未验证）；生效动作 `git-config-set` 为 `set`，确认清单里列出了它；
+- 第二遍之后断言：无变更重跑时 `render --plan` 输出空串（零确认），已写入的托管产物全部 `noop`，种子全部原位保留，生效动作记 `already-set`，验证结果 `outcome` 为 `noop`。工作树里（不含 `.git`）每个文件的字节和修改时间都没有变化，权限位只在 POSIX 上核对，Windows 上不核对。`.git` 目录里只核对 `.git/config`：生效配置先读后写，第二遍不写它，字节与修改时间都不变。
 - 反例分两段，都从「在拷出的 skill 里删掉 Hook 模板的 shebang」开始：
   - 只改模板：包检查失败，装配停下，目标仓没有任何改动，也没有取基线；
-  - 再用 `package_manifest.mjs generate` 把清单按改过的模板重新生成：包检查通过，装配继续，写出的 Hook 第一行不是 shebang，`verify_hook_install.mjs` 以 `WRONG_NEW_SHEBANG` 失败。
+  - 再用 `package_manifest.mjs generate` 把清单按改过的模板重新生成：包检查通过，装配继续，写出的 Hook 第一行不是 shebang，`setup_helper.mjs verify` 退出 1，结果文件 `outcome` 为 `blocked`，`hook-static` 以 `WRONG_NEW_SHEBANG` 失败。
 
 不做的事：
 
@@ -52,7 +53,7 @@ node scripts/run_tests.mjs test_clean_room_install
 `answers.json` 分两段，含义不同：
 
 - `step3_answers`：`SKILL.md` 第 3 步会向用户提的问题和这份夹具的回答。
-- `assumed`：不是用户回答。它替代真实装配中由探测、安装和 AI 撰写得到的结果，测试没有执行这些环节，直接采用这里的值。常驻入口文件名、Hook 模式、仓库可见性、四槽的状态与命令、两行指针文字都在这一段。
+- `assumed`：不是用户回答。它替代真实装配中由探测、安装和 AI 撰写得到的结果，测试没有执行这些环节，直接采用这里的值。常驻入口文件名、仓库可见性、四槽的状态与命令、两行指针文字都在这一段。
 
 夹具按通过第 1 步前置双检的样子准备：带 `docs/agents/issue-tracker.md` 和含 `## Agent skills` 块的 `AGENTS.md`。夹具不设换行属性，Windows 检出后 `AGENTS.md` 是 CRLF，顺带覆盖 `append` 沿用既有换行的路径。
 
@@ -79,7 +80,7 @@ node scripts/run_tests.mjs test_clean_room_install
 | 3.B | 配方推荐与四槽取舍 | 预置 | 测试由 `answers.json` 预置四槽；既有命令与配方混合补槽由 `setup_helper.mjs plan` 处理 |
 | 3.B | 变异测试配方 | 预置 | 预置为拒绝。采纳分支未覆盖 |
 | 3.C | UI 配方 | 预置 | 预置为拒绝。采纳分支未覆盖 |
-| 4 | 草案展示与整体确认 | 入口 + 未覆盖 | 调用 `setup_helper.mjs render --plan` 生成固定确认清单（第二遍验证输出空串）；无人交互确认 |
+| 4 | 草案展示与整体确认 | 入口 + 未覆盖 | 调用 `setup_helper.mjs render --plan` 生成固定确认清单（含 `core.hooksPath` 与可执行位两项生效动作；第二遍验证输出空串）；无人交互确认 |
 | 5.0 | 受控迁移与文档登记 | 未覆盖 | #109 不测迁移。`doc_helper.mjs execute` 有入口 |
 | 5.1 | 最小新仓配置与清单补缺 | 未覆盖 | 夹具自带 `package.json` / `pyproject.toml`，测试不补脚本、不改清单 |
 | 5.2 | 批量依赖安装 | 未覆盖 | |
@@ -95,23 +96,22 @@ node scripts/run_tests.mjs test_clean_room_install
 | 5.6 | 登记册 `docs/ARTIFACTS.md` | 未覆盖 | 没有确定性入口，测试不写登记册 |
 | 5.7 | 常驻入口 `AGENTS.md` | 入口 | `setup_helper.mjs plan` 严格校验依赖状态与生成四行固定指针，`execute --baseline` 委托 `managed_blocks.mjs write` 写盘 |
 | 5.7 | `CLAUDE.md` 入口、既有 Hook 管理器追加调用行 | 未覆盖 | |
-| 5.8 | `core.hooksPath` 与 POSIX 可执行位 | 胶水 | 测试直接执行 `git config` 和 `chmod`，每一遍都执行，不先读后写 |
-| 5.8 | Hook 静态验收 | 入口 | `verify_hook_install.mjs --mode new` |
-| 5.8 | Hook 运行时验证 | 未覆盖 | 没有运行 `git hook run pre-commit`，Hook 脚本一次也没有执行 |
+| 5.8 | `core.hooksPath` 与 POSIX 可执行位 | 入口 | `setup_helper.mjs plan` 列出 `git-config-set`（先读后写）与 `chmod-exec`，`execute --baseline` 执行；首遍 `set`，重跑 `already-set` 且不碰 `.git/config` |
+| 5.8 | Hook 静态验收 | 入口 | `setup_helper.mjs verify` 委托 `verify_hook_install.mjs`，模式由写前基线决定：首遍 `new`，重跑 `existing` |
+| 5.8 | Hook 运行时验证 | 入口 + 未覆盖 | `verify` 的 `hook-runtime` 默认 `ran: false` 并写明原因；净室装配仓没有运行 `git hook run pre-commit`，Hook 脚本一次也没有执行。授权实跑由 `scripts/test_setup_helper.mjs` 用无害命令覆盖 |
 | 5.9 | 会话内三态恢复保护 | 未覆盖 | |
-| 5（最终产物检查） | 托管产物核验 | 入口 | `managed_blocks.mjs verify`（使用写前原始基线）。这一条在 `SKILL.md` 里没有编号 |
+| 5（最终产物检查） | 最终核验与验证结果文件 | 入口 | `setup_helper.mjs verify --baseline` 委托 `managed_blocks.mjs verify`（用 `execute` 用过的写前基线）并写出 `lazypack-result/1`。这一条在 `SKILL.md` 里没有编号 |
 | 6 | 诚实完成报告 | 未覆盖 | |
 
 ## 没有确定性入口的环节
 
-经过 #114/#128/#113 迁移后，第 2 步第 4、7 项与第 5 步第 5、7 项已具备包内确定性入口（`setup_helper.mjs`）；净室测试现在直接消费 `scan` / `plan` / `render` / `execute`，不再在测试里手算 `gen`、`input`、命令转义、指针文字或手写种子复制。
+经过 #114/#128/#113 迁移后，第 2 步第 4、7 项，第 5 步第 5、7、8 项与末尾的最终产物检查已具备包内确定性入口（`setup_helper.mjs`）；净室测试现在直接消费 `scan` / `plan` / `render` / `execute` / `verify`，不再在测试里手算 `gen`、`input`、命令转义、指针文字、手写种子复制，也不再直接执行 `git config` 或 `chmod`。
 
 **仍由测试胶水代做的**
 
 | 环节 | 依据 | 测试里的函数 |
 |---|---|---|
 | 从夹具 `answers.json` 构造 `answers.setup` | `references/setup-pipeline.md` §4 | `buildRetention`、`buildPreset` |
-| `core.hooksPath` 与可执行位 | `SKILL.md` 第 5 步第 8 项 | `install` 内 |
 | 写后在测试侧抽检依赖状态字与表头 | `references/managed-blocks.md` §3.1.2 | `sampleArtifactState` |
 | 把上述各步按顺序串起来 | `SKILL.md` 第 5 步 | `install` |
 
@@ -131,4 +131,4 @@ node scripts/run_tests.mjs test_clean_room_install
 3. **想法池与纪要的可见性取值没有判定规则。** `references/managed-blocks.md` 规定了 `visibility` 的取值范围，`SKILL.md` 只说明了 `raw_qa` 何时取 `private-repo` 或 `private-storage`。`ideas`、`minutes` 该填 `public-repo` 还是 `private-repo` 没有写；这个值进入 `input`，填法不同会让重跑误判为输入变化。
 4. **重跑只验证了一条路径。** 测试覆盖的是输入完全不变时 `write` 返回 `noop` 且不写盘。`references/managed-blocks.md` §5 的升级、漂移、冲突各分支都没有覆盖。
 5. **放基线和 spec 的临时目录必须取真实路径。** `managed_blocks.mjs` 拒绝经由符号链接到达的基线、文件列表与 spec 路径，向上每一级都查，退出码 3。macOS 的系统临时目录在 `/var` 下，而 `/var` 是符号链接；`references/managed-blocks.md` §5.3.1 要求把这些文件放在系统临时目录，没有提要先取真实路径。测试用 `fs.realpathSync.native` 处理。AI 在 macOS 上按文档执行时会不会撞上这条限制，本测试验证不了。
-6. **重跑时 `.git/config` 会被重写。** `SKILL.md` 第 5 步第 8 项写的是直接执行 `git config core.hooksPath .githooks`，没有要求先读当前值。值已经正确时，git 仍用相同内容重写 `.git/config`，文件的修改时间会变。测试照 `SKILL.md` 的写法执行，所以对这个文件只核对字节。要不要改成先读后写，留给 #113。
+6. **`.git/config` 在重跑时不再被重写。** `SKILL.md` 第 5 步第 8 项原先写的是直接执行 `git config core.hooksPath .githooks`，值已经正确时 git 仍会重写 `.git/config`。#113 裁定改成先读后写，现已由 `setup_helper.mjs` 的 `git-config-set` 动作实现：当前值已是 `.githooks` 时记 `already-set`、不写入；测试把 `.git/config` 的修改时间也纳入重跑不变断言。

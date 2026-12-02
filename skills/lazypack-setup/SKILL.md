@@ -301,11 +301,10 @@ description: >-
    - **日常 Hook 命令与授权缓存**：
      * 采用配方的槽位展示精确日常字面量（Python 均带 `--no-sync`，lint 带 `--no-fix`，format 带 `--check`；TS format 为 `biome format <paths>` 只读检查，lint 为 `biome lint <paths>` 只读检查，type 为 `tsc --noEmit`，test 为 `vitest run`）；仓库已有命令 100% 原样保留；
      * 明确披露授权写入的受控缓存目录（`.pytest_cache/`、`__pycache__/`、`.ruff_cache/`）与测试副作用边界（未知测试基线允许标 `not-run`）。
-   - **Git 本地配置与管理器兼容**：
-     * 若已有自定义 `core.hooksPath` 且无已知管理器，在计划中明确兼容方式或列为冲突暂停；
-     * 若无管理器且无冲突（且非全拒绝分支），列出将执行 `git config core.hooksPath .githooks`；
-     * 若处于全拒绝分支且无已有门禁，明确不创建 Hook、不执行 `git config core.hooksPath`。
-   - **执行权限变更**：POSIX 下设置脚本权限位（`chmod +x .githooks/pre-commit`）。
+  - **Git 本地配置与管理器兼容**：
+    * 两项生效变更已由 `setup_helper.mjs plan` 列为动作、`render` 写进确认清单，AI 不再手工列出或执行：`git-config-set` 先读 `git config --local --get core.hooksPath`，当前值已是 `.githooks` 记 `noop`（不写入），未设置才写入并读回；POSIX 另有 `chmod-exec` 给 `.githooks/pre-commit` 补执行位，已有执行位不改动；
+    * 若仓库已有非 `.githooks` 的自定义 `core.hooksPath`，`plan` 退出 1 不出计划：按 [references/verification.md §2.1](references/verification.md#21-接线优先级与防冲突机制) 与用户确认兼容方式，改用 `hookManager: existing-manager` / `paused`，或由用户处理该配置后重新 `scan` / `plan`，工具不覆盖既有 Hook 路由；
+    * 若处于全拒绝分支且无已有门禁，计划里没有 Hook 写入动作，也就没有 `core.hooksPath` 与可执行位动作，明确不创建 Hook、不配置 `core.hooksPath`。
 6. **门禁接线清单与出处预览**：列出 `format`、`lint`、`type`、`test` 的拟接线命令、出处行与 input 字段；若全拒绝或全量已有工具且未采用配方，说明省略出处行与配方 input。
    - **退出配方预检与保护说明**：若本次操作涉及退出配方，向用户展示预检结果：
      * 若出处版本不匹配或命令不匹配当前推荐串且映射未知，**停止自动退出**，保留命令、出处与 input 并报告未解决项；
@@ -365,7 +364,7 @@ description: >-
      * **TypeScript 配方**：执行卡规定的 `pnpm run` 四槽只读检查（`format` -> `pnpm run format`，`lint` -> `pnpm run lint`，`type` -> `pnpm run type`，`test` -> `pnpm run test`）；测试基线若存在未知副作用允许标为 `not-run`；Vitest 零测试用例收集按官方真实退出码（1）如实记录为 `wired`（接线状态）+ `failed (ExitCode 1: no test files found)`（实跑结果），并在报告中作为 `not-ready` 补充摘要，严禁将 `not-ready` 作为 Hook 门禁接线状态，亦不造 dummy 测试强行获取通过；
      * **已有门禁项与部分采纳**：被拒绝的槽位（`missing`）与未采用配方的槽位不执行配方基线；既有命令保持既有基线或 `not-run` 策略。
 5. **按真实状态渲染并写入新建独立产物**：
-   - 托管块与缺省种子动作由 `setup_helper.mjs` 的 `plan → render → execute` 负责；本节只保留业务边界与未迁入的运行时核验。具体 action 顺序、目标基线、四行固定指针、Hook 出处/命令转义、计划指纹和漂移阻断见 [references/setup-pipeline.md](references/setup-pipeline.md) §5。
+    - 托管块与缺省种子动作由 `setup_helper.mjs` 的 `plan → render → execute` 负责；本节只保留业务边界，运行时核验的安全门控见第 8 项。具体 action 顺序、目标基线、四行固定指针、Hook 出处/命令转义、计划指纹和漂移阻断见 [references/setup-pipeline.md](references/setup-pipeline.md) §5。
    - `.githooks/pre-commit`（或对应管理器入口）：
      * **首行 shebang 固定（块外内容，仅限本技能新建的原生 Hook）**：新建 `.githooks/pre-commit` 文件时，文件第一行必须固定为 `#!/bin/sh`，**且整份新文件（含受管正文）必须只有 LF，不得混入 CRLF**，位于 `# lazypack:start` 标记行之前的块外区域（模板 `templates/pre-commit.sh` 首行即该行），写盘时照抄不得省略；该行属块外内容，不纳入 `fp` 计算；既有合法解释器入口（如 `#!/bin/bash`）与管理器入口（如 `.husky/pre-commit`）不适用本条，按各自契约保留；
      * **写后首行读回校验（按来源分支）**：本技能**新建**的原生 Hook 及历史**确实没有解释器**的修复，首行必须是 `#!/bin/sh` 加 LF；对既有合法解释器（如 `#!/usr/bin/env bash`）的 CRLF 修复，仅允许在取得确认后把该行结尾变为 LF，读回须验证**解释器字符串不变**，绝不强行改为 `#!/bin/sh`。对既有合法解释器 Hook 的正常追加/升级不触发固定解释器断言。任何读回不符均暂停报告；
@@ -411,17 +410,16 @@ description: >-
 7. **后改既有入口 (F07)**：
    - 常驻入口（`CLAUDE.md` 或 `AGENTS.md`）：由 `setup_helper.mjs` 按 Layer 0/1 依赖真实状态决定四行固定指针的保留或省略（同轮若经第 5.6 步写入 `docs/ARTIFACTS.md`，须按 `stage: "layer0"` → §5.6 → `stage: "resident"` 两阶段生成与执行），随后由 `managed_blocks.mjs` 以目标文件原始换行和块外字节保护写入；不再由 AI 自由撰写指针或指纹。
    - 若有既有 Hook 管理器：按既有约定追加受控调用行。
-8. **生效副作用**：
-   - 执行 `git config core.hooksPath .githooks`（若使用原生受控 Hook、无冲突且非全拒绝分支）；
-   - POSIX 系统设置脚本权限位（`chmod +x`）并以 `test -x` 核验执行位已生效；
-   - **Hook 静态验收（确定性只读脚本）**：原生 `.githooks/pre-commit` 写盘、必要的 `core.hooksPath` 激活配置完成后，若可用 Node，使用实际 `lazypack-setup` 技能目录下的 `scripts/verify_hook_install.mjs` 执行 `node <lazypack-setup目录>/scripts/verify_hook_install.mjs --cwd <目标仓根> --mode new`（本轮新建）或 `--mode existing`（既有合法解释器）；非零即暂停，报告返回的原因码与精确恢复动作，不进入“静态配置就绪”或“运行时已验证”。脚本读取**原始字节**，检查 shebang（含 BOM / 首行换行）、shebang 之后的任何 CR 字节、**唯一完整起止标记及正文 `fp`**、父目录/文件真实路径安全、当前用户 POSIX 有效执行权限以及以 `git config --null` 读取的实际生效 Git Hook 路由；不会运行真实 Hook、运行项目测试、修改 Git 配置或写任何文件。对 Husky、Lefthook 等管理器入口不套用本原生 Hook 检查器。Node 不可用时不得声称脚本已运行；只可按同等字节与路由检查逐项给出真实证据，做不到则静态激活状态标 `未验证`。脚本成功仅能记 `CONFIGURED_STATIC_ONLY`，**不能**代替下条 Git 原生调用或证明质量检查已通过；
-   - **Hook 运行时验证（确定性步骤，含安全门控）**：触发条件为本轮实际新建/更新了 Hook 文件、或变更了 `core.hooksPath` 等激活配置；满足触发条件时，必须执行 `git hook run <hook-name>`（当前仅管理 `pre-commit`，后续扩展按同一模板）由 Git 原生机制触发验证，记录实际调用的命令、退出码与可观测输出证据；**仅凭 Git 退出码 0 不足以宣称门禁执行**，必须有可核对的受管块进入证据（本模板的 `format`、`lint`、`type`、`test` 四槽各自至少一条 `[lazypack]` 输出）。若已有 Hook 在块前 `exit 0` 或无证据证明四槽实际到达，记 `运行时未验证`，不得称门禁通过；严禁以 `sh <file>` 等显式解释器直调替代——解释器直调不要求 shebang，会掩盖首行缺失缺陷；**安全门控**：若 Hook 内含 `not-run` 或副作用未知的接线命令，不得直接执行整条 Hook——须先获用户显式安全授权，或在隔离验证环境中运行；无法安全执行时保留 `not-run` 并在完成报告中如实标注运行时验证不可用及原因；仅当环境客观无法执行（如无 git 可用）时才允许跳过，且必须在完成报告中标注 `未验证` 并写明具体原因。
+8. **生效副作用（已迁入管线）**：
+    - `core.hooksPath` 与可执行位由 `setup_helper.mjs execute` 按计划里的生效动作完成，AI 不再手工执行 `git config` 或 `chmod`：`git-config-set` 先读 `git config --local --get core.hooksPath`，当前值已是 `.githooks` 时记 `already-set` 且不写入（重跑零写入），否则写入并读回核对；出计划后被改成第三值时 `execute` 在任何写入之前阻断。`chmod-exec` 只在 POSIX 生成，在当前权限位上加执行位（相当于 `chmod a+x`，执行位由 `verify` 等价 `test -x` 核验），已有执行位不改动；Windows 没有可执行位，不生成该动作。全拒绝分支（计划里没有 Hook 写入动作）不生成这两项，也就不配置 `core.hooksPath`；
+    - **Hook 静态验收与最终核验（确定性只读入口）**：原生 `.githooks/pre-commit` 写盘、生效配置完成后，运行 `node <lazypack-setup目录>/scripts/setup_helper.mjs verify ...`（命令见下方「最终产物检查」）。它读取**原始字节**，委托随包 `scripts/verify_hook_install.mjs` 检查 shebang（含 BOM / 首行换行）、shebang 之后的任何 CR 字节、**唯一完整起止标记及正文 `fp`**、父目录/文件真实路径安全、当前用户 POSIX 有效执行权限以及以 `git config --null` 读取的实际生效 Git Hook 路由，并委托 `managed_blocks.mjs verify` 核对托管块；不运行真实 Hook、不运行项目测试、不修改 Git 配置、不写目标仓文件。对 Husky、Lefthook 等管理器入口不套用本原生 Hook 检查器。Node 不可用时不得声称脚本已运行；只可按同等字节与路由检查逐项给出真实证据，做不到则静态激活状态标 `未验证`。静态验收通过（`CONFIGURED_STATIC_ONLY`）仅能记 `静态配置就绪`，**不能**代替下条 Git 原生调用或证明质量检查已通过；
+    - **Hook 运行时验证（确定性步骤，含安全门控）**：触发条件为本轮实际新建/更新了 Hook 文件、或变更了 `core.hooksPath` 等激活配置；`verify` 据此判断是否触发。触发后默认仍只做静态核验，结果文件里 `hook-runtime` 记 `ran: false` 与原因；仅当已获用户显式安全授权（或在隔离验证环境中运行）时带 `--hook-run authorized`，由 Git 原生 `git hook run pre-commit`（当前仅管理 `pre-commit`，后续扩展按同一模板）触发验证，记录实际调用的命令、退出码与四槽各自的 `[lazypack]` 输出证据；**仅凭 Git 退出码 0 不足以宣称门禁执行**，四槽各有至少一条 `[lazypack]` 输出才算运行时已验证。若已有 Hook 在块前 `exit 0` 或无证据证明四槽实际到达，记 `运行时未验证`，不得称门禁通过；严禁以 `sh <file>` 等显式解释器直调替代——解释器直调不要求 shebang，会掩盖首行缺失缺陷；**安全门控**：若 Hook 内含 `not-run` 或副作用未知的接线命令，不得直接执行整条 Hook——须先获用户显式安全授权，或在隔离验证环境中运行；无法安全执行时保留 `not-run` 并在完成报告中如实标注运行时验证不可用及原因；仅当环境客观无法执行（如无 git 可用）时才允许跳过，且必须在完成报告中标注 `未验证` 并写明具体原因。
 9. **会话内三态恢复保护**：
    - 若操作中断或失败，回退升级块时完整恢复旧块字节 $S_{\text{pre\_block}}$（含旧头与旧标记）；
    - 依赖文件仅在 $S_{\text{curr}} == S_{\text{agent}}$ 时直接写回 $S_{\text{pre}}$ 原始字节文件；
    - `core.hooksPath` 仅在当前值等于代理写入值时执行防覆盖恢复。
 
-**最终产物检查**：最后一次正文或元数据修改后，执行 `node <lazypack-setup目录>/scripts/managed_blocks.mjs verify --cwd <目标仓根> --baseline <本轮原始基线JSON>`。非零则本轮未完成，列明原因并暂停；不得只修好 Hook 指纹就宣称所有产物有效。该检查确认受管 header、变量展开、正文指纹、原始块外字节及本轮预期写入状态；不执行项目命令，也不代替 Hook 运行时验证。NO-OP 需通过同一只读检查，不能只比较 input/fp。
+**最终产物检查（已迁入管线）**：最后一次正文或元数据修改后，运行 `node <lazypack-setup目录>/scripts/setup_helper.mjs verify --cwd <目标仓根> --plan <plan.json> --baseline <本轮原始基线JSON> --out <result.json>`。`plan.json` 与基线必须是 `execute` 用过的那两份（工具核对基线的原始快照与计划的写前目标一致，不接受事后另取的快照），结果文件放目标仓外。退出码非零（`outcome: blocked`）则本轮未完成，按结果文件的 `checks[].failures` 与 `actions[]` 列明原因并暂停；不得只修好 Hook 指纹就宣称所有产物有效。结果文件（`lazypack-result/1`）里的 `outcome`、`checks`、`actions`、`slots` 是第 6 步完成报告的数据来源：`ran: false` 的项如实写「未运行」及原因，不得写成通过；`partial` 表示静态配置就绪、运行时未验证。该检查确认受管 header、变量展开、正文指纹、原始块外字节及本轮预期写入状态；除带 `--hook-run authorized` 外不执行项目命令。NO-OP 需通过同一检查，不能只比较 input/fp。字段定义见 [references/setup-pipeline.md §8](references/setup-pipeline.md#8-验证结果文件lazypack-result1)。
 
 ---
 
@@ -451,7 +449,7 @@ description: >-
 - **门禁状态**：逐项列出 `format`、`lint`、`type`、`test` 的接线状态（`wired` / `missing` / `install-failed` / `n/a`）；若存在 `install-failed`，重点告警阻断风险。
 - **门禁实跑与出处事实**：记录各命令实跑退出码（若 pytest 因无用例退出 5 明确说明为无用例收集而非错误）；记录配方标识、版本与四槽出处记录（全已有未采用时明确记录省略出处行）。
 - **Git Hook 激活证据 (F06)**：
-  * 严格区分 `静态配置就绪 (Configured)` 与 `运行时已验证 (Runtime Verified)`；
+  * 严格区分 `静态配置就绪 (Configured)` 与 `运行时已验证 (Runtime Verified)`；激活状态、实际调用的命令、退出码与四槽 `[lazypack]` 证据一律从验证结果文件的 `checks[]` 与 `slots[].runtime` 渲染，`ran: false` 的项写「未运行」及原因，不凭记忆或推断补写；
   * 本轮实际新建/更新了 Hook 文件、或变更了 `core.hooksPath` 等激活配置时，`git hook run <hook-name>` 为必测项（见第 5 步「生效副作用」），不得以解释器直调替代；含 `not-run` 或副作用未知命令时须经安全门控（显式授权或隔离环境），无法安全执行时保留 `not-run` 并如实标注运行时验证不可用及原因；仅因客观环境限制未执行时才允许标注 `未验证` 并写明具体原因；其余未经 Git 原生机制实际触发调用的情形，激活状态必须如实标为 `未验证`（仅标明配置就绪）；
   * 若 Git 原生调用了 Hook 但门禁命令返回非零，如实记录“Git 调用已验证，但门禁检查失败”，绝不谎称检查通过；若处于全拒绝分支，明确断言 Hook 缺席。
   * 注明新克隆机器启用步骤。
@@ -478,4 +476,4 @@ description: >-
 - [templates/changelog.mjs](templates/changelog.mjs)：CHANGELOG 播种（`init`）、结构校验（`check`）与发版编译（`release`）工具；判定口径唯一正文为 lazypack-discipline 仓 `docs/agents/changelog-tool.md`。
 - [templates/check_report_layers.mjs](templates/check_report_layers.mjs)：交付报告「用户体验与证据分层」段落播种（`init`）与结构校验（`check`）工具；判定口径唯一正文为 lazypack-discipline 仓 `docs/agents/report-layers.md`。
 - [scripts/doc_helper.mjs](scripts/doc_helper.mjs)：文档扫描、计划生成、迁移执行与物证校验辅助工具。
-- [scripts/setup_helper.mjs](scripts/setup_helper.mjs) 与 [references/setup-pipeline.md](references/setup-pipeline.md)：setup 管线入口（`scan`、`readback`、`plan`、`render`、`execute`）及其事实、回答、计划文件的格式；当前已迁入第 2 步第 4、7 项与第 5 步第 5、7 项，第 5 步第 6 项登记册与 `verify` 仍按本文执行。
+- [scripts/setup_helper.mjs](scripts/setup_helper.mjs) 与 [references/setup-pipeline.md](references/setup-pipeline.md)：setup 管线入口（`scan`、`readback`、`plan`、`render`、`execute`、`verify`）及其事实、回答、计划与验证结果文件的格式；当前已迁入第 2 步第 4、7 项，第 5 步第 5、7、8 项与末尾的最终产物检查，第 5 步第 6 项登记册仍按本文执行。

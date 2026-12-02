@@ -21,7 +21,6 @@
   "assumed": {
     "_note": "这一段不是第 3 步的回答。它替代真实装配中由探测、安装和 AI 撰写得到的结果；测试没有执行这些环节，直接采用这里的值。",
     "resident_entry": "AGENTS.md",
-    "hook_mode": "new",
     "repo_visibility": "public-repo",
     "slot_results": {
       "_note": "假定 PATH 上有 uv，且第 5 步的依赖安装、可调用核验和基线校验全部成功。测试不安装任何依赖。命令取自配方卡的门禁命令表。",

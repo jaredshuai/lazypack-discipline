@@ -8,6 +8,14 @@
 - 本文件的相对链接由 [文档关系声明](agents/doc-pairs.md) 的 P4 覆盖。
 
 ## 每轮记录
+### 2026-12-02 Item #97 切片 2：#113 迁移顺序第 4 项（第 5 步第 8 项与最终核验）
+
+- 检查范围：P1–P5、P8–P11 全部 9 条；人工核对 `setup_helper.mjs` 的生效动作（`core.hooksPath` 先读后写、POSIX 可执行位）、`verify` 与验证结果文件、`SKILL.md` 第 4/5/6 步相关散文缩减、`setup-pipeline.md` §8 字段定义、`verification.md` 的管线指针、净室测试改调 `verify`，确认未修改 `docs/DECISIONS.md`。
+- 依据版本：开工 `3d7a0ca`；收尾为本轮工作区；声明文件 `docs/agents/doc-pairs.md`，检查器 `node scripts/check_doc_pairs.mjs`。
+- 处理结果：已同步；`check_doc_pairs.mjs` 9/9 均为未发现差异。`plan` 列出 `git-config-set` / `chmod-exec` 并纳入 `planFp` 与动作白名单，`execute` 先读后写（值已正确记 `already-set`、不碰 `.git/config`；自定义值或出计划后漂移则阻断），`verify` 委托 `managed_blocks.mjs verify`（只认 `execute` 用过的写前基线）与 `verify_hook_install.mjs` 并默认不实跑 Hook，`--hook-run authorized` 才经 `git hook run` 记录四槽证据；同步 SKILL、setup-pipeline、verification、clean-room-install、登记册、两份测试与 MANIFEST。
+- 未覆盖范围：第 5 步第 1–4、6、9 项与第 6 步报告渲染仍未迁入；净室装配仓不实跑 Hook，授权实跑只在 `test_setup_helper.mjs` 用无害命令覆盖；POSIX 可执行位与 `git hook run` 路径需推送后由 CI 的 Linux/macOS 作业核验。
+- 未决事项：本地 8 项门禁通过后提交推送并创建 PR，PR CI 与自动审查意见待核验。
+
 ### 2026-12-01 #142 多模型评审 P1/P2 问题修复与收口
 
 - 检查范围：P4、P5、P9、P10；人工核对 `setup_helper.mjs` 执行边界与语义修复、`test_clean_room_install.mjs` 原始基线保留、`test_setup_helper.mjs` P1/P2 回归用例、5 份配套文档与 `MANIFEST.json`，确认未修改 `docs/DECISIONS.md`。

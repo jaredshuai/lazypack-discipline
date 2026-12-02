@@ -14,6 +14,9 @@
  * docs/agents/clean-room-install.md。本测试同时核对那张表：每一行的步骤
  * 编号都出自 SKILL.md，SKILL.md 的每个步骤编号也都在表里。
  *
+ * 第 5 步第 8 项（core.hooksPath 先读后写、POSIX 可执行位）由 setup_helper.mjs 的计划动作执行；
+ * 末尾的最终产物检查调用 setup_helper.mjs verify，断言它写出的验证结果文件。
+ *
  * 用法: node scripts/test_clean_room_install.mjs
  * 由 scripts/run_tests.mjs 汇总运行；.github/workflows/tests.yml 在
  * Linux、Windows、macOS 三个 runner 上各跑一次。只用 Node 标准库和 git。
@@ -247,7 +250,7 @@ function sampleArtifactState(repo, rel, expectedBlock) {
 function install(workspace, pass) {
   const { assumed } = workspace.answers;
   const residentEntry = assumed.resident_entry;
-  const record = { writes: {}, seeds: {}, stoppedAt: null };
+  const record = { writes: {}, seeds: {}, activation: {}, stoppedAt: null };
 
   // 第 1 步里唯一的确定性入口：包完整性检查，在 skill 目录里运行。
   // SKILL.md 规定退出码非 0 时立即停止、不写入任何文件，这里照做。
@@ -308,31 +311,20 @@ function install(workspace, pass) {
     else if (action.action === 'seed-copy-if-absent' || action.action === 'directory-create-if-absent') record.seeds[action.path] = action.action === 'seed-copy-if-absent' && action.status === 'created' ? 'copied' : action.status;
     // SKILL.md 第 6 步与 changelog-tool.md 约定用 exists-kept 表示既有 CHANGELOG 原位保留
     else if (action.action === 'changelog-init-if-absent') record.changelogInit = action.status === 'created' ? 'created' : 'exists-kept';
+    // 第 5 步第 8 项：生效动作由 execute 按计划执行；set 表示写入并读回，already-set 表示值已正确、没有写。
+    else if (action.action === 'git-config-set' || action.action === 'chmod-exec') record.activation[action.action] = action.status;
   }
   record.artifactStates = Object.fromEntries(
     RESIDENT_DEPENDENCIES.map((item) => [item.path, sampleArtifactState(workspace.repo, item.path, item.block)])
   );
 
-  // 第 5 步第 8 项：生效副作用。SKILL.md 写的是直接执行 git config，这里照做，不先读后写；
-  // git 每次都会重写 .git/config，所以重跑的不变断言对它只比字节（见 describeTree）。
-  run('git', ['-C', workspace.repo, 'config', 'core.hooksPath', '.githooks'], { expect: [0] });
-  if (!IS_WINDOWS) {
-    fs.chmodSync(path.join(workspace.repo, '.githooks', 'pre-commit'), 0o755);
-  }
-  record.hookVerify = runSkillScript(workspace, 'verify_hook_install.mjs', [
-    '--cwd',
-    workspace.repo,
-    '--mode',
-    assumed.hook_mode
-  ]);
-
-  // 第 5 步末尾的最终产物检查。
-  record.blocksVerify = runSkillScript(
-    workspace,
-    'managed_blocks.mjs',
-    ['verify', '--cwd', workspace.repo, '--baseline', baseline],
-    { cwd: workspace.repo }
-  );
+  // 第 5 步第 8 项与末尾的最终产物检查：生效配置与可执行位已由 execute 按计划动作完成（先读后写），
+  // 这里只调用包内 verify 入口收口三项核验，并保留它写出的验证结果文件供断言。
+  const resultFile = path.join(artifacts, 'result.json');
+  record.verify = runSkillScript(workspace, 'setup_helper.mjs', [
+    'verify', '--cwd', workspace.repo, '--plan', planFile, '--baseline', baseline, '--out', resultFile
+  ], { cwd: workspace.repo });
+  record.result = fs.existsSync(resultFile) ? JSON.parse(fs.readFileSync(resultFile, 'utf8')) : null;
   record.managedPaths = managedPaths;
   return record;
 }
@@ -344,8 +336,8 @@ function install(workspace, pass) {
 /**
  * 目标仓的文件清单，用来判断原样重跑动过什么。
  * 工作树里每个文件记字节摘要和修改时间，POSIX 上再记权限位（Windows 上不记）；
- * 目录只记存在。.git 目录里只记 .git/config 的字节摘要，不记修改时间：
- * 装配每一遍都执行 git config，git 会用相同内容重写这个文件。
+ * 目录只记存在。.git 目录里只记 .git/config，字节与修改时间都记：
+ * 生效配置先读后写，值已正确的重跑不会再碰这个文件。
  */
 function describeTree(repo) {
   const sha256 = (file) => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -368,7 +360,8 @@ function describeTree(repo) {
     }
   };
   walk(repo);
-  tree['.git/config'] = `sha256=${sha256(path.join(repo, '.git', 'config'))}`;
+  const configStat = fs.statSync(path.join(repo, '.git', 'config'), { bigint: true });
+  tree['.git/config'] = `sha256=${sha256(path.join(repo, '.git', 'config'))} mtime=${configStat.mtimeNs}`;
   return tree;
 }
 
@@ -382,23 +375,33 @@ function lastJsonLine(text) {
   }
 }
 
-/** 断言 Hook 静态验收通过。 */
-function assertHookVerified(record) {
-  assert.equal(record.hookVerify.status, 0, `Hook 静态验收应通过：${record.hookVerify.stdout}${record.hookVerify.stderr}`);
-  assert.equal(lastJsonLine(record.hookVerify.stdout)?.code, 'CONFIGURED_STATIC_ONLY');
-}
-
-/** 断言托管产物通过 managed_blocks.mjs verify。 */
-function assertBlocksVerified(record) {
-  assert.equal(
-    record.blocksVerify.status,
-    0,
-    `managed_blocks.mjs verify 应通过：${record.blocksVerify.stdout}${record.blocksVerify.stderr}`
-  );
-  const report = JSON.parse(record.blocksVerify.stdout);
-  assert.equal(report.status, 'verified');
-  assert.equal(report.files, record.managedPaths.length);
-  assert.deepEqual(report.failures, []);
+/**
+ * 断言包内 verify 入口写出的验证结果：托管块与 Hook 静态验收通过，
+ * Hook 运行时不实跑并写明原因（runtimeReason），每个动作的落盘终态相符。
+ */
+function assertVerified(record, outcome, hookMode, runtimeReason) {
+  assert.equal(record.verify.status, 0, `setup_helper.mjs verify 应通过：${record.verify.stdout}${record.verify.stderr}`);
+  const report = record.result;
+  assert.equal(report.schema, 'lazypack-result/1');
+  assert.equal(report.planFp, record.plan.planFp);
+  assert.equal(report.answersOrigin, 'preset');
+  assert.equal(report.outcome, outcome, `验证结果 outcome 应为 ${outcome}：${JSON.stringify(report.checks)}`);
+  assert.deepEqual(report.checks.map((check) => check.id), ['managed-blocks', 'hook-static', 'hook-runtime']);
+  const blocks = report.checks.find((check) => check.id === 'managed-blocks');
+  assert.equal(blocks.ran, true);
+  assert.equal(blocks.status, 'passed', JSON.stringify(blocks.failures));
+  assert.equal(blocks.files, record.managedPaths.length);
+  assert.deepEqual(blocks.failures, []);
+  const hookStatic = report.checks.find((check) => check.id === 'hook-static');
+  assert.equal(hookStatic.ran, true);
+  assert.equal(hookStatic.status, 'passed', `${hookStatic.code}：${hookStatic.detail}`);
+  assert.equal(hookStatic.code, 'CONFIGURED_STATIC_ONLY');
+  assert.equal(hookStatic.mode, hookMode);
+  assert.equal(hookStatic.executableBit, IS_WINDOWS ? 'skipped-windows' : 'verified');
+  const hookRuntime = report.checks.find((check) => check.id === 'hook-runtime');
+  assert.equal(hookRuntime.ran, false, '净室测试不实跑 Hook');
+  assert.match(hookRuntime.reason, runtimeReason);
+  assert.ok(report.actions.every((action) => action.ok), `每个动作的落盘终态应相符：${JSON.stringify(report.actions)}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -434,7 +437,16 @@ for (const fixtureName of ['ts-new', 'py-new', 'mixed-language', 'doc-stale']) {
       run('git', ['-C', workspace.repo, 'config', '--get', 'core.hooksPath'], { expect: [0] }).stdout.trim(),
       '.githooks'
     );
-    assertHookVerified(first);
+    // 第 5 步第 8 项由计划动作执行：首遍写入并读回，确认清单里列出它们。
+    const hooksPathAction = first.plan.actions.find((action) => action.action === 'git-config-set');
+    assert.equal(hooksPathAction.effect, 'apply');
+    assert.equal(first.activation['git-config-set'], 'set');
+    if (IS_WINDOWS) {
+      assert.equal(first.plan.actions.some((action) => action.action === 'chmod-exec'), false, 'Windows 不生成 chmod-exec');
+    } else {
+      assert.equal(first.activation['chmod-exec'], 'set');
+    }
+    assert.match(first.render.stdout, /- Git 本地配置 core\.hooksPath=\.githooks（当前 未设置，写入后读回核对）/);
 
     assert.match(first.render.stdout, new RegExp(`计划指纹：${first.plan.planFp}`), '首遍 render 应输出确认清单');
 
@@ -497,7 +509,7 @@ for (const fixtureName of ['ts-new', 'py-new', 'mixed-language', 'doc-stale']) {
     }
     expectedWrites[residentEntry] = 'append';
     assert.deepEqual(first.writes, expectedWrites);
-    assertBlocksVerified(first);
+    assertVerified(first, 'partial', 'new', /未实跑/);
     for (const rel of first.managedPaths) {
       if (fixtureName === 'doc-stale' && rel === 'RELEASE.md') continue;
       const text = fs.readFileSync(path.join(workspace.repo, ...rel.split('/')), 'utf8');
@@ -546,8 +558,8 @@ for (const fixtureName of ['ts-new', 'py-new', 'mixed-language', 'doc-stale']) {
     assert.equal(first.changelogInit, 'created');
     assert.ok(fs.statSync(path.join(workspace.repo, 'CHANGELOG.md')).size > 0, 'CHANGELOG.md 应非空');
 
-    // 原样重跑：render 输出空串（零确认），每份已写入托管产物都是 noop，种子不覆盖；
-    // 工作树文件的字节和修改时间不变，.git/config 的字节不变。
+    // 原样重跑：render 输出空串（零确认），每份已写入托管产物都是 noop，种子不覆盖，
+    // 生效动作记 already-set（先读后写，不碰 .git/config）；工作树与 .git/config 的字节、修改时间都不变。
     const treeBefore = describeTree(workspace.repo);
     const second = install(workspace, 'pass-2');
     assert.equal(second.render.stdout, '', '未变更重跑 render 应输出空串（零确认）');
@@ -560,8 +572,10 @@ for (const fixtureName of ['ts-new', 'py-new', 'mixed-language', 'doc-stale']) {
       `重跑时种子应全部原位保留：${JSON.stringify(second.seeds)}`
     );
     assert.equal(second.changelogInit, 'exists-kept');
-    assertHookVerified(second);
-    assertBlocksVerified(second);
+    assert.equal(second.plan.actions.find((action) => action.action === 'git-config-set').effect, 'noop');
+    assert.equal(second.activation['git-config-set'], 'already-set');
+    if (!IS_WINDOWS) assert.equal(second.activation['chmod-exec'], 'already-set');
+    assertVerified(second, 'noop', 'existing', /触发条件不满足/);
     assert.deepEqual(describeTree(workspace.repo), treeBefore);
   });
 }
@@ -592,8 +606,12 @@ test('拷出的 skill 里去掉 Hook 模板的 shebang：包检查拦下并中�
     fs.readFileSync(path.join(workspace.repo, '.githooks', 'pre-commit'), 'utf8').split('\n')[0],
     '#!/bin/sh'
   );
-  assert.equal(record.hookVerify.status, 1);
-  assert.equal(lastJsonLine(record.hookVerify.stdout)?.code, 'WRONG_NEW_SHEBANG');
+  assert.equal(record.verify.status, 1, 'Hook 静态验收失败时 verify 退出 1');
+  assert.equal(record.result.outcome, 'blocked');
+  const hookStatic = record.result.checks.find((check) => check.id === 'hook-static');
+  assert.equal(hookStatic.status, 'failed');
+  assert.equal(hookStatic.code, 'WRONG_NEW_SHEBANG');
+  assert.equal(record.result.checks.find((check) => check.id === 'managed-blocks').status, 'passed', '托管块本身完好，失败只在 Hook 静态验收');
 });
 
 test('步骤覆盖表每一行的编号都出自 SKILL.md，SKILL.md 的每个步骤编号都在表里', () => {
