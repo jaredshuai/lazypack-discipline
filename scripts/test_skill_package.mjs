@@ -116,7 +116,10 @@ test('an unregistered extra file fails', (t) => {
 
 test('bumping a tool @version without regenerating fails', (t) => {
   const root = copySkill(t);
-  edit(root, 'assets/mutation/scripts/mutation-baseline.mjs', (s) => s.replace('@version 1.0.0', '@version 1.1.0'));
+  edit(root, 'assets/mutation/scripts/mutation-baseline.mjs', (s) => {
+    assert.match(s, /@version \d+\.\d+\.\d+/);
+    return s.replace(/@version \d+\.\d+\.\d+/, '@version 9.9.9');
+  });
   const r = run(root);
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /工具脚本版本与清单不符/);

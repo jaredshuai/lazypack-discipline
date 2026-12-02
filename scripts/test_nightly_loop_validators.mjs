@@ -23,6 +23,7 @@ import {
   assertUnifiedReport,
   BASELINE_STAT_KEYS,
   BASELINE_TOP_KEYS,
+  MUTANT_ALLOWED_KEYS,
   MUTANT_KEYS,
   QUEUE_TOP_KEYS,
   REPORT_TOP_KEYS,
@@ -107,6 +108,22 @@ function caseMutantRejectsUnknownField() {
     '未知字段',
     'mutant 未知字段'
   );
+}
+
+function caseMutantAcceptsOptionalNativeId() {
+  const seen = new Set();
+  assertMutantObject(validMutant({ id: 'mutmut-1', nativeId: '42' }), 'm.json', 'mutmut', seen);
+  assertCase(seen.has('mutmut-1'), '带合法 nativeId 的 mutant 应通过校验');
+}
+
+function caseMutantRejectsInvalidNativeId() {
+  for (const bad of ['', '12 3', 12]) {
+    assertThrows(
+      () => assertMutantObject(validMutant({ id: 'mutmut-1', nativeId: bad }), 'm.json', 'mutmut', new Set()),
+      'nativeId',
+      `mutant 非法 nativeId=${JSON.stringify(bad)}`
+    );
+  }
 }
 
 function caseReportAcceptsExactFields() {
@@ -222,7 +239,9 @@ function caseTinyFractionPrecisionRegression() {
 }
 
 function caseKeyContractSanity() {
-  assertCase(MUTANT_KEYS.length === 8, 'mutant 应恰八字段');
+  assertCase(MUTANT_KEYS.length === 8, 'mutant 必填应恰八字段');
+  assertCase(MUTANT_ALLOWED_KEYS.length === 9 && MUTANT_ALLOWED_KEYS.includes('nativeId'),
+    'mutant 允许字段集应含可选 nativeId');
   assertCase(REPORT_TOP_KEYS.length === 4 && REPORT_TOP_KEYS.includes('score'), '统一报告顶层四键（score 可选）');
   assertCase(BASELINE_TOP_KEYS.length === 3, '基线顶层三键');
   assertCase(BASELINE_STAT_KEYS.length === 4, 'baseline 对象四键');
@@ -233,6 +252,8 @@ function main() {
   const cases = [
     ['caseMutantAcceptsExactFields', caseMutantAcceptsExactFields],
     ['caseMutantRejectsUnknownField', caseMutantRejectsUnknownField],
+    ['caseMutantAcceptsOptionalNativeId', caseMutantAcceptsOptionalNativeId],
+    ['caseMutantRejectsInvalidNativeId', caseMutantRejectsInvalidNativeId],
     ['caseReportAcceptsExactFields', caseReportAcceptsExactFields],
     ['caseReportRejectsUnknownTopField', caseReportRejectsUnknownTopField],
     ['caseReportScoreOptional', caseReportScoreOptional],

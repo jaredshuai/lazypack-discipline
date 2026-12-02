@@ -2,7 +2,7 @@
 
 本文档定义夜跑变异测试闭环中「统一变异体报告」的 JSON 契约。它是 Stryker 解析器（`scripts/parse-stryker-report.mjs`）与 mutmut 解析器（`scripts/parse_mutmut_report.py`）的**输出规范**，也是 baseline 检查、豁免过滤与 issue 创建脚本的**输入规范**。两个解析器产出同一结构，下游工具只通过 `tool` 字段感知原始报告来自哪个工具。
 
-**契约版本**：1.1（演进规则见 §9；1.1 按解析器施工票新增可选顶层 `score` 字段，见 §1 与 §8，旧消费者可忽略）。
+**契约版本**：1.2（演进规则见 §9；1.1 新增可选顶层 `score` 字段；1.2 新增 mutant 可选 `nativeId` 字段与 mutmut 2.x 扩展 `mutationType` 映射，旧消费者可忽略）。
 
 **状态与边界**：本文档先于实现冻结契约。文中提到的解析器与消费脚本属夜跑闭环后续施工范围，落地之前本文档只是契约，不表示任何脚本已存在或闭环可运行。本仓不运行夜跑闭环，也不安装 Stryker 或 mutmut；两个工具的接入与配置方法见[变异测试运营手册](../quality-gates/mutation-testing.md)。配套格式文档：基线文件 `.mutation-baseline.json` 与豁免文件 `.equivalent-mutants.json` 的细化定义同属夜跑闭环后续施工，落点 `docs/formats/`（现有雏形见运营手册 §1.3 与 §2）。
 
@@ -36,7 +36,7 @@
 要点：
 
 - 顶层字段为 `tool`、`timestamp`、`mutants`（全部必填）与 `score`（1.1 起可选）。
-- 每个 mutant 恰好八个字段，全部必填、全部有值；工具缺失的信息按 §3 的兜底规则填充，不省略字段、不写 `null`。
+- 每个 mutant 至少八个必填字段，全部有值（工具缺失信息按 §3 兜底填充）；可选字段 `nativeId`（1.2 起）保留原生变异体 ID（无可靠来源时省略）。
 - 夜跑管线当前只输出存活变异体（`status` 恒为 `"Survived"`），但 schema 保留全部状态（见 §5）。
 - 报告文件名约定 `unified-mutation-report.json`；管线中间产物可加后缀（如 `unified-mutation-report.filtered.json`）。
 
@@ -71,6 +71,7 @@
 | 字段 | 类型 | 必填 | 约束 | 说明 |
 | --- | --- | --- | --- | --- |
 | `id` | string | 是 | `<tool>-<原生id或序号>`；报告内唯一 | 变异体标识。**只保证单次报告内唯一，不跨运行稳定**，禁止用作跨运行关联键（§3.1、§8） |
+| `nativeId` | string | 否 | 非空无空白字符串（`\S+`） | 1.2 新增可选字段：保留工具原生变异体编号（如 mutmut `.mutmut-cache` 主键 ID 或 `Mutation <n>`），便于补测 Agent 直接运行 `mutmut show <nativeId>` / `mutmut apply <nativeId>`；无可靠来源时省略 |
 | `file` | string | 是 | 项目根相对 POSIX 路径 | 变异体所在源文件，规则见 §3.2 |
 | `line` | integer | 是 | ≥ 1 | 变异体所在行，1-based（§3.3） |
 | `column` | integer | 是 | ≥ 1 | `original` 首字符所在列，1-based（§3.3） |
@@ -89,7 +90,7 @@
 ### 3.1 id
 
 - Stryker：`stryker-<Stryker 原生 mutant id>`。原生 id 无论数字还是字符串，统一转为字符串。
-- mutmut：`mutmut-<序号>`。序号是解析器对本次存活变异体按 §3.5 排序后从 1 起数的序号。
+- mutmut：`mutmut-<序号>`。序号是解析器对本次存活变异体按 §3.5 排序后从 1 起数的序号（维持向后兼容）。当输入源携带原生编号（`.mutmut-cache` 主键 `id`、`mutmut show all` 的 `# mutant <id>`、`mutmut results` 的 `Mutation <n>` 或导出对象的 `nativeId`/`id`）时，额外写入可选字段 `nativeId`（字符串），以便下游直接调用 `mutmut show <nativeId>` / `mutmut apply <nativeId>`。
 - 格式约束：`<tool>-` 前缀加非空白字符（schema 用 `^(stryker|mutmut)-\S+$` 限制）。`id` 前缀必须与 `tool` 字段一致（`"stryker"` 配 `stryker-`，`"mutmut"` 配 `mutmut-`）；这是跨字段约束，schema 只限词形，一致性由解析器测试保证。
 - **稳定性警告**：id 不保证跨运行相同（Stryker 的 id 随变异体集合变化，mutmut 的序号随结果集变化）。跨运行关联必须用 §8 的语义键，禁止用 id。
 
@@ -163,13 +164,14 @@ mutmut 没有公开稳定的机器可读变异类型标签，解析器按 `mutmu
 | `<` ↔ `<=`、`>` ↔ `>=` | `ComparisonOperator` |
 | `and` ↔ `or` | `LogicalOperator` |
 | 删除 `not` | `NegateCondition` |
-| `+ - * / // % **` 交换 | `ArithmeticOperator` |
-| 一元 `+` / `-` | `UnaryOperator` |
+| `+ - * / // % **`、位运算/类型注解 `& \| ^ << >>` 及复合赋值（`+=` ↔ `-=` / `=` 等）交换 | `ArithmeticOperator` |
+| 一元 `+` / `-` / `~` | `UnaryOperator` |
 | 数字字面量变化 | `NumberLiteral` |
-| 字符串字面量变化 | `StringLiteral` |
+| 字符串字面量/f-string 变化（含 mutmut 2.x `XX...XX` 包裹及空串 `""` → `"XXXX"`） | `StringLiteral` |
 | `break` ↔ `continue` | `BreakContinue` |
-| `None` ↔ `True` ↔ `False` | `KeywordLiteral` |
-| 删除默认参数 / 关键字参数重排 | `KeywordArgument` |
+| `None` ↔ `True` ↔ `False`、`None` ↔ `""`/`0`，及实参/下标/赋值/lambda 替换为 `None` | `KeywordLiteral` |
+| 删除默认参数 / 关键字参数重排 / `dict(a=b)` → `dict(aXX=b)` | `KeywordArgument` |
+| `deepcopy` → `copy` | `MethodName` |
 | 删除装饰器 | `DecoratorRemoval` |
 | 语句块清空（`pass` 注入等） | `Block` |
 | 其余 / 无法判定 | `Unknown` |
@@ -223,7 +225,7 @@ mutmut 没有公开稳定的机器可读变异类型标签，解析器按 `mutmu
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Unified Mutation Report",
-  "description": "夜跑变异测试闭环统一变异体报告契约 v1.1，正文见 docs/formats/unified-mutation-report.md",
+  "description": "夜跑变异测试闭环统一变异体报告契约 v1.2，正文见 docs/formats/unified-mutation-report.md",
   "type": "object",
   "additionalProperties": false,
   "required": ["tool", "timestamp", "mutants"],
@@ -260,6 +262,12 @@ mutmut 没有公开稳定的机器可读变异类型标签，解析器按 `mutmu
           "type": "string",
           "description": "报告内唯一；<tool>-<原生id或序号>；不跨运行稳定",
           "pattern": "^(stryker|mutmut)-\\S+$"
+        },
+        "nativeId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "可选（1.2 起）：工具原生 mutant 编号（如 mutmut show/apply 使用的整数 ID），无空白",
+          "pattern": "^\\S+$"
         },
         "file": {
           "type": "string",
@@ -401,6 +409,7 @@ mutmut 没有公开稳定的机器可读变异类型标签，解析器按 `mutmu
   "mutants": [
     {
       "id": "mutmut-7",
+      "nativeId": "7",
       "file": "src/domain/pricing.py",
       "line": 4,
       "column": 8,
@@ -443,7 +452,7 @@ mutmut 没有公开稳定的机器可读变异类型标签，解析器按 `mutmu
 - **门槛检查**：统一报告只含存活变异体、不含 killed/total 计数，1.0 **不能**直接算出变异分数（需要 killed/total）；1.1 新增的顶层 `score` 是解析器写出的展示性字段（§1），消费者不得依赖它做门槛判断。baseline 工具 `mutation-baseline.mjs` 的分数数据源为原始工具报告；本文档不预留 killed/total 统计字段。
 - **分数字段（1.1）**：顶层 `score` 仅供人读与日志展示，旧消费者可安全忽略，1.0 报告不含此字段；其口径与兜底规则见 §1 表。
 - **issue 创建**：按 `file` 精确分组（大小写敏感），每组生成一个人读 issue 与一个机读 JSON（`.mutation-queue/` 下）。机读 JSON 可复用 mutant 对象的字段子集；issue 与 queue 文件的具体格式由 `create-mutation-issues.mjs` 的施工票定义，不在本契约内。
-- **补测 agent**：读 issue 附带的 JSON（含 `file`、`line`、`mutationType`、`original`、`mutated`）即可生成针对性测试，无需读统一报告全文。
+- **补测 agent**：读 issue 附带的 JSON（含 `file`、`line`、`mutationType`、`original`、`mutated` 及可选 `nativeId`）即可生成针对性测试，无需读统一报告全文；携带 `nativeId` 时可直接执行 `mutmut show <nativeId>` / `mutmut apply <nativeId>` 复现。
 
 ## 9. 演进规则
 

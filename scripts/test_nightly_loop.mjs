@@ -96,8 +96,11 @@ const MUTATION_TYPES = new Set([
 /** 统一报告顶层允许的字段（契约 §1；score 为 1.1 起可选，旧消费者可忽略）。 */
 const REPORT_TOP_KEYS = ['tool', 'timestamp', 'mutants', 'score'];
 
-/** mutant 对象的八字段（契约 §2，全部必填、不得有其他字段）。 */
+/** mutant 对象的八个必填字段（契约 §2，全部必填）。 */
 const MUTANT_KEYS = ['id', 'file', 'line', 'column', 'mutationType', 'original', 'mutated', 'status'];
+
+/** mutant 对象允许的字段全集（契约 §2 v1.2：八必填 + 可选 nativeId）。 */
+const MUTANT_ALLOWED_KEYS = [...MUTANT_KEYS, 'nativeId'];
 
 /** 基线文件顶层允许的字段（基线契约 §2）。 */
 const BASELINE_TOP_KEYS = ['version', 'updated', 'baseline'];
@@ -453,18 +456,25 @@ function hasAtMost2Decimals(value) {
 }
 
 /**
- * 校验单个 mutant 对象的八字段契约（docs/formats/unified-mutation-report.md §2）：
- * 闭合字段集（additionalProperties:false）、八个必填字段存在且非空、
- * id 词形/前缀/唯一性、file 为项目根相对 POSIX 路径、line/column 为 >=1
- * 整数、mutationType 在 §4 闭合枚举内、original/mutated 为字符串且不相等、
+ * 校验单个 mutant 对象的契约（docs/formats/unified-mutation-report.md §2 v1.2）：
+ * 闭合字段集（additionalProperties:false，允许可选 nativeId）、八个必填字段存在且非空、
+ * 可选 nativeId 为非空无空白字符串（\S+）、id 词形/前缀/唯一性、
+ * file 为项目根相对 POSIX 路径、line/column 为 >=1 整数、
+ * mutationType 在 §4 闭合枚举内、original/mutated 为字符串且不相等、
  * status 恒为 Survived。seenIds 用于同文件内 id 去重。
  */
 function assertMutantObject(mutant, filePath, expectedTool, seenIds) {
-  assertNoUnknownFields(mutant, MUTANT_KEYS, filePath, 'mutant');
+  assertNoUnknownFields(mutant, MUTANT_ALLOWED_KEYS, filePath, 'mutant');
   for (const field of MUTANT_KEYS) {
     assertCase(
       mutant[field] !== undefined && mutant[field] !== null && mutant[field] !== '',
       `${filePath}: mutant 缺字段 ${field}：${JSON.stringify(mutant)}`
+    );
+  }
+  if (mutant.nativeId !== undefined) {
+    assertCase(
+      typeof mutant.nativeId === 'string' && /^\S+$/.test(mutant.nativeId),
+      `${filePath}: mutant.nativeId 应为非空无空白字符串，实际 ${JSON.stringify(mutant.nativeId)}`
     );
   }
   assertCase(
@@ -901,6 +911,12 @@ function casePythonPath(base, results) {
       readJson(path.join(sandbox, 'unified-mutation-report.json')), 'mutmut',
       path.join(sandbox, 'unified-mutation-report.json')
     );
+    for (const mutant of unified.mutants) {
+      assertCase(
+        typeof mutant.nativeId === 'string' && /^\d+$/.test(mutant.nativeId),
+        `[py] 从 .mutmut-cache 解析的 mutant 应保留数字 nativeId，实际 ${JSON.stringify(mutant.nativeId)}`
+      );
+    }
     Object.assign(parsed, unified);
     return `统一报告 ${unified.mutants.length} 个存活变异体，score=${unified.score}`;
   });
@@ -1103,6 +1119,7 @@ export {
   assertBaselineFile,
   REPORT_TOP_KEYS,
   MUTANT_KEYS,
+  MUTANT_ALLOWED_KEYS,
   BASELINE_TOP_KEYS,
   BASELINE_STAT_KEYS,
   QUEUE_TOP_KEYS

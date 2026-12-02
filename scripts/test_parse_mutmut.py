@@ -335,16 +335,17 @@ def case_valid_capture(base):
 
     first = report['mutants'][0]
     assert_case(first['id'] == 'mutmut-1', '排序后首个 id 应为 mutmut-1，实际 %r' % first.get('id'))
+    assert_case(first.get('nativeId') == '7', '文本捕获应从 Mutation 7 提取 nativeId=7，实际 %r' % first.get('nativeId'))
     assert_case(first['file'] == 'src/domain/pricing.py', '路径应保留，实际 %r' % first.get('file'))
     assert_case(first['line'] == 4, '行号应为 4，实际 %r' % first.get('line'))
     assert_case(first['column'] == 14, '列号应为 14（<= 所在列），实际 %r' % first.get('column'))
     assert_case(first['mutationType'] == 'ComparisonOperator', '类型应为 ComparisonOperator，实际 %r' % first.get('mutationType'))
-    assert_case(first['original'] == '<=', 'original 应为 "<="，实际 %r' % first.get('original'))
-    assert_case(first['mutated'] == '<', 'mutated 应为 "<"，实际 %r' % first.get('mutated'))
+    assert_case(first['original'] == '<=' and first['mutated'] == '<', '片段应为 "<=" → "<"，实际 %r→%r' % (first.get('original'), first.get('mutated')))
     assert_case(first['status'] == 'Survived', '状态应为 Survived，实际 %r' % first.get('status'))
 
     second = report['mutants'][1]
     assert_case(second['id'] == 'mutmut-2', '第二个 id 应为 mutmut-2，实际 %r' % second.get('id'))
+    assert_case(second.get('nativeId') == '12', '第二个 nativeId 应为 12，实际 %r' % second.get('nativeId'))
     assert_case(second['file'] == 'src/services/cart.py', '第二个路径应为 cart.py，实际 %r' % second.get('file'))
     assert_case(second['line'] == 23 and second['column'] == 10, '坐标应为 23:10，实际 %s:%s' % (second.get('line'), second.get('column')))
     assert_case(second['mutationType'] == 'LogicalOperator', '类型应为 LogicalOperator，实际 %r' % second.get('mutationType'))
@@ -363,9 +364,16 @@ def case_schema_strict_shape(base):
 
     assert_case(set(report.keys()) == {'tool', 'timestamp', 'mutants', 'score'}, '顶层字段应为 tool/timestamp/mutants/score，实际 %s' % sorted(report.keys()))
     assert_case(isinstance(report['mutants'], list), 'mutants 应为数组')
+    required_fields = {'id', 'file', 'line', 'column', 'mutationType', 'original', 'mutated', 'status'}
+    allowed_fields = required_fields | {'nativeId'}
     for mutant in report['mutants']:
-        assert_case(set(mutant.keys()) == {'id', 'file', 'line', 'column', 'mutationType', 'original', 'mutated', 'status'}, 'mutant 应恰八字段，实际 %s' % sorted(mutant.keys()))
+        keys = set(mutant.keys())
+        assert_case(required_fields.issubset(keys) and keys.issubset(allowed_fields),
+                    'mutant 应含 8 必填字段及可选 nativeId，实际 %s' % sorted(keys))
         assert_case(re.match(r'^mutmut-\S+$', mutant['id']) is not None, 'id 应形如 mutmut-<非空白>，实际 %r' % mutant['id'])
+        if 'nativeId' in mutant:
+            assert_case(isinstance(mutant['nativeId'], str) and mutant['nativeId'] != '' and not any(c.isspace() for c in mutant['nativeId']),
+                        'nativeId 应为非空无空白字符串，实际 %r' % mutant['nativeId'])
         assert_case(isinstance(mutant['file'], str) and mutant['file'], 'file 应为非空字符串')
         assert_case('\\' not in mutant['file'] and not mutant['file'].startswith('./'), 'file 应为 POSIX 相对路径，实际 %r' % mutant['file'])
         assert_case(isinstance(mutant['line'], int) and not isinstance(mutant['line'], bool) and mutant['line'] >= 1, 'line 应为 >=1 整数，实际 %r' % mutant['line'])
@@ -565,6 +573,7 @@ def case_show_only_diffs(base):
     assert_case(mutant['column'] == 10, '列号应为 10（and 所在列），实际 %r' % mutant['column'])
     assert_case(mutant['original'] == 'and' and mutant['mutated'] == 'or', '片段应为 and → or，实际 %r → %r' % (mutant['original'], mutant['mutated']))
     assert_case(mutant['status'] == 'Survived', '缺 results 节时状态缺省 Survived，实际 %r' % mutant['status'])
+    assert_case('nativeId' not in mutant, '无标记纯 show diff 应省略 nativeId，实际 %r' % mutant.get('nativeId'))
     assert_case('score' not in report, '无运行统计时不应输出 score 字段，实际 %r' % report.get('score'))
     assert_case(set(report.keys()) == {'tool', 'timestamp', 'mutants'}, '顶层应恰为 tool/timestamp/mutants，实际 %s' % sorted(report.keys()))
 
@@ -735,6 +744,7 @@ def case_cache_valid(base):
 
     first = report['mutants'][0]
     assert_case(first['id'] == 'mutmut-1', '排序后首个 id 应为 mutmut-1，实际 %r' % first.get('id'))
+    assert_case(first.get('nativeId') == '4', '缓存主键 id=4 应透传为 nativeId=4，实际 %r' % first.get('nativeId'))
     assert_case(first['file'] == 'src/domain/pricing.py', '路径应保留，实际 %r' % first.get('file'))
     assert_case(first['line'] == 4, '缓存 0 基行号 3 应输出 4，实际 %r' % first.get('line'))
     assert_case(first['column'] == 14, '列号应为 14（<= 所在列），实际 %r' % first.get('column'))
@@ -744,6 +754,7 @@ def case_cache_valid(base):
 
     second = report['mutants'][1]
     assert_case(second['id'] == 'mutmut-2', '第二个 id 应为 mutmut-2，实际 %r' % second.get('id'))
+    assert_case(second.get('nativeId') == '5', '第二个缓存 nativeId 应为 5，实际 %r' % second.get('nativeId'))
     assert_case(second['file'] == 'src/services/cart.py', '第二个路径应为 cart.py，实际 %r' % second.get('file'))
     assert_case(second['line'] == 23 and second['column'] == 10, '坐标应为 23:10，实际 %s:%s' % (second.get('line'), second.get('column')))
     assert_case(second['mutationType'] == 'LogicalOperator', '类型应为 LogicalOperator，实际 %r' % second.get('mutationType'))
@@ -980,6 +991,78 @@ def case_show_flag_with_text_input(base):
     assert_case('--show' in cli['stderr'], 'stderr 应点名 --show 误用，实际：%s' % cli['stderr'])
 
 
+def case_mutmut2_classification_extensions(base):
+    """Issue #133 #4: mutmut 2.x 常见变异形态分类覆盖（字符串 XX...XX、None 替换、| <-> & 等）。"""
+    dir_path = make_case_dir(base, 'mutmut2-classification')
+    samples = [
+        ('src/s01.py', '    msg = "hello"', '    msg = "XXhelloXX"', 'StringLiteral'),
+        ('src/s02.py', '    msg = "hello world"', '    msg = "XXhello worldXX"', 'StringLiteral'),
+        ('src/s03.py', '    msg = ""', '    msg = "XXXX"', 'StringLiteral'),
+        ('src/s04.py', '    msg = " a "', '    msg = "XX a XX"', 'StringLiteral'),
+        ('src/s05.py', '    msg = f"hi {x}"', '    msg = f"XXhi {x}XX"', 'StringLiteral'),
+        ('src/s06.py', r'    msg = r"a\nb"', r'    msg = r"XXa\nbXX"', 'StringLiteral'),
+        ('src/s07.py', '    msg = "X"', '    msg = "XXXXX"', 'StringLiteral'),
+        ('src/n01.py', '    send(payload)', '    send(None)', 'KeywordLiteral'),
+        ('src/n02.py', '    send(target=url)', '    send(target=None)', 'KeywordLiteral'),
+        ('src/n03.py', '    res = compute(a, b)', '    res = None', 'KeywordLiteral'),
+        ('src/n04.py', '    res: str | None = compute()', '    res: str | None = None', 'KeywordLiteral'),
+        ('src/n05.py', '    item = arr[idx]', '    item = arr[None]', 'KeywordLiteral'),
+        ('src/n06.py', '    fn = lambda x: x + 1', '    fn = lambda x: None', 'KeywordLiteral'),
+        ('src/n07.py', '    x = None', '    x = ""', 'KeywordLiteral'),
+        ('src/n08.py', '    res = a or None', '    res = None', 'KeywordLiteral'),
+        ('src/b01.py', '    x: str | None = None', '    x: str & None = None', 'ArithmeticOperator'),
+        ('src/b02.py', '    mask = a & b', '    mask = a | b', 'ArithmeticOperator'),
+        ('src/b03.py', '    mask = a ^ b', '    mask = a & b', 'ArithmeticOperator'),
+        ('src/b04.py', '    val = x << 1', '    val = x >> 1', 'ArithmeticOperator'),
+        ('src/b05.py', '    total += 1', '    total = 1', 'ArithmeticOperator'),
+        ('src/b06.py', '    total -= 1', '    total += 1', 'ArithmeticOperator'),
+        ('src/u01.py', '    val = ~mask', '    val = mask', 'UnaryOperator'),
+        ('src/k01.py', '    d = dict(key=val)', '    d = dict(keyXX=val)', 'KeywordArgument'),
+        ('src/m01.py', '    out = deepcopy(src)', '    out = copy(src)', 'MethodName'),
+    ]
+    diff_lines = []
+    for index, (fpath, old_line, new_line, _) in enumerate(samples, 1):
+        diff_lines.extend([
+            '# mutant %d' % index,
+            '--- %s' % fpath,
+            '+++ %s' % fpath,
+            '@@ -1 +1 @@',
+            '-' + old_line,
+            '+' + new_line,
+            ''
+        ])
+    input_path = write_text(dir_path, 'show.txt', '\n'.join(diff_lines) + '\n')
+    cli = run_cli(['--input', input_path])
+    report = parse_stdout_json(cli, 'mutmut2-classification')
+    assert_case(cli['stderr'] == '', '扩充形态全部应准确归类、不应产生 Unknown stderr 警告，实际：%r' % cli['stderr'])
+    by_file = {m['file']: m for m in report['mutants']}
+    for index, (fpath, old_line, new_line, expected_type) in enumerate(samples, 1):
+        mutant = by_file[fpath]
+        assert_case(mutant['mutationType'] == expected_type,
+                    '%s (%r -> %r) 应归类为 %s，实际 %s' % (fpath, old_line, new_line, expected_type, mutant['mutationType']))
+        assert_case(mutant.get('nativeId') == str(index), '%s 应保留 nativeId=%d，实际 %r' % (fpath, index, mutant.get('nativeId')))
+
+
+def case_native_id_sources(base):
+    """Issue #133 #5: 验证 JSON 导出（含 nativeId / id）与混合无标记来源的 nativeId 语义。"""
+    dir_path = make_case_dir(base, 'native-id-sources')
+    export = {
+        'killed': ['src/ok.py:1'],
+        'survived': [
+            {'file': 'src/a.py', 'line': 2, 'original': '<=', 'mutated': '<', 'nativeId': 42},
+            {'file': 'src/b.py', 'line': 5, 'original': 'and', 'mutated': 'or', 'id': '99'},
+            {'file': 'src/c.py', 'line': 8, 'original': 'True', 'mutated': 'False'}
+        ]
+    }
+    input_path = write_json(dir_path, 'export.json', export)
+    cli = run_cli(['--input', input_path])
+    report = parse_stdout_json(cli, 'native-id-sources')
+    by_file = {m['file']: m for m in report['mutants']}
+    assert_case(by_file['src/a.py'].get('nativeId') == '42', '整型 nativeId 应转为字符串 "42"')
+    assert_case(by_file['src/b.py'].get('nativeId') == '99', '导出对象 id 应保留为 nativeId "99"')
+    assert_case('nativeId' not in by_file['src/c.py'], '无原生 id 来源时应省略 nativeId')
+
+
 def case_syntax_compat(base):
     """VAL-MUTMUT-012（本机仅 3.14 可用）：源码可编译，无高版本语法。"""
     py_compile.compile(CLI, cfile=os.path.join(base, 'parse_mutmut_report.pyc'), doraise=True)
@@ -1028,6 +1111,8 @@ def main():
         case_cache_extra_show_blocks,
         case_cache_line_mismatch,
         case_show_flag_with_text_input,
+        case_mutmut2_classification_extensions,
+        case_native_id_sources,
         case_syntax_compat
     ]
     try:

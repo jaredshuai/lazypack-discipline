@@ -241,7 +241,7 @@ reason 必须落到以下至少一种可检验的论证上（与[运营手册 §
 
 场景：审查发现 `src/domain/tree.ts` 里每个 `OptionalChaining` 变异都存活且等价——模块入口 `buildTree` 保证子节点已规范化，`?.` 的空值短路在该模块不可达。这是[决策树 Q3](../quality-gates/mutation-testing.md) 的系统性模式，处置是**配置豁免 + 登记一条留痕**：
 
-1. 工具配置按手册 Q3 排除该操作符并限定范围（Stryker：`mutator.excludedMutations` + `mutate` 限定；mutmut：`do_not_mutate_patterns`），配置改动随 PR 评审。
+1. 工具配置按手册 Q3 排除该操作符并限定范围（Stryker：`mutator.excludedMutations` + `mutate` 限定；mutmut 2.x：`paths_to_exclude`），配置改动随 PR 评审。
 2. 在豁免文件登记触发判定的那个变异体：
 
 ```json

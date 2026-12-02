@@ -938,7 +938,12 @@ function caseSimulatePyWorkflow(base, results, state) {
   // 与 test_nightly_loop 相同按位标志裁决：奇数退出码才是致命错误位）
   step(results, ctx, '[py-wf] mutmut run', () => {
     const block = findRunBlock(doc, wfName, 'Run mutation tests (mutmut)');
-    assertCase(block.trim() === 'mutmut run', `${wfName}: 变异步骤应为 mutmut run，实际 ${JSON.stringify(block)}`);
+    assertCase(block.includes('rm -f mutmut-results-export.json'), `${wfName}: 变异前应清理残留导出与中间产物`);
+    assertCase(block.includes('MUTMUT_TEST_TIME_MULTIPLIER') && block.includes('--test-time-multiplier'),
+      `${wfName}: 变异步骤应支持转发 MUTMUT_TEST_TIME_MULTIPLIER`);
+    assertCase(block.includes('MUTMUT_TEST_TIME_BASE') && block.includes('--test-time-base'),
+      `${wfName}: 变异步骤应支持转发 MUTMUT_TEST_TIME_BASE`);
+    assertCase(/\bmutmut run\b/.test(block), `${wfName}: 变异步骤应包含 mutmut run，实际 ${JSON.stringify(block)}`);
     const run = runBashBlock(block, sandbox, pyEnv(venv, sandbox), SPAWN_TIMEOUT_MS.mutmut);
     assertCase(run.status !== null, `mutmut run 未能执行：${run.error}`);
     assertCase((run.status & 1) === 0,
@@ -975,6 +980,12 @@ function caseSimulatePyWorkflow(base, results, state) {
       readJson(path.join(sandbox, 'unified-mutation-report.json')), 'mutmut',
       path.join(sandbox, 'unified-mutation-report.json')
     );
+    for (const mutant of unified.mutants) {
+      assertCase(
+        typeof mutant.nativeId === 'string' && /^\d+$/.test(mutant.nativeId),
+        `${wfName}: py 统一报告应保留数字 nativeId，实际 ${JSON.stringify(mutant.nativeId)}`
+      );
+    }
     Object.assign(parsed, unified);
     return `统一报告 ${unified.mutants.length} 个存活变异体，score=${unified.score}`;
   });

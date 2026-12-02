@@ -1,6 +1,6 @@
 ---
 id: mutation-testing
-version: 1.0.0
+version: 1.1.0
 name: "Mutation Testing (Stryker / mutmut)"
 description: "Supplementary mutation testing quality gate for TypeScript and Python projects, integrating with existing test frameworks."
 config_owner: tool-or-user
@@ -12,7 +12,7 @@ multi_language_priority: 0
 本文件是 `/lazypack-setup` 消费的变异测试配方数据卡（只读源）。声明 Stryker（TypeScript）与 mutmut（Python）的探测、安装、工具脚本分发与触发面接线策略。
 
 - **ID**: `mutation-testing`
-- **Version**: `1.0.0`
+- **Version**: `1.1.0`
 - **Platform**: `generic`
 - **Multi-language Priority**: `0`（可与 TypeScript / Python 基线配方并存的补充质检层）
 - **适用场景**: 为已有测试套件的 TypeScript 或 Python 项目添加变异测试能力，支持夜跑闭环与 Agent 集成。
@@ -22,7 +22,7 @@ multi_language_priority: 0
 ## 1. 元数据与配置所有权 (Metadata & Ownership)
 
 - **配方标识 (`id`)**：`mutation-testing`
-- **配方版本 (`version`)**：`1.0.0`
+- **配方版本 (`version`)**：`1.1.0`
 - **多语言优先级 (`multi_language_priority`)**：`0`（最高优先级，可与任何语言配方共存）
 - **配置所有权 (`config_owner`)**：`tool-or-user`
 - **零配置写入原则**：
@@ -88,7 +88,10 @@ multi_language_priority: 0
 **探测失败处理**：
 ```
 ⚠️ 未探测到测试框架（jest/vitest/mocha/karma），跳过 Stryker 安装。
-   如需使用变异测试，请先安装测试框架后重新运行。
+   如需使用变异测试，请先安装支持框架（推荐 vitest/jest），或手动安装
+   @stryker-mutator/core 后在 stryker.config.json 中配置内置
+   `"testRunner": "command"` + `"commandRunner": { "command": "..." }`
+   （注：旧包 @stryker-mutator/command-runner 已从 npm 下架）。
    工具脚本已分发，可用于手动配置。
 ```
 
@@ -111,6 +114,18 @@ multi_language_priority: 0
 - 本配方的解析器、runner 脚本与 workflow 模板均按 2.x 口径读取 `.mutmut-cache`
 - 固定安装 2.x 确保工具链兼容性
 
+### 3.4 mutmut 2.x 配置与运营必知注意事项
+
+由于 setup 坚持零外部配置写入原则（由项目在 `setup.cfg` `[mutmut]` 或 `pyproject.toml` `[tool.mutmut]` 中管理），配置与运营 mutmut 2.x 时务必遵守以下已实证约束：
+
+1. **pytest `runner` 必加 `--continue-on-collection-errors`**：mutmut 2.x 的 `tests_pass` 仅将退出码 `1` 视为测试失败；import 期崩溃会引发 pytest 收集错误（退出码 `2`），被 mutmut 2.x 误记为 `Survived`。推荐：
+   `runner = python -m pytest -x --assert=plain --continue-on-collection-errors`
+2. **`test_time_multiplier` 与 `test_time_base` 陷阱**：mutmut 2.x 仅在 CLI 参数取假值时才回退读配置文件，而 CLI 默认 `--test-time-multiplier=2.0` 恒真，导致写在配置里的 `test_time_multiplier` 被静默忽略；`setup.cfg` 中写 `test_time_base` 还会被 `ConfigParser` 读成字符串触发 `TypeError`。必须改用 CLI 参数或通过 `MUTMUT_TEST_TIME_MULTIPLIER` / `MUTMUT_TEST_TIME_BASE` 环境变量经 `nightly-mutation-runner.sh` / workflow 传参。
+3. **`paths_to_mutate` 与 `runner` 必须单行**：`ConfigParser` 会保留多行续行值中的 `\n`，导致路径拆分异常或命令失效；多路径请写在同一行并用逗号分隔（如 `paths_to_mutate = src/domain/,src/services/`）。
+4. **不存在的路径会被静默丢弃**：mutmut 2.x 按路径存在性过滤 `paths_to_mutate`，写错目录名不会报错而是静默跳过。首次配置后须核对 `mutmut results` 或 `.mutmut-cache` 实际纳入的文件列表。
+5. **改 `runner` 不会自动失效 `.mutmut-cache`**：缓存仅校验源码与测试文件哈希；调整 `runner` 参数（例如补加 `--continue-on-collection-errors`）后须先执行 `rm -f .mutmut-cache` 再重跑。
+6. **`from __future__ import annotations` 下的 `str | None` → `str & None`**：mutmut 2.x 会把延迟求值注解中的 `|` 翻转为 `&`（统一报告归类 `ArithmeticOperator`），该变异必然等价；建议行尾加 `# pragma: no mutate` 或记入 `.equivalent-mutants.json`。
+
 ---
 
 ## 4. 工具脚本分发与版本管理 (Tool Script Distribution & Versioning)
@@ -121,12 +136,12 @@ multi_language_priority: 0
 
 | 脚本文件 | 语言 | 用途 | 版本标记位置 |
 |---|---|---|---|
-| `mutation-baseline.mjs` | JavaScript | 基线管理（init / check / update），支持 TS + Python | 文件头部 `@version 1.0.0` |
-| `parse-stryker-report.mjs` | JavaScript | Stryker JSON 报告解析器，输出统一报告格式 | 文件头部 `@version 1.0.0` |
-| `parse_mutmut_report.py` | Python | mutmut 缓存解析器，输出统一报告格式 | docstring `@version 1.0.0` |
-| `create-mutation-issues.mjs` | JavaScript | GitHub issue 创建工具，按文件分组 | 文件头部 `@version 1.0.0` |
+| `mutation-baseline.mjs` | JavaScript | 基线管理（init / check / update），支持 TS + Python | 文件头部 `@version 1.1.0` |
+| `parse-stryker-report.mjs` | JavaScript | Stryker JSON 报告解析器，输出统一报告格式 | 文件头部 `@version 1.1.0` |
+| `parse_mutmut_report.py` | Python | mutmut 缓存解析器，输出统一报告格式（含可选 `nativeId`） | docstring `@version 1.1.0` |
+| `create-mutation-issues.mjs` | JavaScript | GitHub issue 创建工具（按文件分组、行区间聚类、自定义标签、自动豁免与阈值） | 文件头部 `@version 1.1.0` |
 
-**版本策略**：4 个脚本共享统一版本号（`1.0.0`），避免组合兼容性问题。
+**版本策略**：4 个脚本共享统一版本号（`1.1.0`），避免组合兼容性问题。
 
 ### 4.2 分发触发时机与机制
 
@@ -265,8 +280,10 @@ pip install "mutmut<3"
 
 **可调用核验**：
 ```bash
-mutmut --version
+mutmut version
 ```
+
+> 说明：mutmut 2.x 使用子命令 `mutmut version`；`mutmut --version` 在 2.x 中为非法选项并返回退出码 `2`。
 
 仅当核验命令返回退出码 0 时，mutmut 判定为 `install-success`；否则判定为 `install-failed`。
 
@@ -324,7 +341,7 @@ mutmut --version
 - 探测到 TypeScript 测试框架 → 创建 TS workflow
 - 探测到 Python 项目标志 → 创建 Python workflow
 - 两者都有 → 创建两套 workflow
-- 两者都没有（未探测到测试框架场景）→ 询问用户："未探测到测试框架，但工具脚本已分发。是否仍要创建触发面？（可用于手动配置 Stryker command runner）"
+- 两者都没有（未探测到测试框架场景）→ 询问用户："未探测到支持框架（vitest/jest/mocha/karma），但工具脚本已分发。是否仍要创建触发面？（可用于手动配置 `@stryker-mutator/core` 内置 `"testRunner": "command"` + `"commandRunner"`；注意独立包 `@stryker-mutator/command-runner` 已从 npm 下架，404 不可安装）"
 
 **已存在文件处理**：
 - 同名文件存在 → 跳过创建并提示："ℹ️ 文件已存在，跳过创建"
@@ -459,7 +476,8 @@ mutmut --version
 
 **Python (mutmut)**：
 - `.mutmut-cache` - mutmut 2.x 缓存数据库（3.x 为 `mutants/`）
-- `.mutmut-show-all.txt` - `mutmut show all` 输出捕获（解析器输入）
+- `.mutmut-show-all.txt` - `mutmut show all` 输出捕获（解析器输入；解析出的统一报告保留可选 `nativeId`，可直接传给 `mutmut show <id>` / `mutmut apply <id>`）
+- `mutmut-results-export.json` - 由 `mutmut result-ids` 导出的基线统计输入（workflow 与 runner 每次运行前先清理旧文件再重生成）
 
 **变异测试队列**：
 - `.mutation-queue/` - issue 创建工具输出的任务队列目录
@@ -577,6 +595,7 @@ mutmut --version
 - Jasmine (framework 而非 runner)
 - Cucumber (BDD 专用)
 - AVA (Stryker 官方未提供 runner)
+- `node:test` 等无专用 Stryker runner 的测试框架：请勿安装已从 npm 下架的 `@stryker-mutator/command-runner`（404）；如需兜底可仅装 `@stryker-mutator/core` 并配置内置 `"testRunner": "command"`、`"commandRunner": { "command": "..." }` 与 `"coverageAnalysis": "off"`（无单测覆盖率过滤加速，适合小型套件）
 
 **Python**:
 - unittest (mutmut 默认使用 pytest，unittest 需手动配置)
@@ -586,8 +605,8 @@ mutmut --version
 
 - 不创建 `stryker.conf.js` / `setup.cfg [mutmut]`
 - 不配置 Stryker `thresholds` / `mutate` 范围
-- 不配置 mutmut `paths_to_mutate` / `do_not_mutate`
-- 配置高度依赖项目结构，留给用户根据实际需求自行管理
+- 不配置 mutmut `paths_to_mutate` / `paths_to_exclude` / `runner`
+- 配置高度依赖项目结构，留给用户根据实际需求自行管理（注意 §3.4 列出的 mutmut 2.x 配置陷阱）
 
 ### 11.3 不自动集成的 CI
 
@@ -631,6 +650,6 @@ mutmut --version
 
 ---
 
-**配方版本**：1.0.0  
-**最后更新**：2026-10-07  
+**配方版本**：1.1.0
+**最后更新**：2026-12-02
 **维护者**：lazypack-discipline 团队

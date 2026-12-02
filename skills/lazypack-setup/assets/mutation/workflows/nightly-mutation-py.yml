@@ -9,8 +9,13 @@
 #   1. 把本文件复制为目标项目的 .github/workflows/nightly-mutation-py.yml；
 #   2. 把lazypack-setup 包 assets/mutation/scripts/ 的工具脚本一并复制到目标项目 scripts/：
 #      parse_mutmut_report.py、mutation-baseline.mjs、create-mutation-issues.mjs；
-#   3. 配置 mutmut（setup.cfg 的 [mutmut] 段或命令行参数）：
-#      paths_to_mutate、runner 等，见 mutmut 文档；
+#   3. 配置 mutmut（setup.cfg 的 [mutmut] 段或 pyproject.toml [tool.mutmut]）：
+#      paths_to_mutate、runner 等须单行（ConfigParser 保留续行换行符），
+#      pytest runner 必加 --continue-on-collection-errors（防 import 崩溃误记
+#      为 Survived）；勿在 setup.cfg 写 test_time_base（会读成字符串触发 TypeError），
+#      也勿依赖配置文件中的 test_time_multiplier（2.x CLI 默认值 2.0 会忽略它）—
+#      需要调整时在仓库 Variables 配置 MUTMUT_TEST_TIME_MULTIPLIER /
+#      MUTMUT_TEST_TIME_BASE 由步骤 5 经 CLI 传参；
 #   4. 首次运行不需要手工步骤：首轮自动 init 基线，之后每轮做只涨不跌
 #      check（见步骤 8/9）；建议把生成的 .mutation-baseline.json 提交进版本库，
 #      否则每轮都会重新 init、棘轮检查形同虚设。
@@ -81,13 +86,29 @@ jobs:
           pip install "mutmut<3"
 
       # 5. 运行 mutmut 变异测试
+      #    运行前清理可能残留的导出/报告文件；若配置了仓库变量
+      #    MUTMUT_TEST_TIME_MULTIPLIER / MUTMUT_TEST_TIME_BASE，则经 CLI 传参
+      #    给 mutmut run（绕开 mutmut 2.x 忽略配置文件 test_time_multiplier
+      #    与 setup.cfg test_time_base 触发 TypeError 的陷阱）。
       #    mutmut 在存在存活/可疑变异体时以非零码退出，而这正是夜跑闭环要
       #    处理的输入，不应让 workflow 在此失败（continue-on-error 让该步骤
       #    显示为「已容忍」但不中断）；若测试套件本身崩溃、缓存配不出来，
       #    下一步导出会因读不到缓存而失败，不会静默放过。
       - name: Run mutation tests (mutmut)
         continue-on-error: true
-        run: mutmut run
+        env:
+          MUTMUT_TEST_TIME_MULTIPLIER: ${{ vars.MUTMUT_TEST_TIME_MULTIPLIER }}
+          MUTMUT_TEST_TIME_BASE: ${{ vars.MUTMUT_TEST_TIME_BASE }}
+        run: |
+          rm -f mutmut-results-export.json .mutmut-show-all.txt unified-mutation-report.json .mutmut-run-output.txt
+          mutmut_args=()
+          if [ -n "${MUTMUT_TEST_TIME_MULTIPLIER:-}" ]; then
+            mutmut_args+=(--test-time-multiplier "${MUTMUT_TEST_TIME_MULTIPLIER}")
+          fi
+          if [ -n "${MUTMUT_TEST_TIME_BASE:-}" ]; then
+            mutmut_args+=(--test-time-base "${MUTMUT_TEST_TIME_BASE}")
+          fi
+          mutmut run ${mutmut_args[@]+"${mutmut_args[@]}"}
 
       # 6. 把 mutmut 结果导出为 JSON（基线检查的输入文件，见头注「已知边界」）
       #    mutmut 2.x 没有一键导出 JSON 的子命令，这里用官方
@@ -142,13 +163,17 @@ jobs:
 
       # 10. 按文件分组创建补测 issue + agent 队列 JSON
       #    - gh CLI 从 GH_TOKEN 环境变量读取凭据，值为仓库自带的 GITHUB_TOKEN；
-      #    - 与 open 状态的同名 issue 去重，重复夜跑只会跳过不会重复创建；
+      #    - 与 open 状态的同名 issue 去重（--limit 1000），重复夜跑只跳过不重复创建；
       #    - 存在 .equivalent-mutants.json 时自动应用豁免过滤；
+      #    - 可通过仓库变量 MUTATION_ISSUE_LABELS（自定义/路由标签）与
+      #      MUTATION_MIN_SURVIVORS（最小可行动存活体阈值，默认 1）控噪；
       #    - 配置期验证可临时加 --dry-run（零 gh 调用，只写 .mutation-queue/
       #      下的队列文件与 body 预览）。
       - name: Create per-file mutation issues
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MUTATION_ISSUE_LABELS: ${{ vars.MUTATION_ISSUE_LABELS }}
+          MUTATION_MIN_SURVIVORS: ${{ vars.MUTATION_MIN_SURVIVORS }}
         run: |
           if [ -f .equivalent-mutants.json ]; then
             node scripts/create-mutation-issues.mjs --input unified-mutation-report.json --exemptions .equivalent-mutants.json

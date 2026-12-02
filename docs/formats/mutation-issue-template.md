@@ -2,7 +2,7 @@
 
 本文档定义夜跑变异测试闭环中「补测 issue」的格式契约：`create-mutation-issues.mjs`（待实现）读取豁免过滤后的统一变异体报告，按源文件分组，为每组产出**双轨输出**——一个 GitHub issue（人读：triage 与补测者阅读）与一个机读队列文件（`.mutation-queue/*.json`，补测 agent 解析）。两者是同一份分组数据的两种渲染，本契约同时约束它们的内容与对应关系。
 
-**契约版本**：1.0（演进规则见 §9）。
+**契约版本**：1.1（演进规则见 §9；1.1 在保留三小节固定结构与队列 `version: "1.0"` 向后兼容前提下，新增行区间轻量聚类概览、可选 `nativeId` 展示、可配置标签与自动豁免/最小阈值过滤约定）。
 
 **状态与边界**：本文档先于实现冻结契约。文中提到的 issue 创建脚本 `scripts/create-mutation-issues.mjs` 属夜跑闭环后续施工范围，落地之前本文档只是契约，不表示任何 issue 已被自动创建。本仓不运行夜跑闭环、不安装 Stryker 或 mutmut，开发期脚本测试一律走 dry-run、不创建真实 issue；文中示例均为演示数据。脚本自身的命令形态（flag 名、退出码、gh 调用细节）由该施工票确定，本文档只冻结 issue 与队列文件本身的格式。
 
@@ -59,9 +59,9 @@ mutated：
 
 - 一个源文件一个 issue：分组键是统一报告的 `file` 字段（§1）。
 - 标题恒为 `[Mutation] {file} - N survivors` 形状（§2），它同时是去重键（§7）。
-- body 三个二级小节固定出现、顺序固定：存活变异体清单、机读数据链接、补测指引（§3）。
-- 每个变异体小节逐字段呈现统一报告的 mutant 对象，与队列文件逐字段一致（§3.2、§4.4）。
-- 标签恒为 `mutation` + `nightly`（§5）；默认不指派 assignee（§6）。
+- body 三个二级小节固定出现、顺序固定：存活变异体清单（含行区间轻量聚类概览）、机读数据链接、补测指引（§3）。
+- 每个变异体小节逐字段呈现统一报告的 mutant 对象（携带 `nativeId` 时一并呈现），与队列文件逐字段一致（§3.2、§4.4）。
+- 标签默认 `mutation` + `nightly`，支持 `--labels`/`--label` 与 `MUTATION_ISSUE_LABELS` 配置并始终保留 `mutation`（§5）；默认不指派 assignee（§6）。
 
 生产者与消费者：
 
@@ -74,7 +74,7 @@ mutated：
 
 ## 1. 分组与生成范围
 
-- **输入**：豁免过滤后的统一变异体报告。被豁免的变异体不得出现在任何 issue 或队列文件中——这是豁免契约的铁律（[equivalent-mutants.md §9](equivalent-mutants.md)），在本模板中的体现是：分组输入已经过滤完毕，本文档不再处理豁免。
+- **输入**：豁免过滤后的统一变异体报告，并按可选最小可行动存活体阈值（`--min-survivors` / `MUTATION_MIN_SURVIVORS`，默认 `1`）过滤低噪文件组。被豁免的变异体或低于阈值的文件组不得出现在任何 issue 或队列文件中；若调用方未传 `--exemptions` 且当前目录存在 `.equivalent-mutants.json`（未传 `--no-exemptions`），脚本自动加载并校验它（[equivalent-mutants.md §9](equivalent-mutants.md)）。
 - **分组键**：mutant 的 `file` 字段，字节级精确相等（项目根相对 POSIX 路径，保留大小写与子目录，同[统一格式文档 §3.2](unified-mutation-report.md)）。不做路径归一，不做目录折叠，不做大小写折叠。
 - **每组产出**：恰好一个 issue（§2、§3）加恰好一个队列文件（§4）。
 - **空输入**：报告 `mutants` 为空数组，或全部被豁免剔除时，不创建任何 issue、不写任何队列文件，脚本按成功处理（空输入是合法状态，同[统一格式文档 §1](unified-mutation-report.md)）。
@@ -103,8 +103,15 @@ mutated：
 
 `{file}` 在 {timestamp} 的夜跑中有 {N} 个存活变异体（工具：{tool}）。以下清单与机读数据一致，处理方法见文末指引。
 
+行区间聚类（共 {N} 条，合并为 {C} 个区间[；原生 ID：`{nativeId}`...]）：
+
+| 区间 | 条数 | 变异类型 | ID / 原生 ID |
+| --- | --- | --- | --- |
+| L{start}-L{end} | {k} | `{mutationType}`... | `{id}` (`{nativeId}`)... |
+
 ### {id}：line {line}
 
+[- nativeId：`{nativeId}`（`mutmut show {nativeId}` / `mutmut apply {nativeId}`）]
 - column：{column}
 - mutationType：`{mutationType}`
 - status：`{status}`
@@ -132,7 +139,7 @@ mutated：
 （固定文案，全文见 §3.4）
 ````
 
-- 三个二级小节（存活变异体 / 机读数据 / 补测指引）必须存在、顺序固定、标题文字逐字使用上述措辞；变异体小节按统一报告 §3.5 排序（`file` 升序，同文件内 `line`、`column` 升序），与队列文件 `mutants` 数组同序。
+- 三个二级小节（存活变异体 / 机读数据 / 补测指引）必须存在、顺序固定、标题文字逐字使用上述措辞；为避免同一未覆盖分支裂变出多条导致高估工作量，在清单前附带行区间轻量聚类表（相邻行距 ≤5 行合并展示区间、条数、类型汇总与原生 ID）；变异体小节按统一报告 §3.5 排序（`file` 升序，同文件内 `line`、`column` 升序），与队列文件 `mutants` 数组同序。
 - 变异体小节的三级标题形状 `{id}：line {line}` 固定（全角冒号）。
 - body 模板的固定措辞属于契约（§9）：改一个字的固定文案都是契约变更，脚本不得自行发挥。
 
@@ -144,7 +151,7 @@ mutated：
 | `{timestamp}` | 报告顶层 `timestamp` | 原样代入（ISO-8601 UTC） |
 | `{N}` | 该组 mutant 数（豁免过滤后） | 十进制整数 |
 | `{tool}` | 报告顶层 `tool` | 原样代入（`stryker` 或 `mutmut`） |
-| `{id}` / `{line}` / `{column}` / `{mutationType}` / `{status}` / `{original}` / `{mutated}` | mutant 同名字段 | 原样代入；`mutationType`、`status` 以反引号包裹 |
+| `{id}` / `{nativeId}` / `{line}` / `{column}` / `{mutationType}` / `{status}` / `{original}` / `{mutated}` | mutant 同名字段 | 原样代入；`nativeId` 存在时补充呈现；`mutationType`、`status` 以反引号包裹 |
 | `{queuePath}` | §4.1 命名规则 | 即 `.mutation-queue/{file}.json` |
 
 所有占位符一律**原样代入**：脚本不得改写、截断、省略或重新计算任何字段值。`original` / `mutated` 尤其禁止截断——代码块里的片段就是数据本体，人靠它读 diff，agent 靠它与队列文件对齐。
@@ -249,8 +256,8 @@ issue body 清单与队列文件 `mutants` 必须来自同一分组、同序、�
 | `mutation` | 是 | `B60205` | 夜跑变异测试：存活变异体补测 | 本闭环所有 issue 的唯一类别标签；去重检索（§7）与人工过滤都按它进行 |
 | `nightly` | 是 | `1D76DB` | 由夜跑自动补强闭环创建 | 标记来源是自动化夜跑，与人工创建的 issue 区分 |
 
-- 每个创建的 issue 必须同时带这两个标签。脚本只添加这两个，不多加（仓库可按自己策略另行补标签，但那不进本契约）。
-- **创建前确保标签存在**：脚本先读 `gh label list`，缺哪个用 `gh label create` 补哪个（幂等，可安全重跑）。颜色与描述是建议值；同名标签已存在时不改动它。
+- 每个创建的 issue 默认带 `mutation` + `nightly` 两个标签；支持通过 CLI `--labels` / `--label` 或环境变量 `MUTATION_ISSUE_LABELS` 自定义或追加路由标签（如 `route:*`），但脚本始终自动保留 `mutation` 以保证 §7 去重锚点有效。
+- **创建前确保标签存在**：脚本先读 `gh label list --limit 1000`，缺哪个用 `gh label create` 补哪个（幂等，可安全重跑）。颜色与描述是建议值（自定义标签采用默认色与说明）；同名标签已存在时不改动它。
 - 不引入工具标签（`stryker` / `mutmut`）：工具信息在 body 与队列文件里，标签集合保持最小，去重检索的结果才干净。想按工具过滤的仓库用 body 检索即可。
 
 ## 6. assignee 策略
@@ -263,7 +270,7 @@ issue body 清单与队列文件 `mutants` 必须来自同一分组、同序、�
 
 - **去重键**：`[Mutation] {file} - ` 前缀（注意结尾含一个空格）+ `mutation` 标签 + open 状态。存在匹配的 open issue 时不创建新 issue，在运行摘要中记一条跳过（含目标 issue 编号）。
 - **前缀匹配而非全等匹配**的理由：标题里的 `N` 是创建时刻的计数，下一轮该文件存活数变化后全等匹配会失配，从而为同一文件再开一条 open issue——这正是要去掉的噪音。
-- **检索实现约定**：`gh issue list --state open --label mutation --json number,title` 取回候选后，在脚本内做**精确字符串前缀过滤**。不依赖 GitHub 搜索语法解析 `[Mutation]` 这类方括号词（搜索分词不可靠），客户端过滤才是权威判定。
+- **检索实现约定**：`gh issue list --state open --label mutation --limit 1000 --json number,title` 取回候选后（传入 `--limit 1000` 避开 GitHub CLI 默认 30 条上限导致的漏判重复建单），在脚本内做**精确字符串前缀过滤**。不依赖 GitHub 搜索语法解析 `[Mutation]` 这类方括号词（搜索分词不可靠），客户端过滤才是权威判定。
 - **跳过创建不影响队列文件**：队列文件每轮照常重写覆盖，agent 读到的永远是本轮数据；去重跳过组的队列文件带既有 open issue 编号（`issueNumber`，§4.3）。创建与跳过都在各自操作完成后**立即原子落盘**（临时文件 + rename 覆盖），gh 中途失败时已完成组的条目保留、失败组不写。open issue 里旧的 `N` 与本轮计数可以不一致——issue 是入口指针，队列文件才是事实。
 - **同名 issue 已关闭不阻塞新建**：文件修复（issue 被关闭）后再次出现存活变异体，是新的补测需求，应当建新 issue。
 - **dry-run**：不调用 GitHub API，不创建 issue、不确保标签；队列文件照常写出（`issueNumber` 省略，§4.3），并把每组的 body 预览写盘供检查（预览文件路径由施工票确定）。

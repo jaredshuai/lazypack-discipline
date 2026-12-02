@@ -31,21 +31,24 @@ npx stryker run
 
 3. 预期输出：控制台先打进度条，结束输出逐文件分数表（`# killed`、`# total`、`mutation score`）与总分；完整 HTML 报告写入 `reports/mutation.html`，JSON 报告写入 `reports/mutation/mutation.json`。退出码：变异分数不低于 `thresholds.break` 时为 0，低于时为 1（未配置 `break` 时恒为 0）。
 
-### Python 项目（mutmut）
+### Python 项目（mutmut 2.x）
 
-1. 安装（mutmut 3+；Windows 需在 WSL 内运行，mutmut 依赖 fork）：
+1. 安装（**固定安装 `mutmut<3`**；Windows 需在 WSL 内运行，mutmut 依赖 `fork`）：
 
 ```bash
-pip install mutmut
+pip install "mutmut<3"
+mutmut version   # 核验可用性；注意 2.x 中 mutmut --version 会退出码 2
 ```
 
-2. 最小运行（自动探测 `tests/` 或 `test/` 与源码目录）：
+> 说明：本仓工具链、解析器与夜跑模板按 mutmut 2.x（`.mutmut-cache`）设计；mutmut 3.x 改用 `mutants/` 目录并弃用了 `setup.cfg [mutmut]` 旧键，与本仓夜跑链路不兼容。
+
+2. 最小运行（自动探测 `tests/` 或 `test/` 与 `src/`，或在 `setup.cfg [mutmut]` 显式配置；注意 `runner` 必加 `--continue-on-collection-errors`，见 §3.6）：
 
 ```bash
 mutmut run
 ```
 
-3. 预期输出：`Killed` / `Survived` / `Timeout` 等计数与变异总分；中断后可随时续跑。结果缓存在项目根的 `mutants/` 目录，`mutmut browse` 打开交互界面逐个查看存活变异体。
+3. 预期输出：实时显示 `Killed` / `Timeout` / `Suspicious` / `Survived` / `Skipped` 计数，结果缓存在项目根的 `.mutmut-cache`（SQLite）。中断后可随时续跑；用 `mutmut results` 查看汇总、`mutmut show <id>` 或 `mutmut show all` 查看 diff、`mutmut apply <id>` 在工作区重放单个变异体。
 
 跑通最小运行后，按第 1 章冻结基线，再按第 3 章把变异范围收敛到逻辑层。
 
@@ -178,7 +181,7 @@ CRAP 超标表示「复杂度高 × 覆盖差」，是变异测试的重点目�
    - 确定不存在（给出可检验的论证：数学恒等、不可达分支、代码不变式）：判定等价。
 3. **记录**：等价判定必须落盘到版本库内的 `equivalent-mutants.json`（schema 见 §2.4），并写明 `reason`。「大概等价」没有论证，不允许入清单。
 
-> **位置约定**：`equivalent-mutants.json` 放在项目根、纳入版本库，与工具状态目录平级（Stryker 的 `reports/`、mutmut 3 的 `mutants/`、mutmut 2 的 `.mutmut-cache`）。不要放进 Stryker 的 `.stryker-tmp/`——那是每次运行后会被清理的沙箱，放进去等于丢记录。
+> **位置约定**：`.equivalent-mutants.json` 放在项目根、纳入版本库，与工具状态目录平级（Stryker 的 `reports/`、mutmut 2.x 的 `.mutmut-cache`）。不要放进 Stryker 的 `.stryker-tmp/`——那是每次运行后会被清理的沙箱，放进去等于丢记录。
 
 ### 2.3 决策树
 
@@ -200,7 +203,7 @@ CRAP 超标表示「复杂度高 × 覆盖差」，是变异测试的重点目�
    └─ Q3. 等价体是系统性模式吗？（同一模块同一操作符反复等价）
           ├─ 是 → 配置级豁免（仍须在 equivalent-mutants.json 记一条 reason，注明「配置豁免」）
           │        Stryker：mutator.excludedMutations 排除该操作符，并用 mutate 范围限定到该模块
-          │        mutmut：do_not_mutate_patterns 正则，或 # pragma: no mutate 注释
+          │        mutmut 2.x：paths_to_exclude 配置，或行尾 # pragma: no mutate 注释
           └─ 否（孤立个案）→ 记入 equivalent-mutants.json（§2.4），继续跑
 ```
 
@@ -226,7 +229,7 @@ CRAP 超标表示「复杂度高 × 覆盖差」，是变异测试的重点目�
 
 | 字段 | 说明 |
 | --- | --- |
-| `mutantId` | 工具报告中的变异体标识（Stryker JSON 报告的数字 id；mutmut 3 用 `模块.函数_序号` 形式） |
+| `mutantId` | 工具报告中的变异体标识（Stryker JSON 报告的 id；mutmut 2.x 为整数 mutant ID，对应 `mutmut show <id>`） |
 | `file` / `line` | 变异所在的文件与行号 |
 | `operator` | 变异操作符，用工具报告里的名称（如 StrykerJS 的 `EqualityOperator`） |
 | `reason` | 为什么等价：给出可检验的论证（恒等式、不变式或不可达性），不接受「看起来等价」 |
@@ -308,7 +311,7 @@ def shipping_fee(subtotal_cents: int, is_member: bool) -> int:
 适配层：
 
 ```python
-# src/adapters/cli.py —— do_not_mutate：纯透传
+# src/adapters/cli.py —— 不列入 paths_to_mutate（或写入 paths_to_exclude）：纯透传
 import sys
 
 from domain.pricing import shipping_fee
@@ -367,42 +370,39 @@ def main(argv: list[str]) -> int:
 - `thresholds` 即 §1 的冻结门禁：分数低于 `break` 退出码 1；`high` / `low` 只影响报告颜色。三个键必须同时给出（或 `"break": null` 表示永不因分数失败）。
 - `ignorePatterns` 只决定哪些文件不拷进沙箱，不能用它替代 `mutate` 做变异豁免。
 
-### 3.6 mutmut 配置示例（Python）
+### 3.6 mutmut 2.x 配置示例（Python）
 
-文件：项目根 `setup.cfg`（官方语法；路径为换行分隔的 glob）：
+文件：项目根 `setup.cfg`（固定 `mutmut<3` 口径；注意 `paths_to_mutate`、`paths_to_exclude` 与 `runner` 为 2.x 键名，**不要**使用 3.x 的 `source_paths` 或 `do_not_mutate`）：
 
 ```ini
 [mutmut]
-source_paths=src/
-pytest_add_cli_args_test_selection=tests/
-do_not_mutate=
-    src/adapters/*
-    */__init__.py
+paths_to_mutate = src/domain/,src/services/
+tests_dir = tests/
+paths_to_exclude = *__init__.py,src/adapters/*
+runner = python -m pytest -x --assert=plain --continue-on-collection-errors
 ```
 
-- `source_paths`：paths-to-mutate，只列逻辑层目录，适配层不列入即为结构性豁免。
-- `pytest_add_cli_args_test_selection`：runner 选项，控制 pytest 的测试选择参数（等价于命令行 `pytest tests/`）。
-- `do_not_mutate`：在 `source_paths` 之外再排除的 glob，上面把可能被通配进来的适配层与 `__init__.py` 显式挡掉。
+- `paths_to_mutate`：只列逻辑层目录，适配层不列入即为结构性豁免；**必须单行逗号/冒号分隔**（`ConfigParser` 会保留续行里的 `\n`，导致路径拆分失败）。
+- `runner`：**必加 `--continue-on-collection-errors`**（同时须单行）。`mutmut 2.x` 的 `tests_pass` 仅把 pytest 退出码 `1` 视为测试失败；当变异触发 import 期崩溃时 pytest 以收集错误（退出码 `2`）结束，若不加该参数会被误标为 `Survived`。
+- `paths_to_exclude`：按 fnmatch 排除模式在 `paths_to_mutate` 内部进一步过滤（如 `*__init__.py`）。
+- 使用 `pyproject.toml` 时，`mutmut 2.5.1` 读取 `[tool.mutmut]` 段中的同名 2.x 键（`paths_to_mutate`、`tests_dir`、`paths_to_exclude`、`runner`），且优先级高于 `setup.cfg`；请勿写入 3.x 的 `source_paths`、`pytest_add_cli_args_test_selection` 等未知键。
 
-用 `pyproject.toml` 时（数组形式，官方文档同页给出）：
+**mutmut 2.x 常见陷阱（必读）**：
 
-```toml
-[tool.mutmut]
-source_paths = ["src/"]
-pytest_add_cli_args_test_selection = ["tests/"]
-```
+1. **`test_time_multiplier` 与 `test_time_base`**：`mutmut 2.x` 仅在 CLI 参数取假值时才读取配置文件，而 CLI 默认 `--test-time-multiplier=2.0` 恒真，导致配置里的 `test_time_multiplier` 被静默忽略；`setup.cfg` 里的 `test_time_base` 还会被 `ConfigParser` 读作字符串并在运行时引发 `TypeError`。需要调高可疑阈值避免 CI 抖动误判时，请通过 CLI `--test-time-multiplier` / `--test-time-base` 或环境变量 `MUTMUT_TEST_TIME_MULTIPLIER` / `MUTMUT_TEST_TIME_BASE` 传给 `nightly-mutation-runner.sh` / workflow。
+2. **不存在的路径被静默丢弃**：`paths_to_mutate` 写错目录不会报错而是被 `split_paths` 静默忽略（仅全部失效时报错）；配好后须核对 `mutmut results` 覆盖到的文件。
+3. **改 `runner` 不会自动失效 `.mutmut-cache`**：缓存只哈希源码与测试文件，修改 `runner` 参数后须手动 `rm -f .mutmut-cache` 清缓存再重跑。
+4. **`from __future__ import annotations` 下的 `str | None` → `str & None`**：开启延迟求值注解后，`mutmut 2.x` 对类型注解中 `|` 的变异不会触发运行时类型求值错误，属于必然等价变异体，可用行尾 `# pragma: no mutate` 豁免。
 
-mutmut 没有分数阈值选项：门禁线用 §1.3 的基线文件加脚本比对实现。个别行或块用官方 pragma 豁免：
+mutmut 没有内置分数阈值选项：门禁线用 §1.3 的基线文件加脚本比对实现。个别确认等价的代码行使用 mutmut 2.x 行级 pragma（2.x **没有** `# pragma: no mutate block` 块级写法）：
 
 ```python
-def render(rows):  # pragma: no mutate block —— 整块豁免（纯展示装配，胶水）
-    out = []
-    for r in rows:
-        out.append(str(r))
-    return "\n".join(out)
+def render(row):
+    label: str | None = row.get("label")  # pragma: no mutate（from __future__ annotations 下 | -> & 等价）
+    return str(label or "")
 ```
 
-临时只测某个函数可用 CLI 通配：`mutmut run "my_module*"`。
+临时只测单个文件或单个变异体可用：`mutmut run src/domain/pricing.py` 或 `mutmut run <mutant_id>`（3.x 的通配符参数 `mutmut run "my_module*"` 在 2.x 中不适用）。
 
 ### 3.7 与 CRAP 计算器的配合
 

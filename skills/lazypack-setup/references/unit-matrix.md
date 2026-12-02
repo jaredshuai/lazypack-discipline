@@ -18,7 +18,7 @@
 | `lazypack-core` | `core` | 0.7.0 | 夹具测试 [2026-11-29](https://github.com/jaredshuai/lazypack-discipline/actions/runs/46196266180/job/141138040641)<br>夹具测试 [2026-11-11](https://github.com/jaredshuai/lazypack-discipline/actions/runs/42965978337/job/130343195395) | 宿主验收 [2026-10-19](https://github.com/jaredshuai/lazypack-discipline/issues/82#issuecomment-6257868627)<br>夹具测试 [2026-11-29](https://github.com/jaredshuai/lazypack-discipline/actions/runs/46196266180/job/141138040517)<br>夹具测试 [2026-11-11](https://github.com/jaredshuai/lazypack-discipline/actions/runs/42965978337/job/130343195694) | 夹具测试 [2026-11-29](https://github.com/jaredshuai/lazypack-discipline/actions/runs/46196266180/job/141138040531)<br>夹具测试 [2026-11-11](https://github.com/jaredshuai/lazypack-discipline/actions/runs/42965978337/job/130343195371) |
 | `python-uv-ruff` | `preset` | 0.1.0 | 夹具测试 [2026-11-30](https://github.com/jaredshuai/lazypack-discipline/actions/runs/46389825240/job/141749191340) | 未验证 | 未验证 |
 | `ts-biome-vitest` | `preset` | 0.1.0 | 夹具测试 [2026-11-30](https://github.com/jaredshuai/lazypack-discipline/actions/runs/46389825240/job/141749191340) | 未验证 | 未验证 |
-| `mutation-testing` | `recipe` | 1.0.0 | 夹具测试 [2026-11-11](https://github.com/jaredshuai/lazypack-discipline/actions/runs/42965978337/job/130343195368) | 未验证 | 未验证 |
+| `mutation-testing` | `recipe` | 1.1.0 | 夹具测试 [2026-11-11](https://github.com/jaredshuai/lazypack-discipline/actions/runs/42965978337/job/130343195368)（旧版 1.0.0） | 未验证 | 未验证 |
 | `react-vite-app-shell` | `recipe` | 1.0.1 | 宿主验收 [2026-11-10](https://github.com/jaredshuai/lazypack-discipline/pull/103#issuecomment-6758462755) | 宿主验收 [2026-11-10](https://github.com/jaredshuai/lazypack-discipline/pull/103#issuecomment-6760385015) | 未验证 |
 
 ## 证据明细

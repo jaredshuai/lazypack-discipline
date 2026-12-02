@@ -2,7 +2,8 @@
 # 夜跑变异测试闭环 systemd service 模板（user 级，无需 root）
 # =============================================================================
 # 作用：定义由 mutation-testing.timer 每天定时触发的一次性任务，实际执行
-#       scripts/nightly-mutation-runner.sh（完整闭环与前置条件见该脚本头注）。
+#       scripts/nightly-mutation-runner.sh（完整闭环与前置条件见该脚本头注；
+#       Python 链路已内置导出 mutmut-results-export.json 并必跑基线检查）。
 #
 # 安装（与 mutation-testing.timer 配套）：
 #   1. 把lazypack-setup 包 assets/mutation/scripts/ 下的工具与 nightly-mutation-runner.sh
@@ -39,5 +40,9 @@ ExecStart=/usr/bin/env bash /home/YOUR_USER_HERE/projects/YOUR_REPO_HERE/scripts
 # issue 创建需要 gh 凭据：默认用 gh auth login 的持久凭据；无人值守环境可
 # 取消下行注释改用显式 token（用 systemctl --user show-environment 核对注入）
 #Environment=GH_TOKEN=YOUR_TOKEN_HERE
+# 可选：mutmut 2.x 超时阈值与 issue 标签/最小阈值控制（见 runner 头注）
+#Environment=MUTMUT_TEST_TIME_MULTIPLIER=3.0
+#Environment=MUTATION_ISSUE_LABELS=mutation,nightly,route:core
+#Environment=MUTATION_MIN_SURVIVORS=1
 # 变异测试常以小时计，超时按项目规模调整；超时按失败处理并中止闭环
 TimeoutStartSec=4h
