@@ -3,7 +3,7 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "d7e46ae2e3bdb65f509bc1a0c68792224c1cf4b19d7a6f91be43722ccea522e5"
+      "sha256": "e4f7ddf4d60dc23c2ab1372ebb68ab4077c0edb30e8122a28f3c843f6b6042b5"
     },
     {
       "path": "assets/mutation/config/crontab.example",
@@ -255,7 +255,7 @@
     },
     {
       "path": "references/managed-blocks.md",
-      "sha256": "217ced4dea3f4a7203a11e519b4be2802c39a8c537be0eda6a9850131999a28f"
+      "sha256": "125a2f0b557b3ce6b519e52744f6694b0d12df89cc1b7031dce7d468f66e524b"
     },
     {
       "path": "references/retention-sections.md",
@@ -263,7 +263,7 @@
     },
     {
       "path": "references/setup-pipeline.md",
-      "sha256": "0fd3070d9ea8b934047b0aaeb0d85e70d99f5516ed2d626afd3a6ed4fec2d1ec"
+      "sha256": "7a58d0f57f7861f6f89e8e028fcfbae45019064832993827d77e8c93aa28ac14"
     },
     {
       "path": "references/unit-matrix.md",
@@ -271,7 +271,7 @@
     },
     {
       "path": "references/verification.md",
-      "sha256": "ab8807bfeabe635d9431dc77ba8f4dfa977762b76eb6e8d646598040d11df1c6"
+      "sha256": "46254ec0a72622f518cabd941f94abe539f0568d9206e0a62a81c927b66f9266"
     },
     {
       "path": "scripts/doc_executor.mjs",
@@ -303,7 +303,7 @@
     },
     {
       "path": "scripts/setup_helper.mjs",
-      "sha256": "510664dbca521bf41b35be9fe6a6e5a520a88000f02a63929b47bb0a439791c7"
+      "sha256": "ae60f9a0254c72dbe532e3b86e09617b3e58cea222a514c10e01942ee824e297"
     },
     {
       "path": "scripts/unit_contracts.mjs",

@@ -14,6 +14,7 @@
  *
  * #113 迁移顺序第 4 项：新增生效动作与 verify 测试组，覆盖 core.hooksPath 先读后写、二次重跑零写入、
  * 可执行位校验、基线漂移检出、验证结果文件结构，以及 git hook run 的默认不实跑与显式授权实跑。
+ * 安全回归另覆盖 Git worktree 根、includes、写站点第三值、权限/硬链接、命令事实与 configured hooks 前置门禁。
  *
  * 和净室测试一样，只把 skills/lazypack-setup/ 拷到系统临时目录，运行拷出的那份脚本；
  * 夹具仓拷到旁边。临时根取规范真实路径（macOS 的 /var 是符号链接，Windows 的 TEMP
@@ -792,8 +793,17 @@ test('render 无动作时不输出确认清单，execute 与 verify 缺参数拒
 });
 
 // ---------------------------------------------------------------------------
-function makeSetupWorkspace(t, { scripts = { test: 'node --test' }, judgments = null, setup = {} } = {}) {
+function makeSetupWorkspace(t, { scripts = { test: 'node --test' }, judgments = null, setup = {}, spaced = false } = {}) {
   const workspace = makeBareWorkspace(t);
+  if (spaced) {
+    const originalRoot = workspace.root;
+    workspace.root = `${originalRoot} with spaces`;
+    fs.renameSync(originalRoot, workspace.root);
+    workspace.skill = path.join(workspace.root, 'lazypack-setup');
+    workspace.repo = path.join(workspace.root, 'repo');
+    workspace.out = path.join(workspace.root, 'artifacts');
+    t.after(() => fs.rmSync(workspace.root, { recursive: true, force: true }));
+  }
   workspace.answers = path.join(workspace.out, 'answers.json');
   fs.writeFileSync(path.join(workspace.repo, 'package.json'), `${JSON.stringify({ scripts }, null, 2)}\n`, 'utf8');
   workspace.judgments = judgments ?? [
@@ -885,7 +895,9 @@ test('setup actions：确定性 spec、resolved 槽保留聚合命令、换行�
   const first = helper(workspace, ['execute', '--cwd', workspace.repo, '--plan', planFile, '--approved-fp', planned.planFp], { expect: EXIT.OK });
   const firstResult = JSON.parse(first.stdout.trim().split(/\r?\n/).at(-1));
   assert.equal(firstResult.status, 'applied');
-  assert.equal('baselineReady' in firstResult, false);
+  assert.equal(typeof firstResult.baselinePath, 'string');
+  assert.equal(fs.existsSync(firstResult.baselinePath), true, '内部基线必须保留给后续 verify');
+  t.after(() => fs.rmSync(path.dirname(firstResult.baselinePath), { recursive: true, force: true }));
   const hook = fs.readFileSync(path.join(workspace.repo, '.githooks', 'pre-commit'), 'utf8');
   assert.ok(hook.includes("FORMAT_CMD='printf '\\''fmt'\\''\nnext'\n"), '含单引号与换行的 FORMAT_CMD 应准确转义落地');
   assert.ok(hook.includes("LINT_CMD='printf lint'\n"), '未占用 lint 槽应由 preset 补齐');
@@ -2077,6 +2089,7 @@ test('生效动作：plan 先读后写列出 git-config-set（POSIX 再列 chmod
     value: '.githooks',
     scope: 'local',
     current: null,
+    effectiveCurrent: null,
     effect: 'apply'
   });
   assert.equal(first.plan.covers.includes('hook-activation'), true);
@@ -2146,14 +2159,14 @@ test('core.hooksPath 已是 .githooks：计划为 noop、execute 不碰 .git/con
   gitIn(custom.repo, ['config', '--local', 'core.hooksPath', '.husky']);
   const refused = plan(custom, scan(custom).file, { expect: EXIT.ERROR });
   assert.equal(refused.plan, null, '自定义 hooksPath 不出计划');
-  assert.match(refused.result.stderr, /已是「\.husky」，不是 \.githooks；不覆盖既有 Hook 路由/);
+  assert.match(refused.result.stderr, /有效值已是「\.husky」，不是 \.githooks；不覆盖既有 Hook 路由/);
   assert.equal(localHooksPath(custom), '.husky', '既有配置原样保留');
   assert.equal(fs.existsSync(path.join(custom.repo, '.githooks')), false, '拒绝时零写入');
 
   const noGit = makeSetupWorkspace(t);
   fs.rmSync(path.join(noGit.repo, '.git'), { recursive: true, force: true });
   const errored = plan(noGit, scan(noGit).file, { expect: EXIT.ERROR });
-  assert.match(errored.result.stderr, /读取本地 core\.hooksPath 失败（git 退出码 128）/);
+  assert.match(errored.result.stderr, /无法确认 Git worktree 根：fatal: not a git repository/);
   assert.equal(errored.plan, null);
 });
 
@@ -2163,7 +2176,7 @@ test('execute：出计划后 core.hooksPath 被改成第三值时在任何写入
   gitIn(drifted.repo, ['config', '--local', 'core.hooksPath', '.husky']);
   const before = snapshotRepo(drifted);
   const blocked = helper(drifted, ['execute', '--cwd', drifted.repo, '--plan', first.file, '--approved-fp', first.plan.planFp], { expect: EXIT.ERROR });
-  assert.match(blocked.stderr, /TARGET_BASELINE_DRIFT_BLOCKED: 本地 core\.hooksPath 自出计划后变了（出计划时 未设置，现在 「\.husky」），不覆盖/);
+  assert.match(blocked.stderr, /TARGET_BASELINE_DRIFT_BLOCKED: core\.hooksPath 自出计划后变了（直接本地值：出计划时 未设置，现在 「\.husky」；有效值：出计划时 未设置，现在 「\.husky」），不覆盖/);
   assert.deepEqual(snapshotRepo(drifted), before, '阻断发生在任何写入之前');
   assert.equal(fs.existsSync(path.join(drifted.repo, 'CODING_STANDARDS.md')), false);
 
@@ -2189,7 +2202,11 @@ test('计划伪造防线：git-config-set 只许写本地 core.hooksPath=.githoo
     { name: 'chmod 别的路径', mutate: (p) => { p.actions.push({ action: 'chmod-exec', path: 'scripts/x.sh', mode: '755' }); }, re: /PLAN_ACTION_UNAUTHORIZED/ },
     { name: 'chmod 排在 Hook 写入之前', mutate: (p) => { p.actions.unshift({ action: 'chmod-exec', path: HOOK_REL, mode: '755' }); }, re: /PLAN_ACTION_INVALID: chmod-exec 必须排在/ },
     { name: 'git-config 排在 Hook 写入之前', mutate: (p) => { p.actions.unshift({ ...p.actions[hooksIndex] }); }, re: /PLAN_ACTION_INVALID: git-config-set 必须排在/ },
-    { name: '重复的 chmod', mutate: (p) => { p.actions.push({ action: 'chmod-exec', path: HOOK_REL, mode: '755' }, { action: 'chmod-exec', path: HOOK_REL, mode: '755' }); }, re: /PLAN_ACTION_COLLISION/ },
+    { name: '重复的 chmod', mutate: (p) => {
+      const target = chmodActionOf(p);
+      const fallback = { action: 'chmod-exec', path: HOOK_REL, current: null, mode: '755', effect: 'apply' };
+      p.actions.push(target ? { ...target } : fallback, target ? { ...target } : { ...fallback });
+    }, re: /PLAN_ACTION_COLLISION/ },
     { name: 'mode 不是八进制', mutate: (p) => {
       const target = chmodActionOf(p);
       if (target) target.mode = 'rwxr-xr-x';
@@ -2240,7 +2257,7 @@ test('可执行位（POSIX）：execute 后有执行位、verify 核对；被去
 });
 
 test('verify：验证结果文件 lazypack-result/1 的结构、三项核验与未运行原因；不带 --out 时标准输出同一份 JSON；--out 在目标仓内拒绝', (t) => {
-  const ws = makeSetupWorkspace(t);
+  const ws = makeSetupWorkspace(t, { spaced: true });
   const { file, plan: planned } = planNamed(ws, scan(ws).file, 'plan.json');
   const baseline = snapshotBaseline(ws, planned, 'pass-1');
   execute(ws, file, planned, { baseline });
@@ -2248,7 +2265,7 @@ test('verify：验证结果文件 lazypack-result/1 的结构、三项核验与�
   const { result, report } = verify(ws, file, { baseline, out: outFile });
   assert.equal(result.status, EXIT.OK);
   assert.equal(result.stderr, '');
-  assert.match(result.stdout, /核验完成：outcome partial（通过 2，失败 0，未运行 1）/);
+  assert.match(result.stdout, /核验完成：outcome partial（通过 2，失败 0，未验证 0，未运行 1）/);
   assert.equal(report.schema, 'lazypack-result/1');
   assert.equal(report.repoRoot, fs.realpathSync.native(ws.repo));
   assert.equal(report.planFp, planned.planFp);
@@ -2268,7 +2285,7 @@ test('verify：验证结果文件 lazypack-result/1 的结构、三项核验与�
     { ran: blocks.ran, exit: blocks.exit, status: blocks.status, files: blocks.files, failures: blocks.failures, timedOut: blocks.timedOut },
     { ran: true, exit: 0, status: 'passed', files: managedCount, failures: [], timedOut: false }
   );
-  assert.match(blocks.command, /^node managed_blocks\.mjs verify --cwd \S+ --baseline \S+$/);
+  assert.equal(blocks.command, `node managed_blocks.mjs verify --cwd ${ws.repo} --baseline ${baseline}`, '命令记录必须保留含空格的实际仓路径与基线路径');
   const hookStatic = checkOf(report, 'hook-static');
   assert.deepEqual(
     { ran: hookStatic.ran, exit: hookStatic.exit, status: hookStatic.status, mode: hookStatic.mode, code: hookStatic.code, executableBit: hookStatic.executableBit },
@@ -2417,8 +2434,8 @@ test('hook-runtime：默认不实跑（partial）；--hook-run authorized 经 gi
   const blind = readJson(blindFile);
   const blindRuntime = checkOf(blind, 'hook-runtime');
   assert.deepEqual(
-    { exit: blindRuntime.exit, status: blindRuntime.status, invocation: blindRuntime.invocation, gate: blindRuntime.gate },
-    { exit: 0, status: 'unverified', invocation: 'unverified', gate: 'unverified' }
+    { ran: blindRuntime.ran, exit: blindRuntime.exit, status: blindRuntime.status, code: blindRuntime.code },
+    { ran: false, exit: null, status: 'not-run', code: 'RUNTIME_PREREQUISITE_FAILED' }
   );
   assert.equal(blind.outcome, 'blocked', '块外字节被改，托管块与静态验收同时失败');
   fs.writeFileSync(hookFile(ws), hookBytes);
@@ -2446,4 +2463,240 @@ test('hook-runtime：默认不实跑（partial）；--hook-run authorized 经 gi
   );
   assert.ok(report.slots.find((slot) => slot.slot === 'test').runtime.lines.includes('❌ [lazypack] test check failed!'));
   assert.equal(checkOf(report, 'managed-blocks').status, 'passed', '门禁失败不是产物写入失败');
+});
+
+
+test('原生 Hook 绑定 Git worktree 根，保留 includes 提供的路由并拒绝自定义有效值', (t) => {
+  const nested = makeSetupWorkspace(t);
+  const packageRoot = path.join(nested.repo, 'packages', 'app');
+  fs.mkdirSync(packageRoot, { recursive: true });
+  const nestedFacts = path.join(nested.out, 'nested-facts.json');
+  helper(nested, ['scan', '--cwd', packageRoot, '--out', nestedFacts], { expect: EXIT.OK });
+  const nestedPlan = path.join(nested.out, 'nested-plan.json');
+  const mismatch = helper(nested, ['plan', '--cwd', packageRoot, '--facts', nestedFacts, '--answers', nested.answers, '--out', nestedPlan], { expect: EXIT.ERROR });
+  assert.match(mismatch.stderr, /GIT_WORKTREE_ROOT_MISMATCH/);
+  assert.equal(fs.existsSync(nestedPlan), false);
+
+  const custom = makeSetupWorkspace(t);
+  const customInclude = path.join(custom.out, 'custom-hooks.inc');
+  fs.writeFileSync(customInclude, '[core]\n\thooksPath = .husky\n');
+  gitIn(custom.repo, ['config', '--local', 'include.path', customInclude]);
+  assert.equal(localHooksPath(custom), null, '直接本地查询不跟随 include');
+  const refused = plan(custom, scan(custom).file, { expect: EXIT.ERROR });
+  assert.match(refused.result.stderr, /有效值已是「\.husky」.*含 Git includes/);
+  assert.equal(localHooksPath(custom), null, '拒绝时不新增直接本地值');
+
+  const included = makeSetupWorkspace(t);
+  const includedFile = path.join(included.out, 'managed-hooks.inc');
+  fs.writeFileSync(includedFile, '[core]\n\thooksPath = .githooks\n');
+  gitIn(included.repo, ['config', '--local', 'include.path', includedFile]);
+  const planned = planNamed(included, scan(included).file, 'included-plan.json');
+  assert.deepEqual(hooksPathActionOf(planned.plan), {
+    action: 'git-config-set',
+    path: '.githooks',
+    key: 'core.hooksPath',
+    value: '.githooks',
+    scope: 'local',
+    current: null,
+    effectiveCurrent: '.githooks',
+    effect: 'noop'
+  });
+  const before = fileMeta(path.join(included.repo, HOOKS_CONFIG_FILE));
+  const execution = execute(included, planned.file, planned.plan);
+  if (execution.baselinePath) t.after(() => fs.rmSync(path.dirname(execution.baselinePath), { recursive: true, force: true }));
+  assert.equal(actionOf(execution, 'git-config-set').status, 'already-set');
+  assert.equal(localHooksPath(included), null, 'include 已提供目标路由时不写直接本地值');
+  assert.deepEqual(fileMeta(path.join(included.repo, HOOKS_CONFIG_FILE)), before);
+});
+
+test('git-config-set 写站点拒绝托管块写入期间出现的第三值，不覆盖外部配置', (t) => {
+  const ws = makeSetupWorkspace(t);
+  const planned = planNamed(ws, scan(ws).file, 'plan.json');
+  const managed = path.join(ws.skill, 'scripts', 'managed_blocks.mjs');
+  const implementation = path.join(ws.skill, 'scripts', 'managed_blocks_impl.mjs');
+  fs.renameSync(managed, implementation);
+  fs.writeFileSync(managed, `import fs from 'node:fs';\nimport { spawnSync } from 'node:child_process';\nimport { fileURLToPath, pathToFileURL } from 'node:url';\nexport * from './managed_blocks_impl.mjs';\nconst implementation = fileURLToPath(new URL('./managed_blocks_impl.mjs', import.meta.url));\nif (process.argv[1] && pathToFileURL(fs.realpathSync(process.argv[1])).href === import.meta.url) {\n  const args = process.argv.slice(2);\n  const child = spawnSync(process.execPath, [implementation, ...args], { encoding: 'utf8' });\n  process.stdout.write(child.stdout ?? '');\n  process.stderr.write(child.stderr ?? '');\n  if (child.status === 0 && args[0] === 'write') {\n    const spec = JSON.parse(fs.readFileSync(args[args.indexOf('--spec') + 1], 'utf8'));\n    if (spec.path === 'AGENTS.md') {\n      const repo = args[args.indexOf('--cwd') + 1];\n      spawnSync('git', ['-C', repo, 'config', '--local', 'core.hooksPath', '.husky'], { encoding: 'utf8' });\n    }\n  }\n  process.exitCode = child.status ?? 1;\n}\n`);
+  const blocked = helper(ws, ['execute', '--cwd', ws.repo, '--plan', planned.file, '--approved-fp', planned.plan.planFp], { expect: EXIT.ERROR });
+  assert.match(blocked.stderr, /TARGET_BASELINE_DRIFT_BLOCKED: core\.hooksPath 自出计划后变了/);
+  assert.equal(localHooksPath(ws), '.husky', '写站点必须保留第三值，不得再改成 .githooks');
+});
+
+test('权限 no-op 先检出漂移，硬链接 Hook 在 chmod 前拒绝，permission-only 生效触发运行时核验', { skip: IS_WINDOWS ? 'POSIX 权限与硬链接场景' : false }, (t) => {
+  const drifted = makeSetupWorkspace(t, { scripts: {}, judgments: [], setup: { preset: echoPreset() } });
+  const first = planNamed(drifted, scan(drifted).file, 'plan-1.json');
+  const firstBaseline = snapshotBaseline(drifted, first.plan, 'drift-1');
+  execute(drifted, first.file, first.plan, { baseline: firstBaseline });
+  const noop = planNamed(drifted, scan(drifted).file, 'plan-noop.json');
+  assert.equal(chmodActionOf(noop.plan).effect, 'noop');
+  fs.chmodSync(hookFile(drifted), 0o644);
+  const blocked = helper(drifted, ['execute', '--cwd', drifted.repo, '--plan', noop.file, '--approved-fp', noop.plan.planFp], { expect: EXIT.ERROR });
+  assert.match(blocked.stderr, /TARGET_BASELINE_DRIFT_BLOCKED/);
+  assert.equal(fs.statSync(hookFile(drifted)).mode & 0o777, 0o644, '计划 no-op 不得静默恢复已漂移权限');
+
+  const linked = makeSetupWorkspace(t, { scripts: {}, judgments: [], setup: { preset: echoPreset() } });
+  const linkedFirst = planNamed(linked, scan(linked).file, 'plan-1.json');
+  const linkedBaseline = snapshotBaseline(linked, linkedFirst.plan, 'linked-1');
+  execute(linked, linkedFirst.file, linkedFirst.plan, { baseline: linkedBaseline });
+  const alias = path.join(linked.out, 'outside-hook-alias');
+  fs.linkSync(hookFile(linked), alias);
+  const linkedPlan = planNamed(linked, scan(linked).file, 'plan-linked.json');
+  const aliasBefore = fs.statSync(alias).mode & 0o777;
+  const rejected = helper(linked, ['execute', '--cwd', linked.repo, '--plan', linkedPlan.file, '--approved-fp', linkedPlan.plan.planFp], { expect: EXIT.UNSAFE });
+  assert.match(rejected.stderr, /UNSAFE_MULTIPLY_LINKED_HOOK/);
+  assert.equal(fs.statSync(alias).mode & 0o777, aliasBefore, '仓外硬链接名称的权限不得变化');
+
+  const permissionOnly = makeSetupWorkspace(t, { scripts: {}, judgments: [], setup: { preset: echoPreset() } });
+  const initial = planNamed(permissionOnly, scan(permissionOnly).file, 'plan-1.json');
+  const initialBaseline = snapshotBaseline(permissionOnly, initial.plan, 'permission-1');
+  execute(permissionOnly, initial.file, initial.plan, { baseline: initialBaseline });
+  fs.chmodSync(hookFile(permissionOnly), 0o644);
+  const second = planNamed(permissionOnly, scan(permissionOnly).file, 'plan-2.json');
+  assert.equal(second.plan.actions.find((action) => action.block === 'pre-commit-hook').effect, 'noop');
+  assert.equal(hooksPathActionOf(second.plan).effect, 'noop');
+  assert.equal(chmodActionOf(second.plan).effect, 'apply');
+  const secondBaseline = snapshotBaseline(permissionOnly, second.plan, 'permission-2');
+  execute(permissionOnly, second.file, second.plan, { baseline: secondBaseline });
+  const partial = verify(permissionOnly, second.file, { baseline: secondBaseline });
+  assert.equal(partial.report.outcome, 'partial');
+  assert.equal(checkOf(partial.report, 'hook-runtime').ran, false);
+  const done = verify(permissionOnly, second.file, { baseline: secondBaseline, hookRun: 'authorized' });
+  assert.equal(done.report.outcome, 'done');
+  assert.equal(checkOf(done.report, 'hook-runtime').status, 'passed');
+});
+
+test('写前基线中的故意缺席 Hook 不进入静态或运行时验证范围', (t) => {
+  const ws = makeSetupWorkspace(t, { scripts: {}, judgments: [], setup: { preset: null, hookManager: 'none' } });
+  const planned = planNamed(ws, scan(ws).file, 'plan.json');
+  assert.equal(planned.plan.actions.some((action) => action.block === 'pre-commit-hook'), false);
+  const managedScript = path.join(ws.skill, 'scripts', 'managed_blocks.mjs');
+  const filesJson = path.join(ws.out, 'with-absent-hook-files.json');
+  const baseline = path.join(ws.out, 'with-absent-hook-baseline.json');
+  const paths = [...new Set([...planned.plan.actions.filter((action) => action.action === 'managed-block-write').map((action) => action.path), HOOK_REL])];
+  fs.writeFileSync(filesJson, JSON.stringify(paths));
+  const snapshot = spawnSync(process.execPath, [managedScript, 'snapshot', '--cwd', ws.repo, '--files-json', filesJson, '--out', baseline], { encoding: 'utf8' });
+  assert.equal(snapshot.status, 0, snapshot.stderr);
+  execute(ws, planned.file, planned.plan, { baseline });
+  const verified = verify(ws, planned.file, { baseline });
+  assert.equal(verified.report.outcome, 'done');
+  for (const id of ['hook-static', 'hook-runtime']) {
+    const check = checkOf(verified.report, id);
+    assert.deepEqual({ ran: check.ran, timedOut: check.timedOut, blocking: check.blocking }, { ran: false, timedOut: false, blocking: false });
+    assert.match(check.reason, /不适用/);
+  }
+});
+
+test('授权实跑前置门禁：静态路由失败、命令事实漂移和额外 configured hooks 都零执行', (t) => {
+  const route = makeSetupWorkspace(t, { scripts: {}, judgments: [], setup: { preset: echoPreset() } });
+  const routePlan = planNamed(route, scan(route).file, 'plan.json');
+  const routeBaseline = snapshotBaseline(route, routePlan.plan, 'route');
+  execute(route, routePlan.file, routePlan.plan, { baseline: routeBaseline });
+  fs.mkdirSync(path.join(route.repo, '.other-hooks'));
+  fs.writeFileSync(path.join(route.repo, '.other-hooks', 'pre-commit'), '#!/bin/sh\nnode .other-hook.cjs\n');
+  fs.writeFileSync(path.join(route.repo, '.other-hook.cjs'), "require('node:fs').writeFileSync('route-hook-called', 'yes');\n");
+  if (!IS_WINDOWS) fs.chmodSync(path.join(route.repo, '.other-hooks', 'pre-commit'), 0o755);
+  gitIn(route.repo, ['config', '--local', 'core.hooksPath', '.other-hooks']);
+  const routeResult = verify(route, routePlan.file, { baseline: routeBaseline, hookRun: 'authorized', expect: EXIT.ERROR });
+  assert.equal(checkOf(routeResult.report, 'hook-static').status, 'failed');
+  assert.equal(checkOf(routeResult.report, 'hook-runtime').code, 'RUNTIME_PREREQUISITE_FAILED');
+  assert.equal(checkOf(routeResult.report, 'hook-runtime').ran, false);
+  assert.equal(fs.existsSync(path.join(route.repo, 'route-hook-called')), false);
+
+  const facts = makeSetupWorkspace(t, { scripts: { test: 'node gate.cjs' }, setup: { preset: echoPreset() } });
+  fs.writeFileSync(path.join(facts.repo, 'gate.cjs'), "require('node:fs').writeFileSync('changed-command-called', 'yes');\n");
+  const factsPlan = planNamed(facts, scan(facts).file, 'plan.json');
+  const factsBaseline = snapshotBaseline(facts, factsPlan.plan, 'facts');
+  execute(facts, factsPlan.file, factsPlan.plan, { baseline: factsBaseline });
+  editPackageJson(facts, (manifest) => ({ ...manifest, scripts: { ...manifest.scripts, test: 'node changed.cjs' } }));
+  const factsResult = verify(facts, factsPlan.file, { baseline: factsBaseline, hookRun: 'authorized', expect: EXIT.ERROR });
+  assert.deepEqual(checkOf(factsResult.report, 'managed-blocks').status, 'passed');
+  assert.deepEqual(checkOf(factsResult.report, 'hook-static').status, 'passed');
+  assert.equal(checkOf(factsResult.report, 'hook-runtime').code, 'TARGET_FACTS_DRIFT_BLOCKED');
+  assert.equal(checkOf(factsResult.report, 'hook-runtime').ran, false);
+  assert.equal(fs.existsSync(path.join(facts.repo, 'changed-command-called')), false);
+
+  const configured = makeSetupWorkspace(t, { scripts: {}, judgments: [], setup: { preset: echoPreset() } });
+  const configuredPlan = planNamed(configured, scan(configured).file, 'plan.json');
+  const configuredBaseline = snapshotBaseline(configured, configuredPlan.plan, 'configured');
+  execute(configured, configuredPlan.file, configuredPlan.plan, { baseline: configuredBaseline });
+  fs.writeFileSync(path.join(configured.repo, 'configured.cjs'), "require('node:fs').writeFileSync('configured-hook-called', 'yes');\n");
+  gitIn(configured.repo, ['config', '--local', '--add', 'hook.pre-commit.command', 'node configured.cjs']);
+  const configuredResult = verify(configured, configuredPlan.file, { baseline: configuredBaseline, hookRun: 'authorized', expect: EXIT.ERROR });
+  assert.equal(checkOf(configuredResult.report, 'hook-runtime').code, 'UNAPPROVED_CONFIGURED_HOOKS');
+  assert.equal(checkOf(configuredResult.report, 'hook-runtime').ran, false);
+  assert.equal(fs.existsSync(path.join(configured.repo, 'configured-hook-called')), false);
+});
+
+test('运行时证据只接受真实门禁记录，covers 不把生效动作误标为 seeds', async (t) => {
+  const ws = makeSetupWorkspace(t);
+  const helperModule = await import(pathToFileURL(path.join(ws.skill, 'scripts', 'setup_helper.mjs')).href);
+  const fake = SLOT_NAMES.map((slot) => `[lazypack] ${slot}: not executing`).join('\n');
+  assert.ok(helperModule.slotRuntimeEvidence(fake).every((slot) => slot.reached === false));
+  const real = [
+    '[lazypack] Running format: echo format',
+    'done [lazypack] lint check passed.',
+    '[lazypack] type: reused aggregate result from lint (passed)',
+    '[lazypack] test: skipped (unwired / tool missing)'
+  ].join('\n');
+  assert.ok(helperModule.slotRuntimeEvidence(real).every((slot) => slot.reached === true));
+  assert.deepEqual(helperModule.coversForActions([
+    { action: 'managed-block-write' },
+    { action: 'git-config-set' },
+    { action: 'chmod-exec' }
+  ]), ['gate-slots', 'managed-blocks', 'hook-activation']);
+  assert.deepEqual(helperModule.coversForActions([{ action: 'seed-copy-if-absent' }]), ['gate-slots', 'seeds']);
+});
+
+test('verify 输出不能覆盖计划或基线；新建 seed 漂移阻断而保留 seed 可本地修改', (t) => {
+  const created = makeSetupWorkspace(t, { scripts: {}, judgments: [], setup: { preset: echoPreset() } });
+  const createdPlan = planNamed(created, scan(created).file, 'plan.json');
+  const baseline = snapshotBaseline(created, createdPlan.plan, 'created');
+  execute(created, createdPlan.file, createdPlan.plan, { baseline });
+  for (const [input, flag] of [[createdPlan.file, '--plan'], [baseline, '--baseline']]) {
+    const before = fs.readFileSync(input);
+    const args = ['verify', '--cwd', created.repo, '--plan', createdPlan.file, '--baseline', baseline, '--out', input];
+    const refused = helper(created, args, { expect: EXIT.UNSAFE });
+    assert.match(refused.stderr, /UNSAFE_OUTPUT_OVERWRITES_INPUT/);
+    assert.ok(fs.readFileSync(input).equals(before), `${flag} 输入必须保持原字节`);
+  }
+  const seed = path.join(created.repo, 'scripts', 'changelog.mjs');
+  fs.appendFileSync(seed, '// local drift\n');
+  const drifted = verify(created, createdPlan.file, { baseline, expect: EXIT.ERROR });
+  const driftedSeed = drifted.report.actions.find((action) => action.action === 'seed-copy-if-absent' && action.path === 'scripts/changelog.mjs');
+  assert.deepEqual({ status: driftedSeed.status, ok: driftedSeed.ok, matchesSource: driftedSeed.evidence.matchesSource }, { status: 'mismatch', ok: false, matchesSource: false });
+  assert.equal(drifted.report.outcome, 'blocked');
+
+  const preserved = makeSetupWorkspace(t, { scripts: {}, judgments: [], setup: { preset: echoPreset() } });
+  fs.mkdirSync(path.join(preserved.repo, 'scripts'));
+  fs.writeFileSync(path.join(preserved.repo, 'scripts', 'changelog.mjs'), '// local copy\n');
+  const preservedPlan = planNamed(preserved, scan(preserved).file, 'plan.json');
+  const preserveAction = preservedPlan.plan.actions.find((action) => action.action === 'seed-copy-if-absent' && action.path === 'scripts/changelog.mjs');
+  assert.equal(preserveAction.effect, 'preserve');
+  const preservedBaseline = snapshotBaseline(preserved, preservedPlan.plan, 'preserved');
+  execute(preserved, preservedPlan.file, preservedPlan.plan, { baseline: preservedBaseline });
+  fs.appendFileSync(path.join(preserved.repo, 'scripts', 'changelog.mjs'), '// still local\n');
+  const preservedResult = verify(preserved, preservedPlan.file, { baseline: preservedBaseline });
+  const preservedSeed = preservedResult.report.actions.find((action) => action.action === 'seed-copy-if-absent' && action.path === 'scripts/changelog.mjs');
+  assert.deepEqual({ status: preservedSeed.status, ok: preservedSeed.ok, matchesSource: preservedSeed.evidence.matchesSource }, { status: 'present', ok: true, matchesSource: false });
+  assert.equal(preservedResult.report.outcome, 'partial');
+});
+
+test('Git 调用失败保留诊断并记未验证，不冒充已观察到的门禁失败', async (t) => {
+  const ws = makeSetupWorkspace(t);
+  const helperModule = await import(pathToFileURL(path.join(ws.skill, 'scripts', 'setup_helper.mjs')).href);
+  const recorded = helperModule.recordHookRun(ws.repo, {
+    exit: 2,
+    timedOut: false,
+    spawnError: null,
+    stdout: '',
+    stderr: 'fatal: this Git does not support hook run\n'
+  });
+  const runtime = recorded.check;
+  assert.deepEqual({ exit: runtime.exit, invocation: runtime.invocation, gate: runtime.gate, status: runtime.status }, { exit: 2, invocation: 'unverified', gate: 'unverified', status: 'unverified' });
+  assert.match(runtime.detail, /does not support hook run/);
+  assert.deepEqual(helperModule.checkStatusCounts([{ ran: true, status: 'passed' }, { ran: true, status: 'passed' }, runtime]), {
+    passed: 2,
+    failed: 0,
+    unverified: 1,
+    notRun: 0
+  });
 });

@@ -53,7 +53,7 @@ node scripts/run_tests.mjs test_clean_room_install
 `answers.json` 分两段，含义不同：
 
 - `step3_answers`：`SKILL.md` 第 3 步会向用户提的问题和这份夹具的回答。
-- `assumed`：不是用户回答。它替代真实装配中由探测、安装和 AI 撰写得到的结果，测试没有执行这些环节，直接采用这里的值。常驻入口文件名、仓库可见性、四槽的状态与命令、两行指针文字都在这一段。
+- `assumed`：不是用户回答。它替代真实装配中由探测、安装和 AI 撰写得到的结果，测试没有执行这些环节，直接采用这里的值。常驻入口文件名、仓库可见性、四槽的状态与命令都在这一段；四行固定指针由 `setup_helper.mjs` 的 `RESIDENT_POINTERS` 生成，不取自这里。
 
 夹具按通过第 1 步前置双检的样子准备：带 `docs/agents/issue-tracker.md` 和含 `## Agent skills` 块的 `AGENTS.md`。夹具不设换行属性，Windows 检出后 `AGENTS.md` 是 CRLF，顺带覆盖 `append` 沿用既有换行的路径。
 

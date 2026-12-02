@@ -45,10 +45,10 @@
 2. **探测现有 `core.hooksPath`**：
    - 若仓库已有自定义 `core.hooksPath`（且非 `.githooks`）：
      * 若属于已知管理器目录，按管理器规范接线；
-    * 若为未知自定义路径且无明确管理器配置，**禁止盲目覆盖改写为 `.githooks`**。在整体计划中列出冲突并明确兼容方式；若无法安全判断则暂停 Hook 接管并在报告中说明原因。管线口径：`hookManager: native` 时，`setup_helper.mjs plan` 读到非 `.githooks` 的本地值即退出 1、不出计划，不覆盖。
+     * 若为未知自定义路径且无明确管理器配置，**禁止盲目覆盖改写为 `.githooks`**。在整体计划中列出冲突并明确兼容方式；若无法安全判断则暂停 Hook 接管并在报告中说明原因。管线口径：仅在计划拟写 `.githooks/pre-commit` 时执行这项计划期冲突检查；此时 `setup_helper.mjs plan` 读到非 `.githooks` 的有效值（含 Git includes）即退出 1、不出计划，不覆盖。
 3. **无管理器且无冲突（默认方案）**：
    - 在版本控制内生成 `.githooks/pre-commit`。
-   - 在写盘前的一次性确认清单中明确提示用户将执行：`git config core.hooksPath .githooks`（由 `setup_helper.mjs plan` 列为 `git-config-set` 动作、`render` 写进清单；执行时先读 `git config --local --get core.hooksPath`，当前值已是 `.githooks` 就不写入）。
+   - 在写盘前的一次性确认清单中明确提示用户将执行：`git config core.hooksPath .githooks`（由 `setup_helper.mjs plan` 列为 `git-config-set` 动作、`render` 写进清单；执行时分别读直接本地值与包含 includes 的有效值，有效值已是 `.githooks` 就不写入；两者均未设置时才在写站点复核后新增直接本地值，第三值一律拒绝）。
 
 ### 2.2 跨平台兼容性与激活证据划分
 - **POSIX**：本技能新建的原生 `.githooks/pre-commit` 第一行固定 `#!/bin/sh` + LF，且整份新文件统一 LF；静态检查器对 `new` 与 `existing` 两种模式都拒绝 shebang 之后的任何 CR 字节（`NEW_HOOK_NON_LF` / `EXISTING_HOOK_NON_LF`），因为 CR 行尾会让 `sh` 报 `\r: not found` 并阻断每次提交。既有合法解释器（如 `#!/bin/bash`、`#!/usr/bin/env bash`）原样保留；文件含 CR 行尾（首行或正文）时，只能在确认后保留原解释器并把整份文件行尾转为 LF——受管块 `fp` 基于 LF 归一化正文计算，转换后仍匹配。BOM 不得被移到解释器之后；无法安全移除时暂停。赋予权限（`chmod +x`）后用当前用户的有效执行权限（等价 `test -x`）核验；管理器入口遵循自身契约。
