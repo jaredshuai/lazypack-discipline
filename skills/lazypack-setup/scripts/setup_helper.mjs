@@ -2,7 +2,7 @@
 /**
  * setup_helper.mjs
  *
- * setup 管线入口（#113 结论的迁移顺序第 1 项，#114）。只用 Node 标准库。
+ * setup 管线入口（#113 结论的迁移顺序第 1–4 项，#114、#128、#142 与本切片）。只用 Node 标准库。
  * 文件格式与取舍见 references/setup-pipeline.md；本文件是该格式的实现。
  *
  * 命令列表:
@@ -21,11 +21,18 @@
  *   render --plan <plan.json>
  *       校验计划完整性与动作白名单后输出固定格式确认清单；无变更重跑输出空串。
  *   execute --cwd <repoRoot> --plan <plan.json> --approved-fp <planFp> [--baseline <baseline.json>]
- *       校验计划目标仓、planFp、包内源、既有命令与目标基线后委托 managed_blocks 执行并初始化种子。
- *   verify：尚未迁入。
+ *       校验计划目标仓、planFp、包内源、既有命令与目标基线后委托 managed_blocks 执行并初始化种子；
+ *       未传外部基线时保留内部原始基线并在成功结果返回 baselinePath。
+ *   verify --cwd <repoRoot> --plan <plan.json> [--baseline <baseline.json>] [--hook-run never|authorized] [--out <result.json>]
+ *       最终核验并输出验证结果文件 (lazypack-result/1)：强绑定目标仓与计划后，委托 managed_blocks.mjs verify
+ *       （只认 execute 用过的写前基线，不用写后快照）与 verify_hook_install.mjs（首行字节、受管块与 fp、
+ *       路径安全、POSIX 执行位、实际 Hook 路由）。默认不实跑 Hook；--hook-run authorized 后仍须通过托管块/静态检查、
+ *       命令事实与有效 Hook 列表复核，才经 git hook run pre-commit 记录真实门禁证据。outcome 为 blocked 时退出 1。
  *
  * 退出码: 0 成功 | 1 输入或内容错误（含事实文件自身被改坏、同槽冲突） | 2 用法错误（含缺 --cwd）
  *         | 3 输出路径不安全 | 4 目标仓自 scan 后变了（零输出）
+ *         verify 另有：outcome blocked（已运行的核验失败、必需核验缺输入或动作终态不符）退出 1；
+ *         partial（静态就绪、运行时未验证）与 noop 均退出 0，以结果文件的 outcome 为准。
  *
  * 要点：
  *   - invocation 由包管理器与脚本名合成（依据 packageManager 字段或锁文件，默认 npm），
@@ -162,6 +169,25 @@ function assertSafeOutput(repoRoot, out) {
   return target;
 }
 
+function canonicalFilePath(file) {
+  const abs = path.resolve(file);
+  try {
+    return fs.realpathSync(abs);
+  } catch {
+    return abs;
+  }
+}
+
+function assertOutputDoesNotOverwriteInputs(target, inputs) {
+  if (!target) return;
+  const canonicalTarget = canonicalFilePath(target);
+  for (const { label, file } of inputs) {
+    if (file && canonicalTarget === canonicalFilePath(file)) {
+      throw new CliError(EXIT.UNSAFE, `UNSAFE_OUTPUT_OVERWRITES_INPUT: 输出文件不能覆盖${label}：${file}`);
+    }
+  }
+}
+
 function readJsonFile(file, label) {
   let text;
   try {
@@ -278,6 +304,21 @@ export function buildFactsFile(cwd) {
 
 export const HOOK_PATH = '.githooks/pre-commit';
 const HOOK_BLOCK = 'pre-commit-hook';
+
+/**
+ * 第 5 步第 8 项的生效动作（#113 迁移顺序第 4 项）。原生 Hook 只认本地 core.hooksPath=.githooks：
+ * 别的键、别的值、别的路径都不进白名单。
+ */
+export const HOOKS_DIR = '.githooks';
+export const HOOKS_PATH_KEY = 'core.hooksPath';
+export const RESULT_SCHEMA = 'lazypack-result/1';
+const ACTIVATION_ACTIONS = new Set(['git-config-set', 'chmod-exec']);
+const SEED_ACTIONS = new Set(['seed-copy-if-absent', 'directory-create-if-absent', 'changelog-init-if-absent']);
+const HOOK_RUN_MODES = Object.freeze(['never', 'authorized']);
+/** git hook run 会执行项目门禁（可能含测试），给足时间；超时按失败记，不放行。 */
+const HOOK_RUN_TIMEOUT_MS = 600_000;
+const GIT_TIMEOUT_MS = 8_000;
+const CHECK_IDS = Object.freeze({ BLOCKS: 'managed-blocks', HOOK_STATIC: 'hook-static', HOOK_RUNTIME: 'hook-runtime' });
 const HOOK_STATE_FACT_ID = `hook:${HOOK_PATH}`;
 const HOOK_KINDS = ['hook-managed-block', 'hook-slot'];
 const HOOK_STATES = ['absent', 'unmanaged', 'no-provenance', 'valid', 'drift', 'broken'];
@@ -1306,11 +1347,12 @@ function runRetentionRenderer(policy, repoRoot) {
 }
 
 function expectedKindForAction(action) {
-  return action.action === 'directory-create-if-absent' ? 'directory' : 'file';
+  return action.action === 'directory-create-if-absent' || action.action === 'git-config-set' ? 'directory' : 'file';
 }
 
 function actionTargetSnapshot(repoRoot, actions) {
   const actionByPath = new Map();
+  const chmodPaths = new Set(actions.filter((action) => action.action === 'chmod-exec').map((action) => action.path));
   for (const action of actions) {
     if (!actionByPath.has(action.path)) actionByPath.set(action.path, action);
   }
@@ -1327,6 +1369,10 @@ function actionTargetSnapshot(repoRoot, actions) {
     if (stat.isFile()) {
       const buf = fs.readFileSync(abs);
       const entry = { exists: true, kind: 'file', sha256: sha256Hex(buf) };
+      if (chmodPaths.has(rel)) {
+        entry.mode = octal3(stat.mode & 0o777);
+        entry.nlink = stat.nlink;
+      }
       if (action.action === 'managed-block-write') {
         const scan = scanBlock(buf);
         let expectedOutside;
@@ -1419,6 +1465,9 @@ function validatePlanActions(actions) {
   const seenPaths = new Set();
   const dirPaths = [];
   const filePaths = [];
+  // 生效动作只跟在同一计划的原生 Hook 写入之后：先有 Hook 文件，再配路由、补执行位。
+  const hookWritten = new Set();
+  const chmodded = new Set();
   for (const [index, action] of actions.entries()) {
     if (!isPlainObject(action) || typeof action.action !== 'string') {
       throw new CliError(EXIT.ERROR, `PLAN_ACTION_INVALID: actions[${index}] 必须是含 action 字符串的对象`);
@@ -1426,6 +1475,26 @@ function validatePlanActions(actions) {
     const safePath = shellPath(action.path);
     if (safePath !== action.path) {
       throw new CliError(EXIT.ERROR, `PLAN_ACTION_INVALID: actions[${index}].path 必须是规范化路径：${action.path}`);
+    }
+    if (action.action === 'chmod-exec') {
+      // 只改权限位、不写内容，所以允许与托管块写入同路径；其余路径一律拒绝。
+      if (safePath !== HOOK_PATH) {
+        throw new CliError(EXIT.ERROR, `PLAN_ACTION_UNAUTHORIZED: chmod-exec 只允许作用于 ${HOOK_PATH}，收到 ${safePath}`);
+      }
+      if (!hookWritten.has(safePath)) {
+        throw new CliError(EXIT.ERROR, `PLAN_ACTION_INVALID: chmod-exec 必须排在同一计划里 ${safePath} 的托管块写入之后`);
+      }
+      if (chmodded.has(safePath)) {
+        throw new CliError(EXIT.ERROR, `PLAN_ACTION_COLLISION: 动作目标路径重复：${safePath}`);
+      }
+      chmodded.add(safePath);
+      if (typeof action.mode !== 'string' || !/^[0-7]{3}$/.test(action.mode)) {
+        throw new CliError(EXIT.ERROR, `PLAN_ACTION_INVALID: ${safePath} 的 chmod-exec 缺少三位八进制 mode`);
+      }
+      if ((action.current !== null && (typeof action.current !== 'string' || !/^[0-7]{3}$/.test(action.current))) || !['apply', 'noop'].includes(action.effect)) {
+        throw new CliError(EXIT.ERROR, `PLAN_ACTION_INVALID: ${safePath} 的 chmod-exec 缺少合法的 current 或 effect`);
+      }
+      continue;
     }
     if (seenPaths.has(safePath)) {
       throw new CliError(EXIT.ERROR, `PLAN_ACTION_COLLISION: 动作目标路径重复：${safePath}`);
@@ -1449,6 +1518,7 @@ function validatePlanActions(actions) {
         }
       }
       filePaths.push(safePath);
+      if (action.block === 'pre-commit-hook') hookWritten.add(safePath);
     } else if (action.action === 'seed-copy-if-absent') {
       if (typeof action.source !== 'string' || !Object.hasOwn(ALLOWED_SEED_SOURCES, action.source)) {
         throw new CliError(EXIT.ERROR, `PLAN_ACTION_UNAUTHORIZED: 非白名单种子源 ${JSON.stringify(action.source)}`);
@@ -1471,6 +1541,26 @@ function validatePlanActions(actions) {
         throw new CliError(EXIT.ERROR, 'PLAN_ACTION_INVALID: CHANGELOG 初始化动作缺少 sourceSha256');
       }
       filePaths.push(safePath);
+    } else if (action.action === 'git-config-set') {
+      // 只允许把本地 core.hooksPath 指向 .githooks；别的键、别的值、别的路径都不写。
+      if (safePath !== HOOKS_DIR || action.key !== HOOKS_PATH_KEY || action.value !== HOOKS_DIR || action.scope !== 'local') {
+        throw new CliError(EXIT.ERROR, `PLAN_ACTION_UNAUTHORIZED: git-config-set 只允许写本地 ${HOOKS_PATH_KEY}=${HOOKS_DIR}，收到 ${JSON.stringify({ path: safePath, key: action.key, value: action.value, scope: action.scope })}`);
+      }
+      if (!hookWritten.has(HOOK_PATH)) {
+        throw new CliError(EXIT.ERROR, `PLAN_ACTION_INVALID: git-config-set 必须排在同一计划里 ${HOOK_PATH} 的托管块写入之后`);
+      }
+      if (action.current !== null && typeof action.current !== 'string') {
+        throw new CliError(EXIT.ERROR, 'PLAN_ACTION_INVALID: git-config-set 的 current 必须是字符串或 null');
+      }
+      if (action.current !== null && action.current !== HOOKS_DIR) {
+        throw new CliError(EXIT.ERROR, `PLAN_ACTION_UNAUTHORIZED: 计划里的 ${HOOKS_PATH_KEY} 当前值「${action.current}」不是 ${HOOKS_DIR}，不覆盖既有 Hook 路由`);
+      }
+      if ((action.effectiveCurrent !== null && typeof action.effectiveCurrent !== 'string') || !['apply', 'noop'].includes(action.effect)) {
+        throw new CliError(EXIT.ERROR, 'PLAN_ACTION_INVALID: git-config-set 的 effectiveCurrent 必须是字符串或 null，且 effect 必须是 apply 或 noop');
+      }
+      if (action.effectiveCurrent !== null && action.effectiveCurrent !== HOOKS_DIR) {
+        throw new CliError(EXIT.ERROR, `PLAN_ACTION_UNAUTHORIZED: 计划里的有效 ${HOOKS_PATH_KEY} 当前值「${action.effectiveCurrent}」不是 ${HOOKS_DIR}，不覆盖既有 Hook 路由`);
+      }
     } else {
       throw new CliError(EXIT.ERROR, `PLAN_ACTION_UNAUTHORIZED: 未知计划动作 ${action.action}`);
     }
@@ -1693,8 +1783,127 @@ export function buildSetupActions({ cwd, answers, plannedSlots = [] }) {
     });
   }
 
+  // 第 5 步第 8 项：原生 Hook 写入之后才生效。当前值已正确记 noop（执行时不写），自定义值在这里就停下。
+  if (actions.some((action) => action.action === 'managed-block-write' && action.block === 'pre-commit-hook')) {
+    actions.push(...buildActivationActions(repoRoot));
+  }
   validatePlanActions(actions);
   return { actions, paused, targetBaseline: actionTargetSnapshot(repoRoot, actions) };
+}
+
+const octal3 = (mode) => mode.toString(8).padStart(3, '0');
+const hasExecBits = (mode) => (mode & 0o111) === 0o111;
+const describeHooksPath = (value) => (value === null ? '未设置' : `「${value}」`);
+
+function runGit(repoRoot, args, { timeout = GIT_TIMEOUT_MS } = {}) {
+  const proc = spawnSync('git', ['-C', repoRoot, ...args], { encoding: 'utf8', timeout, windowsHide: true });
+  const timedOut = proc.error?.code === 'ETIMEDOUT';
+  return {
+    exit: proc.error ? null : proc.status,
+    timedOut,
+    error: proc.error ? (timedOut ? `超时（${timeout} ms）` : proc.error.message) : null,
+    stdout: proc.stdout ?? '',
+    stderr: proc.stderr ?? ''
+  };
+}
+
+function assertGitWorktreeRoot(repoRoot) {
+  const proc = runGit(repoRoot, ['rev-parse', '--show-toplevel']);
+  if (proc.error || proc.exit !== 0) {
+    throw new CliError(EXIT.ERROR, `无法确认 Git worktree 根：${proc.error ?? proc.stderr.trim() ?? `git 退出码 ${proc.exit}`}`);
+  }
+  const actual = canonicalFilePath(proc.stdout.trim());
+  if (actual !== repoRoot) {
+    throw new CliError(EXIT.ERROR, `GIT_WORKTREE_ROOT_MISMATCH: 原生 Hook 生效动作要求 --cwd 是 Git worktree 根；当前 ${repoRoot}，实际 ${actual}`);
+  }
+}
+
+/** 分别读取直接本地值与包含 includes、其他作用域后的有效值；未设置时均为 null。 */
+function readHooksPath(repoRoot, { directLocal = false } = {}) {
+  const scopeArgs = directLocal ? ['--local', '--no-includes'] : ['--includes'];
+  const proc = runGit(repoRoot, ['config', ...scopeArgs, '--null', '--get', HOOKS_PATH_KEY]);
+  const label = directLocal ? `直接本地 ${HOOKS_PATH_KEY}` : `有效 ${HOOKS_PATH_KEY}`;
+  if (proc.error) throw new CliError(EXIT.ERROR, `无法读取${label}（${proc.error}）`);
+  if (proc.exit === 0) return { value: proc.stdout.replace(/\0$/, '') };
+  if (proc.exit === 1) return { value: null };
+  throw new CliError(EXIT.ERROR, `读取${label}失败（git 退出码 ${proc.exit}）：${proc.stderr.trim()}。原生 Hook 的生效配置只能写在 Git 仓库的本地配置里`);
+}
+
+function readLocalHooksPath(repoRoot) {
+  return readHooksPath(repoRoot, { directLocal: true });
+}
+
+function readEffectiveHooksPath(repoRoot) {
+  return readHooksPath(repoRoot);
+}
+
+/** Git 2.36+ 还会运行 hook.pre-commit.command；这些命令不属于已批准的原生 Hook 文件。 */
+function readConfiguredPreCommitCommands(repoRoot) {
+  const proc = runGit(repoRoot, ['config', '--includes', '--null', '--get-all', 'hook.pre-commit.command']);
+  if (proc.error) throw new CliError(EXIT.ERROR, `无法读取有效 Hook 列表（${proc.error}）`);
+  if (proc.exit === 1) return [];
+  if (proc.exit !== 0) throw new CliError(EXIT.ERROR, `读取有效 Hook 列表失败（git 退出码 ${proc.exit}）：${proc.stderr.trim()}`);
+  const values = proc.stdout.split('\0');
+  if (values.at(-1) === '') values.pop();
+  return values;
+}
+
+/**
+ * 第 5 步第 8 项的生效动作，只在计划里有原生 Hook 写入时生成：
+ *   - git-config-set：分别核对直接本地值与有效值。有效值已是 .githooks 记 noop；
+ *     任一为别的自定义值说明已有 Hook 路由（含 includes），停下交用户裁决，不覆盖。
+ *   - chmod-exec：只在 POSIX 生成，mode 是预计结果（在当前权限位上加 x）。
+ */
+function buildActivationActions(repoRoot) {
+  assertGitWorktreeRoot(repoRoot);
+  const current = readLocalHooksPath(repoRoot).value;
+  const effectiveCurrent = readEffectiveHooksPath(repoRoot).value;
+  const custom = current !== null && current !== HOOKS_DIR ? current : effectiveCurrent !== null && effectiveCurrent !== HOOKS_DIR ? effectiveCurrent : null;
+  if (custom !== null) {
+    throw new CliError(
+      EXIT.ERROR,
+      `目标仓的 ${HOOKS_PATH_KEY} 有效值已是「${custom}」，不是 ${HOOKS_DIR}；不覆盖既有 Hook 路由（含 Git includes，references/verification.md §2.1）。\n` +
+        '请先向用户确认：沿用既有管理器（hookManager 用 existing-manager 或 paused），或由用户处理该配置后重新 scan/plan。'
+    );
+  }
+  const actions = [{
+    action: 'git-config-set',
+    path: HOOKS_DIR,
+    key: HOOKS_PATH_KEY,
+    value: HOOKS_DIR,
+    scope: 'local',
+    current,
+    effectiveCurrent,
+    effect: effectiveCurrent === HOOKS_DIR ? 'noop' : 'apply'
+  }];
+  if (process.platform !== 'win32') {
+    const { stat } = resolveSafeRepoTarget(repoRoot, HOOK_PATH, { expectedKind: 'file' });
+    // 新建文件由 managed_blocks 以 0644 落盘，按它估算预计结果。
+    const currentMode = stat ? stat.mode & 0o777 : 0o644;
+    actions.push({
+      action: 'chmod-exec',
+      path: HOOK_PATH,
+      current: stat ? octal3(currentMode) : null,
+      mode: octal3(currentMode | 0o111),
+      effect: hasExecBits(currentMode) ? 'noop' : 'apply'
+    });
+  }
+  return actions;
+}
+
+/** 出计划后直接本地值或有效值出现第三值都停下；已收敛到目标值则放行且不覆盖 includes。 */
+function assertHooksPathUnchanged(repoRoot, action) {
+  const live = readLocalHooksPath(repoRoot).value;
+  const effective = readEffectiveHooksPath(repoRoot).value;
+  const drifted = (live !== action.value && live !== action.current) ||
+    (effective !== action.value && effective !== action.effectiveCurrent);
+  if (drifted) {
+    throw new CliError(
+      EXIT.ERROR,
+      `TARGET_BASELINE_DRIFT_BLOCKED: ${action.key} 自出计划后变了（直接本地值：出计划时 ${describeHooksPath(action.current)}，现在 ${describeHooksPath(live)}；有效值：出计划时 ${describeHooksPath(action.effectiveCurrent)}，现在 ${describeHooksPath(effective)}），不覆盖；请重新 scan/plan`
+    );
+  }
+  return { live, effective };
 }
 
 function expectedChangelogSkeleton(repoRoot, bundledChangelogAbs) {
@@ -1729,6 +1938,14 @@ function actionAlreadyApplied(repoRoot, action, baselineEntry = null) {
     return fs.readFileSync(abs).equals(expectedChangelogSkeleton(repoRoot, bundled.abs));
   }
   if (action.action === 'directory-create-if-absent') return stat.isDirectory();
+  if (action.action === 'git-config-set') {
+    const local = readLocalHooksPath(repoRoot).value;
+    return readEffectiveHooksPath(repoRoot).value === action.value && (local === action.current || local === action.value);
+  }
+  if (action.action === 'chmod-exec') {
+    const live = octal3(stat.mode & 0o777);
+    return stat.nlink === 1 && hasExecBits(stat.mode) && live === (action.effect === 'noop' ? action.current : action.mode);
+  }
   return false;
 }
 
@@ -1793,6 +2010,11 @@ export function renderPlan(plan) {
       lines.push(`- 缺省目录 ${action.path}（${action.effect === 'preserve' ? '已存在将保留' : '新建'}）`);
     } else if (action.action === 'changelog-init-if-absent') {
       lines.push(`- CHANGELOG 初始化 ${action.path}（工具=${action.script}，${action.effect === 'preserve' ? '已存在将保留' : '新建'}）`);
+    } else if (action.action === 'git-config-set') {
+      const now = action.current === null ? '未设置' : `「${action.current}」`;
+      lines.push(`- Git 本地配置 ${action.key}=${action.value}（当前 ${now}，${action.effect === 'noop' ? '已一致，不写入' : '写入后读回核对'}）`);
+    } else if (action.action === 'chmod-exec') {
+      lines.push(`- 可执行位 ${action.path}（当前 ${action.current ?? '文件尚不存在'}，${action.effect === 'noop' ? `已是 ${action.mode}，不改动` : `chmod +x 至 ${action.mode} 后读回核对`}）`);
     }
   }
   if (Array.isArray(plan.paused) && plan.paused.length > 0) {
@@ -1828,7 +2050,7 @@ function resolveExternalBaselinePath(repoRoot, baselinePath) {
   return abs;
 }
 
-function verifyDelegatedBaselineMatchesPlan(repoRoot, baselineJsonPath, managedPaths, targetBaseline) {
+function loadDelegatedBaseline(repoRoot, baselineJsonPath) {
   const base = readJsonFile(baselineJsonPath, '基线文件');
   if (!isPlainObject(base) || base.version !== 1 || typeof base.root !== 'string' || !isPlainObject(base.files)) {
     throw new CliError(EXIT.ERROR, 'TARGET_BASELINE_DRIFT_BLOCKED: 委派基线文件格式非法');
@@ -1836,6 +2058,11 @@ function verifyDelegatedBaselineMatchesPlan(repoRoot, baselineJsonPath, managedP
   if (path.resolve(base.root) !== repoRoot) {
     throw new CliError(EXIT.ERROR, `PLAN_TARGET_BLOCKED: 基线目标仓 ${base.root} 与当前目标 ${repoRoot} 不一致`);
   }
+  return base;
+}
+
+/** 基线必须覆盖计划的全部受管目标，且写前/写后期待与批准的 targetBaseline 一致。 */
+function assertBaselineCoversPlan(base, managedPaths, targetBaseline) {
   for (const rel of new Set(managedPaths)) {
     if (!Object.hasOwn(base.files, rel)) {
       throw new CliError(EXIT.ERROR, `TARGET_BASELINE_DRIFT_BLOCKED: 基线缺少受管目标 ${rel}`);
@@ -1850,6 +2077,117 @@ function verifyDelegatedBaselineMatchesPlan(repoRoot, baselineJsonPath, managedP
   }
 }
 
+function verifyDelegatedBaselineMatchesPlan(repoRoot, baselineJsonPath, managedPaths, targetBaseline) {
+  assertBaselineCoversPlan(loadDelegatedBaseline(repoRoot, baselineJsonPath), managedPaths, targetBaseline);
+}
+
+/**
+ * verify 时的核对：写入后基线的 expected* 已是写后预期，所以改用它的原始快照
+ * （exists / originalSha256，write 从不改这两项）与计划的写前 targetBaseline 对齐，
+ * 证明这份基线就是该计划写前采的那一份，而不是事后另取的快照。
+ */
+function assertBaselineOriginMatchesPlan(base, managedPaths, targetBaseline) {
+  for (const rel of new Set(managedPaths)) {
+    if (!Object.hasOwn(base.files, rel)) {
+      throw new CliError(EXIT.ERROR, `TARGET_BASELINE_DRIFT_BLOCKED: 基线缺少受管目标 ${rel}`);
+    }
+    const entry = base.files[rel];
+    const expected = targetBaseline[rel];
+    if (Boolean(entry.exists) !== Boolean(expected?.exists) || (entry.originalSha256 ?? null) !== (expected?.sha256 ?? null)) {
+      throw new CliError(EXIT.ERROR, `TARGET_BASELINE_DRIFT_BLOCKED: 基线的原始快照与计划的写前 targetBaseline 不一致（${rel}）；verify 必须用 execute 用过的那一份写前基线`);
+    }
+  }
+}
+
+function assertBaselineExpectedMatchesCurrent(base, managedPaths, currentBaseline) {
+  for (const rel of new Set(managedPaths)) {
+    if (!Object.hasOwn(base.files, rel)) {
+      throw new CliError(EXIT.ERROR, `TARGET_BASELINE_DRIFT_BLOCKED: 基线缺少受管目标 ${rel}`);
+    }
+    const entry = base.files[rel];
+    const live = currentBaseline[rel];
+    if (Boolean(entry.expectedExists) !== Boolean(live?.exists) || (entry.expectedSha256 ?? null) !== (live?.sha256 ?? null)) {
+      throw new CliError(EXIT.ERROR, `TARGET_BASELINE_DRIFT_BLOCKED: 基线的写后预期与当前盘面不一致（${rel}）；幂等重放基线不可用于 verify`);
+    }
+  }
+}
+
+function retainedBaselineDir(repoRoot, planFp) {
+  const base = fs.realpathSync.native(os.tmpdir());
+  const key = sha256Hex(Buffer.from(`${repoRoot}\0${planFp}`, 'utf8')).slice(0, 32);
+  return path.join(base, `lazypack-setup-baseline-${key}`);
+}
+
+function isOwnedPrivateDir(dir) {
+  const stat = lstatOrNull(dir, dir);
+  if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) return false;
+  if (process.platform !== 'win32' && typeof process.getuid === 'function') {
+    return stat.uid === process.getuid() && (stat.mode & 0o077) === 0;
+  }
+  return true;
+}
+
+function isOwnedRegularFile(file) {
+  const stat = lstatOrNull(file, file);
+  if (!stat || stat.isSymbolicLink() || !stat.isFile() || stat.nlink !== 1) return false;
+  if (process.platform !== 'win32' && typeof process.getuid === 'function') {
+    return stat.uid === process.getuid();
+  }
+  return true;
+}
+
+function retainInternalBaseline(repoRoot, planFp, tempBaseline) {
+  try {
+    const dir = retainedBaselineDir(repoRoot, planFp);
+    if (isInside(repoRoot, dir)) return tempBaseline;
+    try {
+      fs.mkdirSync(dir, { mode: 0o700 });
+    } catch (err) {
+      if (err?.code !== 'EEXIST') return tempBaseline;
+    }
+    if (!isOwnedPrivateDir(dir)) return tempBaseline;
+    const dest = path.join(dir, 'baseline.json');
+    if (lstatOrNull(dest, dest) && !isOwnedRegularFile(dest)) return tempBaseline;
+    const tmp = path.join(dir, `.baseline-${process.pid}-${crypto.randomBytes(6).toString('hex')}.tmp`);
+    let created = false;
+    let committed = false;
+    try {
+      const fd = fs.openSync(tmp, 'wx', 0o600);
+      created = true;
+      try {
+        fs.writeFileSync(fd, fs.readFileSync(tempBaseline));
+      } finally {
+        fs.closeSync(fd);
+      }
+      fs.renameSync(tmp, dest);
+      committed = true;
+    } finally {
+      if (created && !committed) {
+        try { fs.unlinkSync(tmp); } catch { /* 仅清理本调用创建的临时文件 */ }
+      }
+    }
+    return dest;
+  } catch {
+    return tempBaseline;
+  }
+}
+
+function findRetainedBaseline(repoRoot, plan, managedPaths, currentBaseline) {
+  try {
+    const dir = retainedBaselineDir(repoRoot, plan.planFp);
+    if (isInside(repoRoot, dir) || !isOwnedPrivateDir(dir)) return null;
+    const candidate = path.join(dir, 'baseline.json');
+    if (!isOwnedRegularFile(candidate)) return null;
+    const abs = resolveExternalBaselinePath(repoRoot, candidate);
+    const base = loadDelegatedBaseline(repoRoot, abs);
+    assertBaselineOriginMatchesPlan(base, managedPaths, plan.targetBaseline);
+    assertBaselineExpectedMatchesCurrent(base, managedPaths, currentBaseline);
+    return abs;
+  } catch {
+    return null;
+  }
+}
+
 export function executePlan({ cwd, plan, approvedFp, baselinePath = null }) {
   const repoRoot = realRepoRoot(cwd);
   assertPlanIntegrity(plan);
@@ -1860,6 +2198,7 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null }) {
     throw new CliError(EXIT.ERROR, `PLAN_DRIFT_BLOCKED: approved-fp ${approvedFp} 与当前计划 ${plan.planFp} 不一致`);
   }
   validatePlanActions(plan.actions);
+  if (plan.actions.some((action) => ACTIVATION_ACTIONS.has(action.action))) assertGitWorktreeRoot(repoRoot);
 
   const actions = plan.actions;
   if (actions.length === 0) return { schema: 'lazypack-execution/1', status: 'noop', planFp: plan.planFp, actions: [] };
@@ -1894,14 +2233,26 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null }) {
     if (!alreadyApplied) {
       throw new CliError(EXIT.ERROR, 'TARGET_BASELINE_DRIFT_BLOCKED: 目标动作路径已变化，请重新生成计划');
     }
+    let replayBaselinePath = null;
+    if (managedPaths.length > 0) {
+      if (activeBaselineInput) {
+        const base = loadDelegatedBaseline(repoRoot, activeBaselineInput);
+        assertBaselineOriginMatchesPlan(base, managedPaths, plan.targetBaseline);
+        assertBaselineExpectedMatchesCurrent(base, managedPaths, currentBaseline);
+        replayBaselinePath = activeBaselineInput;
+      } else {
+        replayBaselinePath = findRetainedBaseline(repoRoot, plan, managedPaths, currentBaseline);
+      }
+    }
     return {
       schema: 'lazypack-execution/1',
       status: 'applied',
       planFp: plan.planFp,
+      ...(replayBaselinePath ? { baselinePath: replayBaselinePath } : {}),
       actions: actions.map((action) => ({
         path: action.path,
         action: action.action,
-        status: action.action === 'managed-block-write' ? 'noop' : 'preserved'
+        status: action.action === 'managed-block-write' ? 'noop' : ACTIVATION_ACTIONS.has(action.action) ? 'already-set' : 'preserved'
       }))
     };
   }
@@ -1910,6 +2261,10 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null }) {
   if (activeBaseline && managedPaths.length > 0) {
     verifyDelegatedBaselineMatchesPlan(repoRoot, activeBaseline, managedPaths, plan.targetBaseline);
   }
+
+  // 生效配置先读后写：出计划后被改成第三值就在这里停下，此时目标仓还没有任何写入。
+  const hooksPathAction = actions.find((action) => action.action === 'git-config-set');
+  if (hooksPathAction) assertHooksPathUnchanged(repoRoot, hooksPathAction);
 
   const tempRoot = makeTempDir('lazypack-setup-exec-');
   const managed = path.join(path.dirname(fileURLToPath(import.meta.url)), 'managed_blocks.mjs');
@@ -2000,6 +2355,54 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null }) {
             throw new CliError(EXIT.ERROR, child.stderr.trim() || child.stdout.trim() || 'CHANGELOG 初始化失败');
           }
         }
+      } else if (action.action === 'git-config-set') {
+        // 写站点重新核对两种口径。只处理经批准的未设置状态；新增第三值绝不替换。
+        const { live, effective } = assertHooksPathUnchanged(repoRoot, action);
+        if (effective === action.value) {
+          results.push({ path: action.path, action: action.action, status: 'already-set' });
+        } else {
+          if (live !== null || action.current !== null || effective !== null || action.effectiveCurrent !== null) {
+            throw new CliError(EXIT.ERROR, `TARGET_BASELINE_DRIFT_BLOCKED: 写入前 ${action.key} 不再是批准的未设置状态，不覆盖第三值`);
+          }
+          const written = runGit(repoRoot, ['config', '--local', '--no-includes', '--add', action.key, action.value]);
+          if (written.error || written.exit !== 0) {
+            throw new CliError(EXIT.ERROR, `写入本地 ${action.key} 失败：${written.error ?? `git 退出码 ${written.exit}`} ${written.stderr.trim()}`.trim());
+          }
+          const directValues = runGit(repoRoot, ['config', '--local', '--no-includes', '--null', '--get-all', action.key]);
+          const after = readEffectiveHooksPath(repoRoot).value;
+          if (directValues.error || directValues.exit !== 0 || directValues.stdout !== `${action.value}\0` || after !== action.value) {
+            throw new CliError(EXIT.ERROR, `写入后 ${action.key} 不是唯一的直接本地值「${action.value}」或有效值发生第三值冲突；未覆盖外部配置，请人工核对`);
+          }
+          results.push({ path: action.path, action: action.action, status: 'set' });
+        }
+      } else if (action.action === 'chmod-exec') {
+        // 硬链接会把权限变更扩散到仓外名称；计划为 no-op 时也必须先核对批准的权限状态。
+        const { abs, stat } = resolveSafeRepoTarget(repoRoot, action.path, { expectedKind: 'file' });
+        if (!stat) throw new CliError(EXIT.ERROR, `TARGET_BASELINE_DRIFT_BLOCKED: 可执行位目标在执行期间消失：${action.path}`);
+        if (stat.nlink !== 1) {
+          throw new CliError(EXIT.UNSAFE, `UNSAFE_MULTIPLY_LINKED_HOOK: ${action.path} 有 ${stat.nlink} 个硬链接，拒绝接受或修改其权限`);
+        }
+        const live = stat.mode & 0o777;
+        const liveText = octal3(live);
+        const expectedCurrent = action.current === null ? '644' : action.current;
+        if (action.effect === 'noop') {
+          if (liveText !== action.current || !hasExecBits(live)) {
+            throw new CliError(EXIT.ERROR, `TARGET_BASELINE_DRIFT_BLOCKED: ${action.path} 的权限自出计划后变了（批准 ${action.current}，现在 ${liveText}），不执行计划 no-op`);
+          }
+          results.push({ path: action.path, action: action.action, status: 'already-set', mode: liveText });
+        } else if (liveText === action.mode && hasExecBits(live)) {
+          results.push({ path: action.path, action: action.action, status: 'already-set', mode: liveText });
+        } else {
+          if (liveText !== expectedCurrent) {
+            throw new CliError(EXIT.ERROR, `TARGET_BASELINE_DRIFT_BLOCKED: ${action.path} 的权限自出计划后变了（批准 ${expectedCurrent}，现在 ${liveText}），不 chmod`);
+          }
+          fs.chmodSync(abs, live | 0o111);
+          const after = fs.lstatSync(abs).mode & 0o777;
+          if (!hasExecBits(after) || octal3(after) !== action.mode) {
+            throw new CliError(EXIT.ERROR, `chmod 后 ${action.path} 的权限位是 ${octal3(after)}，与计划的 ${action.mode} 不一致`);
+          }
+          results.push({ path: action.path, action: action.action, status: 'set', mode: octal3(after) });
+        }
       }
     }
     succeeded = true;
@@ -2008,9 +2411,21 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null }) {
     const message = `${err instanceof Error ? err.message : String(err)}\n已完成动作：${doneSummary}\n恢复证据目录：${tempRoot}`;
     throw new CliError(err instanceof CliError ? err.code : EXIT.ERROR, message);
   } finally {
-    if (succeeded) fs.rmSync(tempRoot, { recursive: true, force: true });
+    if (succeeded && (activeBaselineInput || managedPaths.length === 0)) fs.rmSync(tempRoot, { recursive: true, force: true });
   }
-  return { schema: 'lazypack-execution/1', status: 'applied', planFp: plan.planFp, actions: results };
+  const returnedBaseline = managedPaths.length > 0 && !activeBaselineInput
+    ? retainInternalBaseline(repoRoot, plan.planFp, activeBaseline)
+    : null;
+  if (returnedBaseline && returnedBaseline !== activeBaseline) {
+    try { fs.rmSync(tempRoot, { recursive: true, force: true }); } catch { /* 内部基线已持久化到稳定路径 */ }
+  }
+  return {
+    schema: 'lazypack-execution/1',
+    status: 'applied',
+    planFp: plan.planFp,
+    ...(returnedBaseline ? { baselinePath: returnedBaseline } : {}),
+    actions: results
+  };
 }
 
 /**
@@ -2188,6 +2603,14 @@ function mergeReadbackSlots(slots, readbackFacts) {
   return mergedSlots;
 }
 
+export function coversForActions(actions) {
+  const covers = ['gate-slots'];
+  if (actions.some((action) => action.action === 'managed-block-write')) covers.push('managed-blocks');
+  if (actions.some((action) => SEED_ACTIONS.has(action.action))) covers.push('seeds');
+  if (actions.some((action) => ACTIVATION_ACTIONS.has(action.action))) covers.push('hook-activation');
+  return covers;
+}
+
 export function buildPlan({ cwd, factsFile, answersFile, readbackFile = null }) {
   const repoRoot = realRepoRoot(cwd);
   validateFactsFile(factsFile);
@@ -2268,9 +2691,7 @@ export function buildPlan({ cwd, factsFile, answersFile, readbackFile = null }) 
     .filter((judgment) => judgment.kind === 'coverage')
     .map((judgment) => judgment.id);
   const setupActions = buildSetupActions({ cwd: repoRoot, answers: answersFile, plannedSlots });
-  const covers = ['gate-slots'];
-  if (setupActions.actions.some((action) => action.action === 'managed-block-write')) covers.push('managed-blocks');
-  if (setupActions.actions.some((action) => action.action !== 'managed-block-write')) covers.push('seeds');
+  const covers = coversForActions(setupActions.actions);
 
   const plan = {
     schema: PLAN_SCHEMA,
@@ -2295,6 +2716,332 @@ export function buildPlan({ cwd, factsFile, answersFile, readbackFile = null }) 
 }
 
 // ---------------------------------------------------------------------------
+// verify：最终核验与验证结果文件（第 5 步第 8 项与末尾的最终产物检查，lazypack-result/1）
+// ---------------------------------------------------------------------------
+
+/** 跑一项核验子进程，统一收集退出码、超时与输出。 */
+function runCheck(command, argv, { cwd, timeout, maxBuffer = 32 * 1024 * 1024 }) {
+  const proc = spawnSync(command, argv, { cwd, encoding: 'utf8', windowsHide: true, timeout, maxBuffer });
+  const timedOut = proc.error?.code === 'ETIMEDOUT';
+  return {
+    exit: proc.error ? null : proc.status,
+    timedOut,
+    spawnError: proc.error && !timedOut ? proc.error.message : null,
+    stdout: proc.stdout ?? '',
+    stderr: proc.stderr ?? ''
+  };
+}
+
+/**
+ * 四槽输出证据只接受模板的真实 Running、结果、复用、跳过与阻断记录。
+ * git hook run 把 Hook 的 stdout 转到 stderr，所以两路合起来查。
+ */
+export function slotRuntimeEvidence(output) {
+  const tagged = output.split(/\r?\n/).filter((line) => line.includes('[lazypack]'));
+  return SLOTS.map((slot) => {
+    const alternatives = [
+      `Running ${slot}: \\S.*`,
+      `${slot} check (?:passed\\.|failed!)`,
+      `${slot}: reused aggregate result from (?:format|lint|type|test) \\((?:passed|failed)\\)`,
+      `${slot}: skipped \\(.+\\)`,
+      `${slot}: blocked \\(.+\\)`,
+      `${slot}: wired status but command is empty or whitespace only!`,
+      `${slot}: invalid status \\(.+\\), failing closed\\.`
+    ].join('|');
+    const pattern = new RegExp(`^(?:\\S+ )?\\[lazypack\\] (?:${alternatives})$`);
+    const lines = tagged.filter((line) => pattern.test(line.trimEnd()));
+    return { slot, reached: lines.length > 0, lines: lines.slice(0, 20) };
+  });
+}
+
+export function recordHookRun(repoRoot, proc) {
+  const runtimeEvidence = slotRuntimeEvidence(`${proc.stdout}\n${proc.stderr}`);
+  const invocation = runtimeEvidence.some((slot) => slot.reached) ? 'verified' : 'unverified';
+  const gate = proc.exit === 0
+    ? runtimeEvidence.every((slot) => slot.reached) ? 'passed' : 'unverified'
+    : invocation === 'verified' ? 'failed' : 'unverified';
+  const diagnostic = (proc.stderr || proc.stdout || proc.spawnError || '').trim();
+  return {
+    runtimeEvidence,
+    check: {
+      id: CHECK_IDS.HOOK_RUNTIME,
+      command: 'git hook run pre-commit',
+      cwd: repoRoot,
+      expectExit: 0,
+      exit: proc.exit,
+      ran: true,
+      timedOut: proc.timedOut,
+      status: gate,
+      invocation,
+      gate,
+      ...(proc.exit !== 0 || proc.spawnError || proc.timedOut
+        ? { detail: proc.timedOut ? `超过 ${HOOK_RUN_TIMEOUT_MS} ms 未结束，按失败记${diagnostic ? `：${diagnostic}` : ''}` : diagnostic || 'Git 调用失败且无诊断输出' }
+        : {})
+    }
+  };
+}
+
+export function checkStatusCounts(checks) {
+  const ran = checks.filter((check) => check.ran);
+  return {
+    passed: ran.filter((check) => check.status === 'passed').length,
+    failed: ran.filter((check) => check.status === 'failed').length,
+    unverified: ran.filter((check) => check.status === 'unverified').length,
+    notRun: checks.length - ran.length
+  };
+}
+
+/** Hook 写入动作里四槽的最终状态、命令与出处三段式；Hook 没有出处行（仅既有命令）时 provenance 为 null。 */
+function hookSlotsFromAction(hookAction) {
+  const replacements = hookAction.replacements;
+  const provenanceLine = Object.hasOwn(replacements, '__PRESET_PROVENANCE_LINE__') ? replacements.__PRESET_PROVENANCE_LINE__ : null;
+  return SLOTS.map((slot) => {
+    const upper = slot.toUpperCase();
+    const provenance = provenanceLine === null ? null : new RegExp(`(?:^| )${slot}=(\\S+)`).exec(provenanceLine)?.[1] ?? null;
+    return {
+      slot,
+      state: replacements[`__${upper}_STATUS__`],
+      command: (replacements[`__${upper}_CMD__`] ?? '').split("'\\''").join("'"),
+      provenance
+    };
+  });
+}
+
+/** 不看 execute 的自述，直接从盘面与 Git 配置核对每个动作的落盘终态。 */
+function inspectActionEndState(repoRoot, action, baselineEntry) {
+  const entry = { action: action.action, path: action.path, effect: action.effect ?? null };
+  const outcome = (status, ok, evidence) => ({ ...entry, status, ok, ...(evidence ? { evidence } : {}) });
+  try {
+    const { abs, stat } = resolveSafeRepoTarget(repoRoot, action.path, { expectedKind: expectedKindForAction(action) });
+    switch (action.action) {
+      case 'managed-block-write': {
+        const ok = managedActionApplied(repoRoot, action, baselineEntry);
+        return outcome(ok ? 'applied' : 'mismatch', ok);
+      }
+      case 'seed-copy-if-absent': {
+        if (!stat?.isFile()) return outcome('absent', false);
+        const matchesSource = sha256Hex(fs.readFileSync(abs)) === action.sourceSha256;
+        const ok = action.effect === 'create' ? matchesSource : true;
+        return outcome(ok ? 'present' : 'mismatch', ok, { matchesSource });
+      }
+      case 'directory-create-if-absent':
+        return stat?.isDirectory() ? outcome('present', true) : outcome('absent', false);
+      case 'changelog-init-if-absent':
+        return stat?.isFile() ? outcome('present', true) : outcome('absent', false);
+      case 'git-config-set': {
+        const current = readEffectiveHooksPath(repoRoot).value;
+        const local = readLocalHooksPath(repoRoot).value;
+        const status = current === action.value ? 'set' : current === null ? 'unset' : 'different';
+        const localApproved = local === action.current || local === action.value;
+        return outcome(status, status === 'set' && localApproved, { current, local });
+      }
+      case 'chmod-exec': {
+        if (!stat?.isFile()) return outcome('absent', false);
+        const mode = stat.mode & 0o777;
+        if (stat.nlink !== 1) return outcome('multiply-linked', false, { mode: octal3(mode) });
+        const expectedMode = action.effect === 'noop' ? action.current : action.mode;
+        const ok = hasExecBits(mode) && octal3(mode) === expectedMode;
+        return outcome(ok ? 'executable' : hasExecBits(mode) ? 'mode-mismatch' : 'not-executable', ok, { mode: octal3(mode) });
+      }
+      default:
+        return outcome('unknown', false);
+    }
+  } catch (err) {
+    return outcome('error', false, { error: err instanceof Error ? err.message : String(err) });
+  }
+}
+
+/**
+ * 最终核验（只读目标仓）。三项核验各自记录命令、退出码、未运行原因与失败诊断：
+ *   1. managed-blocks：委托 managed_blocks.mjs verify，只认 execute 用过的那一份写前基线；
+ *   2. hook-static：委托 verify_hook_install.mjs，含 core.hooksPath 路由、POSIX 执行位与静态字节验收；
+ *   3. hook-runtime：默认不跑；本轮确有 Hook 变更且 --hook-run authorized 时才经 git hook run 实跑并记录四槽证据。
+ * 已运行的核验失败、必需核验缺输入或任一动作终态不符 → blocked；运行时未验证 → partial。
+ */
+export function verifyPlan({ cwd, plan, baselinePath = null, hookRun = 'never' }) {
+  const repoRoot = realRepoRoot(cwd);
+  assertPlanIntegrity(plan);
+  if (plan.repoRoot !== repoRoot) {
+    throw new CliError(EXIT.ERROR, `PLAN_TARGET_BLOCKED: 计划目标 ${plan.repoRoot} 与当前目标 ${repoRoot} 不一致`);
+  }
+  if (!HOOK_RUN_MODES.includes(hookRun)) {
+    throw new CliError(EXIT.USAGE, `--hook-run 只接受 ${HOOK_RUN_MODES.join(' 或 ')}，收到 ${JSON.stringify(hookRun)}`);
+  }
+  validatePlanActions(plan.actions);
+  if (plan.actions.some((action) => ACTIVATION_ACTIONS.has(action.action))) assertGitWorktreeRoot(repoRoot);
+  const scriptDir = path.dirname(fileURLToPath(import.meta.url));
+  const checks = [];
+  const notRun = (id, command, reason, { blocking = false, code = null } = {}) => {
+    checks.push({ id, command, cwd: repoRoot, expectExit: 0, exit: null, ran: false, timedOut: false, blocking, reason, ...(code ? { code } : {}), status: 'not-run' });
+  };
+
+  // 1. 托管块终态：只用 execute 用过的那一份写前基线（original 字节不被写后快照覆盖）。
+  const managedPaths = plan.actions.filter((action) => action.action === 'managed-block-write').map((action) => action.path);
+  const baselineAbs = baselinePath === null ? null : resolveExternalBaselinePath(repoRoot, baselinePath);
+  const blocksCommand = ['node', 'managed_blocks.mjs', 'verify', '--cwd', repoRoot, '--baseline', baselineAbs ?? '<baseline.json>'].join(' ');
+  let baseline = null;
+  if (baselineAbs === null) {
+    notRun(
+      CHECK_IDS.BLOCKS,
+      blocksCommand,
+      managedPaths.length > 0
+        ? '计划含托管块写入动作但未提供写前基线 --baseline；不能用写后快照代替原始基线'
+        : '计划不含托管块写入动作，也未提供基线',
+      { blocking: managedPaths.length > 0 }
+    );
+  } else {
+    baseline = loadDelegatedBaseline(repoRoot, baselineAbs);
+    if (managedPaths.length > 0) assertBaselineOriginMatchesPlan(baseline, managedPaths, plan.targetBaseline);
+    const proc = runCheck(process.execPath, [path.join(scriptDir, 'managed_blocks.mjs'), 'verify', '--cwd', repoRoot, '--baseline', baselineAbs], {
+      cwd: repoRoot,
+      timeout: 120_000
+    });
+    const parsed = extractTrailingJson(proc.exit === 0 ? proc.stdout : proc.stderr);
+    checks.push({
+      id: CHECK_IDS.BLOCKS,
+      command: blocksCommand,
+      cwd: repoRoot,
+      expectExit: 0,
+      exit: proc.exit,
+      ran: true,
+      timedOut: proc.timedOut,
+      status: proc.exit === 0 ? 'passed' : 'failed',
+      files: Object.keys(baseline.files).length,
+      failures: Array.isArray(parsed?.failures) && parsed.failures.length > 0
+        ? parsed.failures
+        : proc.exit === 0
+          ? []
+          : [{ path: null, code: parsed?.code ?? 'UNPARSEABLE_OUTPUT', reason: parsed?.error ?? (proc.stderr || proc.stdout || proc.spawnError || '无输出').trim() }]
+    });
+  }
+
+  // 2. Hook 静态验收：计划里有原生 Hook 写入，或本轮基线含 Hook 路径时运行。模式取自写前基线：
+  //    基线里 Hook 原本不存在（本轮新建）用 new，否则用 existing；没有基线时按计划动作的 effect。
+  const hookAction = plan.actions.find((action) => action.action === 'managed-block-write' && action.block === HOOK_BLOCK) ?? null;
+  const baselineHook = baseline && Object.hasOwn(baseline.files, HOOK_PATH) ? baseline.files[HOOK_PATH] : null;
+  const hookInScope = hookAction !== null || Boolean(baselineHook && baselineHook.original !== null);
+  const hookMode = baselineHook
+    ? (baselineHook.original === null ? 'new' : 'existing')
+    : (hookAction === null || hookAction.effect === 'create' ? 'new' : 'existing');
+  const staticCommand = `node verify_hook_install.mjs --cwd ${repoRoot} --mode ${hookMode}`;
+  if (!hookInScope) {
+    notRun(CHECK_IDS.HOOK_STATIC, staticCommand, '计划与基线都不含原生 Hook 写入，不适用');
+  } else {
+    const proc = runCheck(process.execPath, [path.join(scriptDir, 'verify_hook_install.mjs'), '--cwd', repoRoot, '--mode', hookMode], {
+      cwd: repoRoot,
+      timeout: 60_000
+    });
+    const parsed = extractTrailingJson(proc.stdout);
+    const passed = proc.exit === 0 && parsed?.ok === true;
+    checks.push({
+      id: CHECK_IDS.HOOK_STATIC,
+      command: staticCommand,
+      cwd: repoRoot,
+      expectExit: 0,
+      exit: proc.exit,
+      ran: true,
+      timedOut: proc.timedOut,
+      status: passed ? 'passed' : 'failed',
+      mode: hookMode,
+      code: parsed?.code ?? 'UNPARSEABLE_OUTPUT',
+      detail: parsed?.description ?? (proc.stderr || proc.stdout || proc.spawnError || '无输出').trim(),
+      executableBit: process.platform === 'win32'
+        ? 'skipped-windows'
+        : passed ? 'verified' : parsed?.code === 'HOOK_NOT_EXECUTABLE' ? 'failed' : 'not-reached'
+    });
+  }
+
+  // 3. Hook 运行时验证：仅当适用检查通过、命令事实未漂移且没有额外 configured hooks 时才授权实跑。
+  const hooksPathAction = plan.actions.find((action) => action.action === 'git-config-set') ?? null;
+  const chmodAction = plan.actions.find((action) => action.action === 'chmod-exec') ?? null;
+  const hookChanged = Boolean(hookAction && (hookAction.effect !== 'noop' || (baselineHook && baselineHook.original === null)));
+  const routeChanged = Boolean(hooksPathAction && hooksPathAction.effect !== 'noop');
+  const permissionChanged = Boolean(chmodAction && chmodAction.effect !== 'noop');
+  const runtimeApplicable = hookInScope && (hookChanged || routeChanged || permissionChanged);
+  const runtimeCommand = 'git hook run pre-commit';
+  let runtimeEvidence = null;
+  if (!hookInScope) {
+    notRun(CHECK_IDS.HOOK_RUNTIME, runtimeCommand, '计划与基线都不含适用的原生 Hook 生效动作，不适用');
+  } else if (!runtimeApplicable) {
+    notRun(CHECK_IDS.HOOK_RUNTIME, runtimeCommand, '触发条件不满足：本轮未新建或更新 Hook 文件，也未变更 core.hooksPath 或执行权限');
+  } else if (hookRun !== 'authorized') {
+    notRun(CHECK_IDS.HOOK_RUNTIME, runtimeCommand, '未实跑：Hook 含 not-run 或副作用未知的接线命令时须用户显式安全授权或在隔离环境运行；获授权后带 --hook-run authorized');
+  } else if (checks.some((check) => [CHECK_IDS.BLOCKS, CHECK_IDS.HOOK_STATIC].includes(check.id) && (check.blocking || (check.ran && check.status !== 'passed')))) {
+    notRun(CHECK_IDS.HOOK_RUNTIME, runtimeCommand, 'RUNTIME_PREREQUISITE_FAILED: managed-blocks 或 hook-static 未通过，禁止实跑', { code: 'RUNTIME_PREREQUISITE_FAILED' });
+  } else {
+    let refusal = null;
+    let refusalCode = null;
+    try {
+      if (digest(scanExistingCommands(repoRoot)) !== plan.factsFp) {
+        refusal = 'TARGET_FACTS_DRIFT_BLOCKED: 既有命令定义自计划后变化，禁止按旧计划授权实跑';
+        refusalCode = 'TARGET_FACTS_DRIFT_BLOCKED';
+      } else {
+        const configured = readConfiguredPreCommitCommands(repoRoot);
+        if (configured.length > 0) {
+          refusal = `UNAPPROVED_CONFIGURED_HOOKS: 有效 pre-commit Hook 列表含 ${configured.length} 条计划外 hook.pre-commit.command，须单独审查授权`;
+          refusalCode = 'UNAPPROVED_CONFIGURED_HOOKS';
+        } else {
+          const direct = readLocalHooksPath(repoRoot).value;
+          if (direct !== hooksPathAction?.current && direct !== HOOKS_DIR) {
+            refusal = 'RUNTIME_PREREQUISITE_FAILED: 实跑前直接本地 core.hooksPath 出现计划外第三值';
+            refusalCode = 'RUNTIME_PREREQUISITE_FAILED';
+          } else if (readEffectiveHooksPath(repoRoot).value !== HOOKS_DIR) {
+            refusal = 'RUNTIME_PREREQUISITE_FAILED: 实跑前有效 core.hooksPath 不再指向 .githooks';
+            refusalCode = 'RUNTIME_PREREQUISITE_FAILED';
+          }
+        }
+      }
+    } catch (err) {
+      refusal = err instanceof Error ? err.message : String(err);
+      refusalCode = 'RUNTIME_PREREQUISITE_FAILED';
+    }
+    if (refusal) {
+      notRun(CHECK_IDS.HOOK_RUNTIME, runtimeCommand, refusal, { blocking: true, code: refusalCode });
+    } else {
+      const proc = runCheck('git', ['-C', repoRoot, 'hook', 'run', 'pre-commit'], { cwd: repoRoot, timeout: HOOK_RUN_TIMEOUT_MS });
+      const recorded = recordHookRun(repoRoot, proc);
+      runtimeEvidence = recorded.runtimeEvidence;
+      checks.push(recorded.check);
+    }
+  }
+
+  // 4. 计划里每个动作的落盘终态，以及 Hook 四槽的最终状态与运行时证据。
+  const actions = plan.actions.map((action) => inspectActionEndState(repoRoot, action, plan.targetBaseline[action.path]));
+  const slots = hookAction
+    ? hookSlotsFromAction(hookAction).map((slot) => {
+      const evidence = runtimeEvidence?.find((entry) => entry.slot === slot.slot);
+      return {
+        ...slot,
+        runtime: evidence ? { ran: true, reached: evidence.reached, lines: evidence.lines } : { ran: false, reached: null, lines: [] }
+      };
+    })
+    : [];
+
+  const runtime = checks.find((check) => check.id === CHECK_IDS.HOOK_RUNTIME);
+  const failed = checks.some((check) => (check.ran ? check.exit !== check.expectExit : check.blocking)) ||
+    actions.some((entry) => !entry.ok);
+  const runtimeUnverified = runtime.ran ? runtime.status === 'unverified' : runtimeApplicable;
+  const outcome = failed
+    ? 'blocked'
+    : runtimeUnverified
+      ? 'partial'
+      : plan.actions.every((action) => action.effect === 'noop' || action.effect === 'preserve')
+        ? 'noop'
+        : 'done';
+  return {
+    schema: RESULT_SCHEMA,
+    repoRoot,
+    planFp: plan.planFp,
+    answersOrigin: plan.answersOrigin,
+    outcome,
+    actions,
+    slots,
+    checks,
+    kept: null
+  };
+}
+
+// ---------------------------------------------------------------------------
 // 命令行
 // ---------------------------------------------------------------------------
 
@@ -2307,6 +3054,7 @@ const OPTIONS = {
   plan: { type: 'string' },
   baseline: { type: 'string' },
   'approved-fp': { type: 'string' },
+  'hook-run': { type: 'string', default: 'never' },
   help: { type: 'boolean', short: 'h' }
 };
 
@@ -2323,10 +3071,13 @@ Commands:
   render   --plan <plan.json>
            校验计划完整性与动作白名单后渲染确认清单；无变更重跑不输出清单
   execute  --cwd <repoRoot> --plan <plan.json> --approved-fp <planFp> [--baseline <baseline.json>]
-           校验计划目标仓、完整性与目标基线后，委托 managed_blocks 写入并执行缺省种子动作
-  verify   尚未迁入
+           校验计划目标仓、完整性与目标基线后写入；未传外部基线时保留并返回内部 baselinePath
+  verify   --cwd <repoRoot> --plan <plan.json> [--baseline <baseline.json>] [--hook-run never|authorized] [--out <result.json>]
+           最终核验并输出验证结果文件 (lazypack-result/1)：委托 managed_blocks verify（只认 execute 用过的写前基线）
+           与 verify_hook_install.mjs（静态验收）；授权实跑前复核静态结果、命令事实、路由与有效 Hook 列表。
+           outcome blocked 退出 1，done / partial / noop 退出 0
 
-事实、回答、读回、计划文件必须在目标仓之外。格式见 references/setup-pipeline.md。
+事实、回答、读回、计划与验证结果文件必须在目标仓之外。格式见 references/setup-pipeline.md。
 `;
 
 /** target 是 assertSafeOutput 返回的规范路径；没有 --out 时为 null，打印到标准输出。 */
@@ -2358,7 +3109,7 @@ export function main(argv) {
     return EXIT.OK;
   }
   if (!command) throw new CliError(EXIT.USAGE, `缺少子命令\n${USAGE}`);
-  if ((command === 'scan' || command === 'plan' || command === 'readback') && !values.cwd) {
+  if ((command === 'scan' || command === 'plan' || command === 'readback' || command === 'verify') && !values.cwd) {
     throw new CliError(EXIT.USAGE, `缺少 --cwd <目标仓>（必填，不再默认当前目录）\n${USAGE}`);
   }
 
@@ -2386,6 +3137,11 @@ export function main(argv) {
     if (!values.answers) throw new CliError(EXIT.USAGE, '缺少 --answers <answers.json>');
     const repoRoot = realRepoRoot(values.cwd);
     const target = values.out ? assertSafeOutput(repoRoot, values.out) : null;
+    assertOutputDoesNotOverwriteInputs(target, [
+      { label: '事实文件', file: values.facts },
+      { label: '回答文件', file: values.answers },
+      { label: '读回文件', file: values.readback }
+    ]);
     const plan = buildPlan({
       cwd: repoRoot,
       factsFile: readJsonFile(path.resolve(values.facts), '事实文件'),
@@ -2420,7 +3176,26 @@ export function main(argv) {
   }
 
   if (command === 'verify') {
-    throw new CliError(EXIT.USAGE, 'verify 尚未迁入管线，按 SKILL.md 原写法执行对应步骤');
+    if (!values.plan) throw new CliError(EXIT.USAGE, '缺少 --plan <plan.json>');
+    const repoRoot = realRepoRoot(values.cwd);
+    const target = values.out ? assertSafeOutput(repoRoot, values.out) : null;
+    assertOutputDoesNotOverwriteInputs(target, [
+      { label: '计划文件', file: values.plan },
+      { label: '基线文件', file: values.baseline }
+    ]);
+    const result = verifyPlan({
+      cwd: repoRoot,
+      plan: readJsonFile(path.resolve(values.plan), '计划文件'),
+      baselinePath: values.baseline ?? null,
+      hookRun: values['hook-run'] ?? 'never'
+    });
+    const counts = checkStatusCounts(result.checks);
+    emit(result, target, `核验完成：outcome ${result.outcome}（通过 ${counts.passed}，失败 ${counts.failed}，未验证 ${counts.unverified}，未运行 ${counts.notRun}）`);
+    if (result.outcome === 'blocked') {
+      console.error('核验未通过：outcome blocked，失败项见结果文件的 checks[].failures 与 actions[]；本轮未完成，列明原因并暂停');
+      return EXIT.ERROR;
+    }
+    return EXIT.OK;
   }
   throw new CliError(EXIT.USAGE, `未知命令：${command}\n${USAGE}`);
 }

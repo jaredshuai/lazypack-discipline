@@ -83,9 +83,9 @@
 | [../skills/lazypack-setup/scripts/unit_contracts.mjs](../skills/lazypack-setup/scripts/unit_contracts.mjs) | setup 执行辅助 | current | #111 单元契约校验与矩阵生成：查字段、包内引用、版本、覆盖和矩阵是否过期。不运行验证命令，不联网核对出处链接 |
 | [../skills/lazypack-setup/lazypack-core.unit.json](../skills/lazypack-setup/lazypack-core.unit.json) | setup 执行辅助 | current | #111 单元契约，共五份：本文件管通用纪律产物，另四份在 presets/、recipes/ 的卡片旁。只放可判定事实，装配口径以卡片正文为准 |
 | [../skills/lazypack-setup/references/unit-matrix.md](../skills/lazypack-setup/references/unit-matrix.md) | setup 执行辅助 | current | #111 「单元 × 操作系统」验证记录表，由契约证据生成，不手改。「未验证」表示没有可公开核对的记录；不含文档迁移引擎 |
-| [../skills/lazypack-setup/scripts/setup_helper.mjs](../skills/lazypack-setup/scripts/setup_helper.mjs) | setup 执行辅助 | current | #114/#128/#113 管线入口：探测与读回门禁（不拆 definition）、生成与展示确认计划、校验指纹与路径边界后写托管块与种子；verify 仍未迁入 |
-| [../skills/lazypack-setup/references/setup-pipeline.md](../skills/lazypack-setup/references/setup-pipeline.md) | setup 执行辅助 | current | 管线事实、回答、计划文件格式与入口用法，随迁移步骤增补；当前登记 actions、render、execute 和安全校验契约，明确 Section 3 与 verify 尚未迁入 |
-| [../scripts/test_setup_helper.mjs](../scripts/test_setup_helper.mjs) | 本仓执行辅助 | current | #114/#128/#113 管线入口回归：分槽不展开、读回六态、plan/render/execute 安全防线、PAUSE、两阶段与幂等重跑。夹具在系统临时目录，不改本仓 |
+| [../skills/lazypack-setup/scripts/setup_helper.mjs](../skills/lazypack-setup/scripts/setup_helper.mjs) | setup 执行辅助 | current | #114/#128/#113 管线入口：计划、写入与生效动作先读后写；verify 保留原始基线且默认不实跑 Hook，授权实跑前复核静态结果、命令事实、路由与 Hook 列表 |
+| [../skills/lazypack-setup/references/setup-pipeline.md](../skills/lazypack-setup/references/setup-pipeline.md) | setup 执行辅助 | current | 管线事实、回答、计划与验证结果文件格式及入口用法，随迁移步骤增补；当前登记 actions、render、execute、生效动作与 verify，明确本册第 3 节登记尚未迁入 |
+| [../scripts/test_setup_helper.mjs](../scripts/test_setup_helper.mjs) | 本仓执行辅助 | current | 管线与 verify 隔离回归：含 Git 根/includes、权限/硬链接、输出保护、真实门禁证据、运行时安全前置与含空格路径。夹具不改本仓 |
 | [../scripts/test_doc_retention.mjs](../scripts/test_doc_retention.mjs) | 本仓执行辅助 | current | #84 留存策略的隔离回归，含 Junction 与硬链接实际夹具；经 tests.yml 在 PR 与 main 上运行。未执行真实 setup 顺序 |
 | [../scripts/test_verify_hook_install.mjs](../scripts/test_verify_hook_install.mjs) | 本仓执行辅助 | current | #85 Hook 静态验收的隔离 Git 回归，只在临时无害夹具执行，不调用真实 Hook；经 tests.yml 三系统作业运行，末尾 CR 用例随 Git 实际读回值断言。完整 Windows 安装仍未验证 |
 | [../scripts/test_aggregate_gates.mjs](../scripts/test_aggregate_gates.mjs) | 本仓执行辅助 | current | #86 原生 Git Hook 聚合门禁的隔离回归，只执行自建无害夹具，不调用真实业务 Hook；经 tests.yml 在 PR 与 main 上运行 |
@@ -94,7 +94,7 @@
 | [../scripts/calculate_crap.mjs](../scripts/calculate_crap.mjs) | 本仓执行辅助 | current | CRAP 计算器 CLI（#42）：读覆盖率与圈复杂度报告，输出文本摘要与 JSON，默认阈值 6，支持 TypeScript 与 Python |
 | [../scripts/test_calculate_crap.mjs](../scripts/test_calculate_crap.mjs) | 本仓执行辅助 | current | CRAP 计算器的测试，临时夹具加子进程运行；经 tests.yml 在 PR 与 main 上运行 |
 | [../scripts/test_skill_package.mjs](../scripts/test_skill_package.mjs) | 本仓执行辅助 | current | #108 包检查的回归测试：单独拷出 skill 目录仍通过，清单漂移、断链、源路径缺失、含 CR 等情形失败；经 tests.yml 运行 |
-| [../scripts/test_clean_room_install.mjs](../scripts/test_clean_room_install.mjs) | 本仓执行辅助 | current | #109/#113 净室安装测试：对四类夹具跑 `setup_helper` 并保留原始基线校验产物与重跑零改动；三系统 CI 运行，不含 AI 环节 |
+| [../scripts/test_clean_room_install.mjs](../scripts/test_clean_room_install.mjs) | 本仓执行辅助 | current | #109/#113 净室安装测试：对四类夹具跑 `setup_helper`（scan 到 verify）并保留原始基线校验产物与重跑零改动（含 `.git/config`）；三系统 CI 运行，不含 AI 环节 |
 | [../scripts/test_unit_contracts.mjs](../scripts/test_unit_contracts.mjs) | 本仓执行辅助 | current | #111 单元契约的回归测试：删任一必填字段、引用缺失、版本不符、覆盖缺口、矩阵过期等情形都失败；经 tests.yml 运行 |
 | [../skills/lazypack-setup/assets/mutation/scripts/mutation-baseline.mjs](../skills/lazypack-setup/assets/mutation/scripts/mutation-baseline.mjs) | setup 派发工具 | current | 变异分数基线 CLI（夜跑闭环 M1）：init 冻结、check 比较、update 只涨不跌，读写基线文件。零 npm 依赖 |
 | [../scripts/test_mutation_baseline.mjs](../scripts/test_mutation_baseline.mjs) | 本仓执行辅助 | current | 变异基线工具的测试，临时夹具加子进程运行；经 tests.yml 在 PR 与 main 上运行 |

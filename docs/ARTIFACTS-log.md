@@ -8,6 +8,37 @@
 - 本文件的相对链接由 [文档关系声明](agents/doc-pairs.md) 的 P4 覆盖。
 
 ## 每轮记录
+### 2026-12-02 PR #143 Cubic 复审四条意见收口
+
+- 检查范围：P1–P5、P8–P11 全部 9 条；人工核对 Cubic 提出的 3 条 P2 与 1 条 P3，覆盖 execute 幂等重放基线、Git 多值配置恢复、运行时前置失败与 blind-Git 未验证语义、登记表边界说明，确认未修改 `docs/DECISIONS.md`。
+- 依据版本：开工 `5a4d4e6`；收尾为本轮工作区；声明文件 `docs/agents/doc-pairs.md`，检查器 `node scripts/check_doc_pairs.mjs`。
+- 处理结果：已同步；幂等 `execute` 已为无外部基线（内部保留）与经校验外部基线两条路径保留/返回 `baselinePath` 并拦截伪造或未写盘基线，恢复规则改为 `--get-all` 恰好唯一值，补充 `RUNTIME_PREREQUISITE_FAILED` 注释更新与端到端 blind-Git `verify` 回归，恢复 `#114/#128/#113` 及 `verify` 保留基线与默认不实跑 Hook 边界；重新生成 `MANIFEST.json`，7 项本地门禁全绿。
+- 未覆盖范围：Windows 本机未执行 POSIX 权限与硬链接专项，留待 Linux/macOS CI；未使用 Docker、未新建 worktree，远端 CI 与仓外真实目标仓安装不在本轮本地范围。
+- 未决事项：提交推送后的 PR #143 新 HEAD、远端 Tests CI 与自动复审仍待核验。
+
+### 2026-12-02 Item #97：PR #143 门禁与防腐收尾
+
+- 检查范围：P1–P5、P8–P11 全部 9 条；复核本轮评审修复涉及的实现、回归测试、文档关系与随包清单，确认未修改 `docs/DECISIONS.md`；依次运行任务列出的本地门禁，并复跑收尾检查。
+- 依据版本：开工 `67eff64`；收尾为本轮工作区；声明文件 `docs/agents/doc-pairs.md`，检查器 `node scripts/check_doc_pairs.mjs`。
+- 处理结果：已同步；本地门禁全部通过：fast 聚合测试、净室安装、setup helper、文档关系、包清单、单元契约与 `git diff --check` 均无错误；追加本轮防腐记录后，文档关系与 diff 检查再次通过。
+- 未覆盖范围：Windows 本机未执行 POSIX 权限/硬链接专项，留待 Linux/macOS CI；未使用 Docker、未新建 worktree，仓外真实目标仓安装与远端 CI 不在本轮本地门禁范围。
+- 未决事项：提交推送后的 PR #143 新 HEAD、远端三平台 Tests CI 与自动复审仍待远端核验。
+### 2026-12-02 PR #143 多模型 25 条审查意见收口
+
+- 检查范围：P1–P5、P8–P11 全部 9 条；人工逐条核对 factory-droid、cubic 与 Codex 共 25 条评论及对应实现/契约，覆盖 Git 根与 includes、权限/硬链接、运行时授权前置、结果输出与解析、两阶段验证和登记文档，确认未修改 `docs/DECISIONS.md`。
+- 依据版本：开工 `67eff64`；收尾为本轮工作区；声明文件 `docs/agents/doc-pairs.md`，检查器 `node scripts/check_doc_pairs.mjs`。
+- 处理结果：已同步；25 条真实 P1/P2/P3 均修复并补自动化回归，8 项本地门禁通过（fast 17 通过、3 项按分类跳过；净室 6/6；管线 91 通过、3 项按平台跳过；包清单、单元契约、文档关系与 diff 检查通过），`MANIFEST.json` 已重生成。
+- 未覆盖范围：本机 Windows 不执行 POSIX 权限/硬链接专项，留待 Linux/macOS CI；未使用 Docker、未新建 worktree，隔离夹具之外的真实目标仓安装不在本轮范围内。
+- 未决事项：提交推送后的 PR #143 新 HEAD、三平台 Tests CI 与自动复审仍待远端核验。
+
+### 2026-12-02 Item #97 切片 2：#113 迁移顺序第 4 项（第 5 步第 8 项与最终核验）
+
+- 检查范围：P1–P5、P8–P11 全部 9 条；人工核对 `setup_helper.mjs` 的生效动作（`core.hooksPath` 先读后写、POSIX 可执行位）、`verify` 与验证结果文件、`SKILL.md` 第 4/5/6 步相关散文缩减、`setup-pipeline.md` §8 字段定义、`verification.md` 的管线指针、净室测试改调 `verify`，确认未修改 `docs/DECISIONS.md`。
+- 依据版本：开工 `3d7a0ca`；收尾为本轮工作区；声明文件 `docs/agents/doc-pairs.md`，检查器 `node scripts/check_doc_pairs.mjs`。
+- 处理结果：已同步；`check_doc_pairs.mjs` 9/9 均为未发现差异。`plan` 列出 `git-config-set` / `chmod-exec` 并纳入 `planFp` 与动作白名单，`execute` 先读后写（值已正确记 `already-set`、不碰 `.git/config`；自定义值或出计划后漂移则阻断），`verify` 委托 `managed_blocks.mjs verify`（只认 `execute` 用过的写前基线）与 `verify_hook_install.mjs` 并默认不实跑 Hook，`--hook-run authorized` 才经 `git hook run` 记录四槽证据；同步 SKILL、setup-pipeline、verification、clean-room-install、登记册、两份测试与 MANIFEST。
+- 未覆盖范围：第 5 步第 1–4、6、9 项与第 6 步报告渲染仍未迁入；净室装配仓不实跑 Hook，授权实跑只在 `test_setup_helper.mjs` 用无害命令覆盖；POSIX 可执行位与 `git hook run` 路径需推送后由 CI 的 Linux/macOS 作业核验。
+- 未决事项：本地 8 项门禁通过后提交推送并创建 PR，PR CI 与自动审查意见待核验。
+
 ### 2026-12-01 #142 多模型评审 P1/P2 问题修复与收口
 
 - 检查范围：P4、P5、P9、P10；人工核对 `setup_helper.mjs` 执行边界与语义修复、`test_clean_room_install.mjs` 原始基线保留、`test_setup_helper.mjs` P1/P2 回归用例、5 份配套文档与 `MANIFEST.json`，确认未修改 `docs/DECISIONS.md`。
