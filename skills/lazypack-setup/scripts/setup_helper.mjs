@@ -6,30 +6,40 @@
  * 文件格式与取舍见 references/setup-pipeline.md；本文件是该格式的实现。
  *
  * 命令列表:
- *   scan --cwd <repoRoot> [--out <facts.json>]
- *       只读探测第 2 步第 4 项：既有质量门禁命令。输出事实文件
- *       (schema lazypack-facts/1, covers [4])，facts 里只有 kind=existing-command；
- *       根 package.json 的每个 scripts 条目都是一条事实。
+ *   preflight --cwd <dir> [--scope full|docs-only] [--out <preflight.json>]
+ *       确定性前置双检：目录存在/可写、Git 仓库与子仓库边界、固定层快照、包完整性、
+ *       Issue Tracker 与常驻入口。输出 lazypack-preflight/1；任一可判定门禁不通过时退出 1。
+ *   scan --cwd <repoRoot> [--scope full|docs-only] [--items all|1,2,...] [--out <facts.json>]
+ *       只读探测：默认（不传 --items 且 scope=full）保持只出第 4 项既有质量门禁命令 (covers [4])；
+ *       传 --items all / 列表或 --scope docs-only 时补全第 2 步 1–10 项机器事实（source: 'machine'）。
  *   readback --cwd <repoRoot> [--out <readback.json>]
  *       只读第 2 步第 7 项：读回既有 Hook 的受管块与出处行。输出事实文件
  *       (schema lazypack-facts/1, covers [7])，状态固定在 hook:.githooks/pre-commit；
  *       valid / no-provenance 时另出四个 hook-slot 事实。不写目标仓，不执行 Hook。
+ *   normalize-answers --cwd <repoRoot> --answers <raw.json> [--facts <facts.json>] [--readback <readback.json>] [--out <answers.json>]
+ *       第 3 步回答校验与条件分支归一（留存 3.A、门禁 3.B、UI 3.C、执行方法层 3.D），并输出预置提示标记。
  *   plan --cwd <repoRoot> --facts <facts.json> --answers <answers.json> [--readback <readback.json>] [--out <plan.json>]
  *       重扫目标仓并与事实文件的 machineFp 比对，一致才出计划 (schema lazypack-plan/1)；
  *       带 --readback 时重跑读回比对，Hook 有命令以 Hook 为准；
- *       answers.answers.setup 存在时同步生成确定性 actions 与写前 targetBaseline。
+ *       answers.answers.setup 存在时同步生成确定性 actions（含第 5.6 步 docs/ARTIFACTS.md 受管写入）与写前 targetBaseline。
  *   render --plan <plan.json>
  *       校验计划完整性与动作白名单后输出固定格式确认清单；无变更重跑输出空串。
- *   execute --cwd <repoRoot> --plan <plan.json> --approved-fp <planFp> [--baseline <baseline.json>] [--execution-out <execution.json>]
- *       校验计划目标仓、planFp、包内源、既有命令与目标基线后按序执行 manifest 补齐、批量依赖安装、
- *       可调用核验、只读基线检查，再按条件物化并委托 managed_blocks 执行、初始化种子与激活；
+ *   execute --cwd <repoRoot> --plan <plan.json> --approved-fp <planFp> [--baseline <baseline.json>] [--execution-out <execution.json>] [--rollback-out <rollback.json>]
+ *       校验计划目标仓、planFp、包内源、既有命令与目标基线后在写前采集会话内 $S_{pre}$ 快照，
+ *       按序执行 manifest 补齐、批量依赖安装、可调用核验、只读基线检查，再按条件物化并委托 managed_blocks 执行、
+ *       写入 docs/ARTIFACTS.md、初始化种子与激活，并记录 $S_{agent}$ 快照；
  *       未传外部基线/执行路径时保留内部快照并在成功结果返回 baselinePath 与 executionPath。
  *   verify --cwd <repoRoot> --plan <plan.json> [--baseline <baseline.json>] [--execution <execution.json>] [--hook-run never|authorized] [--out <result.json>]
  *       最终核验并输出验证结果文件 (lazypack-result/1)：强绑定目标仓与计划后，委托 managed_blocks.mjs verify
  *       （只认 execute 用过的写前基线，不用写后快照）与 verify_hook_install.mjs（首行字节、受管块与 fp、
- *       路径安全、POSIX 执行位、实际 Hook 路由），并校验 Step 5.1–5.4 执行证据与终态；
+ *       路径安全、POSIX 执行位、实际 Hook 路由），并校验 Step 5.1–5.4 执行证据与 Step 5.6 登记册终态；
  *       默认不实跑 Hook；--hook-run authorized 后仍须通过托管块/静态检查、命令事实与有效 Hook 列表复核，
  *       才经 git hook run pre-commit 记录真实门禁证据。outcome 为 blocked 时退出 1。
+ *   restore --cwd <repoRoot> --rollback <rollback.json> [--dry-run] [--out <restore.json>]
+ *       第 5.9 步会话内三态恢复：仅当当前状态等于代理写后状态时才还原原字节/删新建文件与空目录；
+ *       core.hooksPath 仅在直接本地唯一且有效值等于代理写入值时才撤销；如实报告残留，不宣称完全回滚。
+ *   report --result <result.json> [--result <result2.json>...] [--plan <plan.json>] [--preflight <preflight.json>] [--rollback <rollback.json>] [--restore <restore.json>] [--format markdown|json] [--out <report.md>]
+ *       第 6 步诚实完成报告渲染：按验证结果文件渲染全部核验状态、命令、退出码、未跑项与预置提示。
  *
  * 退出码: 0 成功 | 1 输入或内容错误（含事实文件自身被改坏、同槽冲突） | 2 用法错误（含缺 --cwd）
  *         | 3 输出路径不安全 | 4 目标仓自 scan 后变了（零输出）
@@ -51,8 +61,61 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { scanBlock, parseStrictMarkers, fp16, lfNormalize, RESERVED_TOKEN } from './managed_blocks.mjs';
+import {
+  EXIT,
+  CliError,
+  compareCodePoints,
+  canonicalJson,
+  digest,
+  sha256Hex,
+  isPlainObject,
+  normalizeTemplateText,
+  detectEol,
+  lstatOrNull,
+  isInside,
+  realRepoRoot,
+  canonicalFilePath,
+  shellPath,
+  resolveSafeRepoTarget,
+  assertSafeOutput,
+  assertOutputDoesNotOverwriteInputs,
+  readJsonFile,
+  writeAtomicFileBuffer,
+  sanitizedToolEnv,
+  ALL_SCAN_ITEMS,
+  runPreflight,
+  buildFactsFileWithProbes
+} from './setup_probe.mjs';
+import {
+  normalizeAnswersFile,
+  isArtifactsRegisterAction,
+  validateArtifactsRegisterAction,
+  buildArtifactsRegisterAction,
+  executeArtifactsRegisterAction,
+  artifactsRegisterAlreadyApplied,
+  inspectArtifactsRegisterEndState,
+  snapshotArtifactsRegisterBaseline
+} from './setup_register.mjs';
+import {
+  capturePreStateSnapshot,
+  recordAgentPostState,
+  restoreFromSnapshot,
+  renderHonestyReport,
+  sampleAgentWriteState,
+  collectParentRelDirs
+} from './setup_restore_report.mjs';
 
-export const EXIT = Object.freeze({ OK: 0, ERROR: 1, USAGE: 2, UNSAFE: 3, STALE: 4 });
+export {
+  EXIT,
+  CliError,
+  canonicalJson,
+  digest,
+  runPreflight,
+  buildFactsFileWithProbes,
+  normalizeAnswersFile,
+  restoreFromSnapshot,
+  renderHonestyReport
+};
 export const FACTS_SCHEMA = 'lazypack-facts/1';
 export const ANSWERS_SCHEMA = 'lazypack-answers/1';
 export const PLAN_SCHEMA = 'lazypack-plan/1';
@@ -93,122 +156,11 @@ const slotForName = (name) => (Object.hasOwn(NAME_TO_SLOT, name) ? NAME_TO_SLOT[
 const SAFE_SCRIPT_NAME = /^[A-Za-z0-9_][A-Za-z0-9_:.\/@+-]*$/;
 const JUDGMENT_KINDS = ['coverage', 'dissent', 'repo-visibility'];
 const ANSWER_ORIGINS = ['interactive', 'preset'];
-
-export class CliError extends Error {
-  constructor(code, message) {
-    super(message);
-    this.code = code;
-  }
-}
+const FORBIDDEN_VISIBILITY_KEYS = new Set(['url', 'pushUrl', 'pushurl', 'remoteUrl', 'remote', 'remotes']);
 
 // ---------------------------------------------------------------------------
-// 规范序列化与摘要（references/managed-blocks.md §3.2：键按码点升序、紧凑 JSON、UTF-8；
-// 摘要取 SHA-256 十六进制全长）
+// 规范序列化、路径安全与底层工具统一复用 ./setup_probe.mjs
 // ---------------------------------------------------------------------------
-
-/** UTF-8 字节序与 Unicode 码点序一致，所以用字节比较排键。 */
-function compareCodePoints(a, b) {
-  return Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
-}
-
-export function canonicalJson(value) {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
-  if (value !== null && typeof value === 'object') {
-    const keys = Object.keys(value).sort(compareCodePoints);
-    return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(',')}}`;
-  }
-  const text = JSON.stringify(value);
-  if (text === undefined) throw new CliError(EXIT.ERROR, '内部错误：规范序列化遇到不可序列化的值');
-  return text;
-}
-
-export function digest(value) {
-  return crypto.createHash('sha256').update(Buffer.from(canonicalJson(value), 'utf8')).digest('hex');
-}
-
-// ---------------------------------------------------------------------------
-// 路径与文件
-// ---------------------------------------------------------------------------
-
-function realRepoRoot(cwd) {
-  let real;
-  try {
-    real = fs.realpathSync(path.resolve(cwd));
-  } catch {
-    throw new CliError(EXIT.ERROR, `目标仓目录不存在：${cwd}`);
-  }
-  if (!fs.statSync(real).isDirectory()) throw new CliError(EXIT.ERROR, `目标仓不是目录：${cwd}`);
-  return real;
-}
-
-function isInside(parent, child) {
-  const rel = path.relative(parent, child);
-  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
-}
-
-/** 输出文件必须在目标仓之外；父目录取真实路径再比较（macOS 的临时目录经过符号链接）。 */
-function assertSafeOutput(repoRoot, out) {
-  const abs = path.resolve(out);
-  let parent;
-  try {
-    parent = fs.realpathSync(path.dirname(abs));
-  } catch {
-    throw new CliError(EXIT.UNSAFE, `输出目录不存在：${path.dirname(abs)}`);
-  }
-  const target = path.join(parent, path.basename(abs));
-  if (isInside(repoRoot, target)) {
-    throw new CliError(EXIT.UNSAFE, `输出文件不能放在目标仓内：${out}（事实、回答、计划文件放系统临时目录下本次运行专用的子目录）`);
-  }
-  try {
-    const stat = fs.lstatSync(target);
-    if (stat.isSymbolicLink()) throw new CliError(EXIT.UNSAFE, `输出路径是符号链接：${out}`);
-    if (!stat.isFile()) throw new CliError(EXIT.UNSAFE, `输出路径已存在且不是普通文件：${out}`);
-    if (stat.nlink > 1) {
-      throw new CliError(EXIT.UNSAFE, `输出路径有多个硬链接，可能是目标仓文件的别名：${out}`);
-    }
-  } catch (err) {
-    if (err instanceof CliError) throw err;
-  }
-  return target;
-}
-
-function canonicalFilePath(file) {
-  const abs = path.resolve(file);
-  try {
-    return fs.realpathSync(abs);
-  } catch {
-    return abs;
-  }
-}
-
-function assertOutputDoesNotOverwriteInputs(target, inputs) {
-  if (!target) return;
-  const canonicalTarget = canonicalFilePath(target);
-  for (const { label, file } of inputs) {
-    if (file && canonicalTarget === canonicalFilePath(file)) {
-      throw new CliError(EXIT.UNSAFE, `UNSAFE_OUTPUT_OVERWRITES_INPUT: 输出文件不能覆盖${label}：${file}`);
-    }
-  }
-}
-
-function readJsonFile(file, label) {
-  let text;
-  try {
-    text = fs.readFileSync(file, 'utf8');
-  } catch {
-    throw new CliError(EXIT.ERROR, `读不到${label}：${file}`);
-  }
-  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
-  try {
-    return JSON.parse(text);
-  } catch (err) {
-    throw new CliError(EXIT.ERROR, `${label}不是合法 JSON：${err.message}`);
-  }
-}
-
-function isPlainObject(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 // ---------------------------------------------------------------------------
 // scan：既有质量门禁命令（第 2 步第 4 项）
@@ -327,7 +279,12 @@ const HOOK_RUN_MODES = Object.freeze(['never', 'authorized']);
 /** git hook run 会执行项目门禁（可能含测试），给足时间；超时按失败记，不放行。 */
 const HOOK_RUN_TIMEOUT_MS = 600_000;
 const GIT_TIMEOUT_MS = 8_000;
-const CHECK_IDS = Object.freeze({ BLOCKS: 'managed-blocks', HOOK_STATIC: 'hook-static', HOOK_RUNTIME: 'hook-runtime' });
+const CHECK_IDS = Object.freeze({
+  BLOCKS: 'managed-blocks',
+  HOOK_STATIC: 'hook-static',
+  HOOK_RUNTIME: 'hook-runtime',
+  ARTIFACTS_REGISTER: 'artifacts-register'
+});
 const HOOK_STATE_FACT_ID = `hook:${HOOK_PATH}`;
 const HOOK_KINDS = ['hook-managed-block', 'hook-slot'];
 const HOOK_STATES = ['absent', 'unmanaged', 'no-provenance', 'valid', 'drift', 'broken'];
@@ -366,15 +323,6 @@ function markBroken(value, diff, contentFp = null) {
   value.contentFp = contentFp;
   value.diff = { line: null, ...diff };
   return value;
-}
-
-function lstatOrNull(abs, label) {
-  try {
-    return fs.lstatSync(abs);
-  } catch (err) {
-    if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') return null;
-    throw new CliError(EXIT.ERROR, `读取 ${label} 的状态失败（${err?.code ?? err?.message}），不继续：${abs}`);
-  }
 }
 
 function withoutBom(buf) {
@@ -900,11 +848,24 @@ function validateFactsFile(file) {
   if (!isPlainObject(file) || file.schema !== FACTS_SCHEMA) {
     throw new CliError(EXIT.ERROR, `事实文件的 schema 必须是 ${FACTS_SCHEMA}`);
   }
-  if (file.scope !== 'full') throw new CliError(EXIT.ERROR, '事实文件的 scope 本票只支持 full');
-  if (canonicalJson(file.covers) !== canonicalJson([4])) {
-    throw new CliError(EXIT.ERROR, '事实文件的 covers 必须是 [4]（本票只迁入第 2 步第 4 项）');
+  if (file.scope !== 'full' && file.scope !== 'docs-only') {
+    throw new CliError(EXIT.ERROR, `事实文件的 scope 必须是 full 或 docs-only，收到 ${JSON.stringify(file.scope)}`);
+  }
+  const coversValid = Array.isArray(file.covers) &&
+    file.covers.length > 0 &&
+    file.covers.every((n) => Number.isInteger(n) && ALL_SCAN_ITEMS.includes(n)) &&
+    new Set(file.covers).size === file.covers.length &&
+    file.covers.every((n, i) => i === 0 || n > file.covers[i - 1]);
+  if (!coversValid) {
+    throw new CliError(EXIT.ERROR, `事实文件的 covers 必须是 1–10 升序不重复整数数组，收到 ${JSON.stringify(file.covers)}`);
   }
   if (!Array.isArray(file.facts)) throw new CliError(EXIT.ERROR, '事实文件缺少 facts 数组');
+  const coverSet = new Set(file.covers);
+  for (const [index, fact] of file.facts.entries()) {
+    if (!isPlainObject(fact) || fact.source !== 'machine' || !coverSet.has(fact.item)) {
+      throw new CliError(EXIT.ERROR, `事实文件 facts[${index}] 必须为 source=machine 且 item 属于 covers`);
+    }
+  }
   if (!Array.isArray(file.judgments)) throw new CliError(EXIT.ERROR, '事实文件缺少 judgments 数组');
   if (typeof file.machineFp !== 'string') throw new CliError(EXIT.ERROR, '事实文件缺少 machineFp');
 }
@@ -971,7 +932,7 @@ function validateReadbackFile(file) {
   });
 }
 
-function validateJudgments(judgments, factIds) {
+function validateJudgments(judgments, allFactIds, commandFactIds = allFactIds) {
   const seen = new Set();
   for (const judgment of judgments) {
     const where = `判断 ${isPlainObject(judgment) ? JSON.stringify(judgment.id) : '(非对象)'}`;
@@ -990,18 +951,24 @@ function validateJudgments(judgments, factIds) {
     if (judgment.about !== null && typeof judgment.about !== 'string') {
       throw new CliError(EXIT.ERROR, `${where}：about 必须是事实 id 或 null`);
     }
-    if (judgment.about !== null && !factIds.has(judgment.about)) {
+    if (judgment.about !== null && !allFactIds.has(judgment.about)) {
       throw new CliError(EXIT.ERROR, `${where}：about 必须指向一条现有事实的 id，收到 ${JSON.stringify(judgment.about)}`);
     }
-    if (judgment.kind === 'coverage' && judgment.about === null) {
-      throw new CliError(EXIT.ERROR, `${where}：coverage 的 about 必须指向一条现有事实的 id，不能是 null`);
-    }
     if (judgment.kind === 'coverage') {
+      if (judgment.about === null || !commandFactIds.has(judgment.about)) {
+        throw new CliError(EXIT.ERROR, `${where}：coverage 的 about 必须指向一条现有事实的 id（existing-command）`);
+      }
       const { slots, compliant } = judgment.value;
       const slotsOk = Array.isArray(slots) && new Set(slots).size === slots.length &&
         slots.every((slot) => SLOTS.includes(slot));
       if (!slotsOk) throw new CliError(EXIT.ERROR, `${where}：coverage.slots 必须是 ${SLOTS.join('、')} 的不重复子集（可以是空数组，表示这条命令不认领任何槽）`);
       if (typeof compliant !== 'boolean') throw new CliError(EXIT.ERROR, `${where}：coverage.compliant 必须是布尔值`);
+    } else if (judgment.kind === 'repo-visibility') {
+      for (const key of Object.keys(judgment.value)) {
+        if (FORBIDDEN_VISIBILITY_KEYS.has(key)) {
+          throw new CliError(EXIT.ERROR, `${where}：repo-visibility 禁止包含推送 URL 字段 ${key}`);
+        }
+      }
     }
   }
 }
@@ -1103,16 +1070,6 @@ const ALLOWED_SLOT_DECISIONS = Object.freeze(['accept', 'decline', 'n/a']);
 const ALLOWED_INSTALL_POLICIES = Object.freeze(['run', 'no-install']);
 const ALLOWED_TEST_BASELINES = Object.freeze(['run', 'not-run']);
 const TOOL_TIMEOUT_MS = 300_000;
-const GIT_OVERRIDE_ENV = Object.freeze([
-  'GIT_DIR',
-  'GIT_WORK_TREE',
-  'GIT_INDEX_FILE',
-  'GIT_COMMON_DIR',
-  'GIT_PREFIX',
-  'GIT_OBJECT_DIRECTORY',
-  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
-  'GIT_QUARANTINE_PATH'
-]);
 const SAFE_TOOL_ARG_RE = /^[A-Za-z0-9_@./:^+-]+$/;
 const SAFE_SCRIPT_VALUE_RE = /^[^\r\n\0]+$/;
 
@@ -1709,14 +1666,6 @@ function isAllowedPresetScriptBody(key, val) {
   return false;
 }
 
-function normalizeTemplateText(text) {
-  return text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
-}
-
-function sha256Hex(buf) {
-  return crypto.createHash('sha256').update(buf).digest('hex');
-}
-
 function makeTempDir(prefix) {
   try {
     const base = fs.realpathSync.native(os.tmpdir());
@@ -1724,15 +1673,6 @@ function makeTempDir(prefix) {
   } catch (err) {
     throw new CliError(EXIT.ERROR, `创建系统临时目录失败（${err?.code ?? err?.message}）`);
   }
-}
-
-function detectEol(buf) {
-  let crlf = 0;
-  let loneLf = 0;
-  for (let i = 0; i < buf.length; i += 1) {
-    if (buf[i] === 0x0a) (i > 0 && buf[i - 1] === 0x0d) ? (crlf += 1) : (loneLf += 1);
-  }
-  return crlf > 0 && crlf >= loneLf ? 'crlf' : 'lf';
 }
 
 function outsideBytes(buf, scan) {
@@ -1781,56 +1721,6 @@ function templateSource(template) {
   const match = /lazypack:start block=\S+ src=(\S+) /.exec(text);
   if (!match) throw new CliError(EXIT.ERROR, `模板 ${template} 缺少 src`);
   return { text, src: match[1] };
-}
-
-function shellPath(relPath) {
-  if (typeof relPath !== 'string' || !relPath || path.posix.isAbsolute(relPath) || path.win32.isAbsolute(relPath)) {
-    throw new CliError(EXIT.ERROR, `动作路径必须是非空 POSIX 相对路径：${JSON.stringify(relPath)}`);
-  }
-  const normalized = relPath.replaceAll('\\', '/');
-  if (normalized === '.' || normalized.split('/').some((part) => part === '..' || part === '.' || part === '')) {
-    throw new CliError(EXIT.ERROR, `动作路径越界或格式非法：${relPath}`);
-  }
-  return normalized;
-}
-
-function resolveSafeRepoTarget(repoRoot, relPath, { expectedKind = null } = {}) {
-  const safeRel = shellPath(relPath);
-  const segments = safeRel.split('/');
-  let current = repoRoot;
-  let deepestExisting = repoRoot;
-  let targetStat = null;
-  let missingReached = false;
-  for (let i = 0; i < segments.length; i += 1) {
-    current = path.join(current, segments[i]);
-    if (missingReached) continue;
-    const stat = lstatOrNull(current, safeRel);
-    if (!stat) {
-      missingReached = true;
-      continue;
-    }
-    if (stat.isSymbolicLink()) {
-      throw new CliError(EXIT.UNSAFE, `UNSAFE_TARGET_PATH: 目标路径经过符号链接或 Junction（${safeRel} -> ${segments[i]}）`);
-    }
-    if (i < segments.length - 1 && !stat.isDirectory()) {
-      throw new CliError(EXIT.ERROR, `INCOMPATIBLE_TARGET_TYPE: 父路径不是目录（${safeRel} -> ${segments[i]}）`);
-    }
-    deepestExisting = current;
-    if (i === segments.length - 1) targetStat = stat;
-  }
-  const realAncestor = fs.realpathSync(deepestExisting);
-  if (!isInside(repoRoot, realAncestor)) {
-    throw new CliError(EXIT.UNSAFE, `UNSAFE_TARGET_PATH: 目标路径真实位置越出目标仓（${safeRel}）`);
-  }
-  if (targetStat) {
-    if (expectedKind === 'file' && !targetStat.isFile()) {
-      throw new CliError(EXIT.ERROR, `INCOMPATIBLE_TARGET_TYPE: 期望普通文件但实际不是（${safeRel}）`);
-    }
-    if (expectedKind === 'directory' && !targetStat.isDirectory()) {
-      throw new CliError(EXIT.ERROR, `INCOMPATIBLE_TARGET_TYPE: 期望目录但实际不是（${safeRel}）`);
-    }
-  }
-  return { safeRel, abs: path.join(repoRoot, ...segments), stat: targetStat };
 }
 
 function loadBundledRecipeFiles(recipeId) {
@@ -2145,6 +2035,10 @@ function actionTargetSnapshot(repoRoot, actions) {
   const snapshot = {};
   for (const rel of paths) {
     const action = actionByPath.get(rel);
+    if (isArtifactsRegisterAction(action)) {
+      snapshot[rel] = snapshotArtifactsRegisterBaseline(repoRoot);
+      continue;
+    }
     const expectedKind = expectedKindForAction(action);
     const { abs, stat } = resolveSafeRepoTarget(repoRoot, rel, { expectedKind });
     if (!stat) {
@@ -3081,8 +2975,9 @@ function validatePlanActions(actions, { recipes = [], conditional = null } = {})
   // 生效动作只跟在同一计划的原生 Hook 写入之后：先有 Hook 文件，再配路由、补执行位。
   const hookWritten = new Set();
   const chmodded = new Set();
-  let phase = 0; // 0: manifest | 1: dep-install | 2: callable | 3: baseline | 4: managed/seeds | 5: activation
+  let phase = 0; // 0: manifest | 1: dep-install | 2: callable | 3: baseline | 4: managed/seeds/artifacts-register | 5: activation
   let seenDepInstall = false;
+  let residentSeen = false;
   const seenCallableTools = new Set();
   const seenCallableSlots = new Set();
   const seenBaselineSlots = new Set();
@@ -3240,6 +3135,15 @@ function validatePlanActions(actions, { recipes = [], conditional = null } = {})
       }
       filePaths.push(safePath);
       if (action.block === 'pre-commit-hook') hookWritten.add(safePath);
+      if (action.block === 'resident-discipline') residentSeen = true;
+    } else if (isArtifactsRegisterAction(action)) {
+      if (phase > 4) throw new CliError(EXIT.ERROR, 'PLAN_ACTION_INVALID: artifacts-register-write 必须排在生效动作之前');
+      if (residentSeen) {
+        throw new CliError(EXIT.ERROR, 'PLAN_ACTION_INVALID: artifacts-register-write 必须排在 resident-discipline 之前');
+      }
+      phase = 4;
+      validateArtifactsRegisterAction(action);
+      filePaths.push(safePath);
     } else if (action.action === 'seed-copy-if-absent') {
       if (typeof action.source !== 'string') {
         throw new CliError(EXIT.ERROR, `PLAN_ACTION_UNAUTHORIZED: 非白名单种子源 ${JSON.stringify(action.source)}`);
@@ -3603,45 +3507,6 @@ export function buildSetupActions({ cwd, answers, plannedSlots = [] }) {
     }
   }
 
-  if (stage === 'all' || stage === 'resident') {
-    const resState = sampleArtifactState(repoRoot, residentEntry, 'resident-discipline');
-    if (resState === 'broken') {
-      paused.push({ path: residentEntry, block: 'resident-discipline', state: resState });
-    } else {
-      const plannedManagedPaths = new Set(actions.filter((action) => action.action === 'managed-block-write').map((action) => action.path));
-      const artifacts = Object.fromEntries(RESIDENT_DEPENDENCIES.map((dep) => [
-        dep.path,
-        plannedManagedPaths.has(dep.path) ? 'managed' : sampleArtifactState(repoRoot, dep.path, dep.block)
-      ]));
-      const residentSource = templateSource('resident-entry.md');
-      let residentTemplate = residentSource.text;
-      const pointerReplacements = {};
-      for (const dep of RESIDENT_DEPENDENCIES) {
-        if (artifacts[dep.path] !== 'managed') {
-          const stripped = residentTemplate.replace(new RegExp(`^${dep.token}\\r?\\n`, 'm'), '');
-          if (stripped === residentTemplate || stripped.includes(dep.token)) {
-            throw new CliError(EXIT.ERROR, `templates/resident-entry.md 缺少预期的指针占位：${dep.token}`);
-          }
-          residentTemplate = stripped;
-        } else {
-          pointerReplacements[dep.token] = RESIDENT_POINTERS[dep.token];
-        }
-      }
-      const residentAction = makeManagedAction({
-        path: residentEntry,
-        templateText: residentTemplate,
-        src: residentSource.src,
-        gen,
-        block: 'resident-discipline',
-        input: { artifacts, commands },
-        replacements: pointerReplacements
-      });
-      residentAction.effect = computeManagedEffect(repoRoot, resState, residentAction);
-      actions.push(residentAction);
-      managedInputs['resident-discipline'] = { gen, src: residentSource.src, artifacts };
-    }
-  }
-
   if (stage === 'all' || stage === 'layer0') {
     const seedSource = (source, targetPath, { recipes: seedRecipes = [] } = {}) => {
       const bundled = resolveBundledTemplate(source, { recipes: seedRecipes });
@@ -3683,6 +3548,72 @@ export function buildSetupActions({ cwd, answers, plannedSlots = [] }) {
       sourceSha256: changelogBundled.sha256,
       effect: changelogTarget.stat ? 'preserve' : 'create'
     });
+
+    if (setup.artifacts !== undefined) {
+      const artifactsTemplate = templateSource('ARTIFACTS.md');
+      const plannedManagedForRegister = new Set(
+        actions.filter((action) => action.action === 'managed-block-write').map((action) => action.path)
+      );
+      const registerAction = buildArtifactsRegisterAction({
+        repoRoot,
+        artifactsConfig: setup.artifacts,
+        templateText: artifactsTemplate.text,
+        src: artifactsTemplate.src,
+        gen,
+        commands,
+        plannedManagedPaths: plannedManagedForRegister,
+        priorActions: actions,
+        sampleArtifactStateFn: sampleArtifactState,
+        paused
+      });
+      if (registerAction) {
+        actions.push(registerAction);
+        managedInputs['artifacts-register'] = { gen, src: artifactsTemplate.src };
+      }
+    }
+  }
+
+  if (stage === 'all' || stage === 'resident') {
+    const resState = sampleArtifactState(repoRoot, residentEntry, 'resident-discipline');
+    if (resState === 'broken') {
+      paused.push({ path: residentEntry, block: 'resident-discipline', state: resState });
+    } else {
+      const plannedManagedPaths = new Set(
+        actions
+          .filter((action) => action.action === 'managed-block-write' || isArtifactsRegisterAction(action))
+          .map((action) => action.path)
+      );
+      const artifacts = Object.fromEntries(RESIDENT_DEPENDENCIES.map((dep) => [
+        dep.path,
+        plannedManagedPaths.has(dep.path) ? 'managed' : sampleArtifactState(repoRoot, dep.path, dep.block)
+      ]));
+      const residentSource = templateSource('resident-entry.md');
+      let residentTemplate = residentSource.text;
+      const pointerReplacements = {};
+      for (const dep of RESIDENT_DEPENDENCIES) {
+        if (artifacts[dep.path] !== 'managed') {
+          const stripped = residentTemplate.replace(new RegExp(`^${dep.token}\\r?\\n`, 'm'), '');
+          if (stripped === residentTemplate || stripped.includes(dep.token)) {
+            throw new CliError(EXIT.ERROR, `templates/resident-entry.md 缺少预期的指针占位：${dep.token}`);
+          }
+          residentTemplate = stripped;
+        } else {
+          pointerReplacements[dep.token] = RESIDENT_POINTERS[dep.token];
+        }
+      }
+      const residentAction = makeManagedAction({
+        path: residentEntry,
+        templateText: residentTemplate,
+        src: residentSource.src,
+        gen,
+        block: 'resident-discipline',
+        input: { artifacts, commands },
+        replacements: pointerReplacements
+      });
+      residentAction.effect = computeManagedEffect(repoRoot, resState, residentAction);
+      actions.push(residentAction);
+      managedInputs['resident-discipline'] = { gen, src: residentSource.src, artifacts };
+    }
   }
 
   // 第 5 步第 8 项：原生 Hook 写入之后才生效。当前值已正确记 noop（执行时不写），自定义值在这里就停下。
@@ -3736,7 +3667,12 @@ const hasExecBits = (mode) => (mode & 0o111) === 0o111;
 const describeHooksPath = (value) => (value === null ? '未设置' : `「${value}」`);
 
 function runGit(repoRoot, args, { timeout = GIT_TIMEOUT_MS } = {}) {
-  const proc = spawnSync('git', ['-C', repoRoot, ...args], { encoding: 'utf8', timeout, windowsHide: true });
+  const proc = spawnSync('git', ['-C', repoRoot, ...args], {
+    env: sanitizedToolEnv(),
+    encoding: 'utf8',
+    timeout,
+    windowsHide: true
+  });
   const timedOut = proc.error?.code === 'ETIMEDOUT';
   return {
     exit: proc.error ? null : proc.status,
@@ -3951,6 +3887,14 @@ function actionAlreadyApplied(repoRoot, action, baselineEntry = null, { conditio
       : action;
     return managedActionApplied(repoRoot, materialized, baselineEntry);
   }
+  if (isArtifactsRegisterAction(action)) {
+    const resolvedCommands = execution?.resolvedSlots ? buildCommandsFromSlots(execution.resolvedSlots) : null;
+    return artifactsRegisterAlreadyApplied(repoRoot, action, {
+      baselineEntry,
+      resolvedCommands,
+      sampleArtifactStateFn: sampleArtifactState
+    });
+  }
   if (action.action === 'seed-copy-if-absent') {
     if (!stat.isFile()) return false;
     const expectedSha = baselineEntry?.exists ? baselineEntry.sha256 : action.sourceSha256;
@@ -4010,6 +3954,7 @@ export function renderPlan(plan) {
     '# setup 确认清单',
     `目标仓：${plan.repoRoot}`,
     `计划指纹：${plan.planFp}`,
+    ...(plan.answersOrigin === 'preset' ? ['回答来源：预置文件（仅用于测试演练）'] : []),
     ...(selectedRecipes.length > 0 ? [`按需配方：${selectedRecipes.join('、')}`] : []),
     '',
     '机械动作（由工具执行，不可手改）：'
@@ -4070,6 +4015,16 @@ export function renderPlan(plan) {
       } else if (action.block === 'resident-discipline') {
         const pointers = RESIDENT_DEPENDENCIES.filter((dep) => Object.hasOwn(action.replacements, dep.token)).map((dep) => dep.path);
         lines.push(`  固定指针（${pointers.length}/4）：${pointers.join('、') || '无'}`);
+      }
+    } else if (isArtifactsRegisterAction(action)) {
+      lines.push(`- 产物登记册写入 ${action.path}（block=${action.block}，操作=${action.effect}，input=${action.replacements.__INPUT__}）`);
+      if (action.section3BlockedReason) {
+        lines.push(`  Section 3 零写入门禁：${action.section3BlockedReason}（仅写受管 Section 2，保留协作区原有字节不变）`);
+      } else {
+        const summary = action.section3Entries.length === 0
+          ? '无新增条目'
+          : action.section3Entries.map((entry) => `${entry.key} [${entry.zone}/${entry.status}]`).join('、');
+        lines.push(`  Section 3 冻结登记项（${action.section3Entries.length} 条）：${summary}`);
       }
     } else if (action.action === 'seed-copy-if-absent') {
       lines.push(`- 缺省种子 ${action.path} <- ${action.source}（${action.effect === 'preserve' ? '已存在将保留' : '新建'}）`);
@@ -4227,29 +4182,6 @@ function isOwnedRegularFile(file) {
   return true;
 }
 
-function writeAtomicFileBuffer(dest, dataBuf, { mode = 0o600 } = {}) {
-  const dir = path.dirname(dest);
-  const tmp = path.join(dir, `.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`);
-  let created = false;
-  let committed = false;
-  try {
-    const fd = fs.openSync(tmp, 'wx', mode);
-    created = true;
-    try {
-      if (process.platform !== 'win32') fs.fchmodSync(fd, mode);
-      fs.writeFileSync(fd, dataBuf);
-    } finally {
-      fs.closeSync(fd);
-    }
-    fs.renameSync(tmp, dest);
-    committed = true;
-  } finally {
-    if (created && !committed) {
-      try { fs.unlinkSync(tmp); } catch { /* 仅清理本调用创建的临时文件 */ }
-    }
-  }
-}
-
 function retainPrivateFile(repoRoot, dir, filename, dataBuf) {
   if (isInside(repoRoot, dir)) return null;
   try {
@@ -4295,14 +4227,6 @@ function findRetainedBaseline(repoRoot, plan, managedPaths, currentBaseline) {
   } catch {
     return null;
   }
-}
-
-function sanitizedToolEnv() {
-  const env = { ...process.env };
-  for (const key of GIT_OVERRIDE_ENV) {
-    delete env[key];
-  }
-  return env;
 }
 
 function resolveWindowsExecutable(bin, env) {
@@ -4733,7 +4657,18 @@ function writeExecutionOutputFile(dest, payload) {
   }
 }
 
-export function executePlan({ cwd, plan, approvedFp, baselinePath = null, executionOutPath = null }) {
+function writeRollbackOutputFile(dest, snapshot) {
+  try {
+    writeAtomicFileBuffer(dest, Buffer.from(`${JSON.stringify(snapshot, null, 2)}\n`, 'utf8'), { mode: 0o600 });
+  } catch (err) {
+    throw new CliError(
+      EXIT.ERROR,
+      `写入会话内回滚快照 ${dest} 失败（${err instanceof Error ? err.message : String(err)}）`
+    );
+  }
+}
+
+export function executePlan({ cwd, plan, approvedFp, baselinePath = null, executionOutPath = null, rollbackOutPath = null }) {
   const repoRoot = realRepoRoot(cwd);
   assertPlanIntegrity(plan);
   if (plan.repoRoot !== repoRoot) {
@@ -4749,16 +4684,29 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null, execut
   const activeExecutionOut = executionOutPath !== null && executionOutPath !== undefined
     ? assertSafeOutput(repoRoot, executionOutPath)
     : null;
+  const activeRollbackOut = rollbackOutPath !== null && rollbackOutPath !== undefined
+    ? assertSafeOutput(repoRoot, rollbackOutPath)
+    : null;
   const activeBaselineInput = baselinePath !== null && baselinePath !== undefined
     ? resolveExternalBaselinePath(repoRoot, baselinePath)
     : null;
   if (activeExecutionOut && activeBaselineInput && canonicalFilePath(activeExecutionOut) === canonicalFilePath(activeBaselineInput)) {
     throw new CliError(EXIT.UNSAFE, `UNSAFE_OUTPUT_OVERWRITES_INPUT: --execution-out 不能覆盖基线文件：${baselinePath}`);
   }
+  if (activeRollbackOut && activeBaselineInput && canonicalFilePath(activeRollbackOut) === canonicalFilePath(activeBaselineInput)) {
+    throw new CliError(EXIT.UNSAFE, `UNSAFE_OUTPUT_OVERWRITES_INPUT: --rollback-out 不能覆盖基线文件：${baselinePath}`);
+  }
+  if (activeExecutionOut && activeRollbackOut && canonicalFilePath(activeExecutionOut) === canonicalFilePath(activeRollbackOut)) {
+    throw new CliError(EXIT.UNSAFE, 'UNSAFE_OUTPUT_OVERWRITES_INPUT: --rollback-out 与 --execution-out 不能指向同一文件');
+  }
 
   const actions = plan.actions;
   if (actions.length === 0) {
     const emptyPayload = { schema: EXECUTION_SCHEMA, status: 'noop', repoRoot, planFp: plan.planFp, actions: [] };
+    if (activeRollbackOut) {
+      writeRollbackOutputFile(activeRollbackOut, capturePreStateSnapshot({ repoRoot, plan }));
+      emptyPayload.rollbackPath = activeRollbackOut;
+    }
     if (activeExecutionOut) {
       writeExecutionOutputFile(activeExecutionOut, emptyPayload);
       emptyPayload.executionPath = activeExecutionOut;
@@ -4771,6 +4719,14 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null, execut
     if (action.action === 'managed-block-write') {
       if (action.replacements.__GEN__ !== currentGen) {
         throw new CliError(EXIT.ERROR, `PLAN_SOURCE_DRIFT_BLOCKED: 包内模板自出计划后已变更（${action.path}）`);
+      }
+    } else if (isArtifactsRegisterAction(action)) {
+      const currentTpl = templateSource('ARTIFACTS.md');
+      if (
+        action.replacements.__GEN__ !== currentGen ||
+        sha256Hex(Buffer.from(normalizeTemplateText(action.template), 'utf8')) !== sha256Hex(Buffer.from(normalizeTemplateText(currentTpl.text), 'utf8'))
+      ) {
+        throw new CliError(EXIT.ERROR, `PLAN_SOURCE_DRIFT_BLOCKED: 包内登记册模板自出计划后已变更（${action.path}）`);
       }
     } else if (action.action === 'seed-copy-if-absent' || action.action === 'changelog-init-if-absent') {
       const source = action.action === 'seed-copy-if-absent' ? action.source : action.script;
@@ -4786,7 +4742,8 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null, execut
 
   const currentFacts = scanExistingCommands(repoRoot);
   const currentFactsFp = digest(currentFacts);
-  const factsMatch = currentFactsFp === plan.factsFp;
+  const expectedFactsFp = plan.commandsFactsFp ?? plan.factsFp;
+  const factsMatch = currentFactsFp === expectedFactsFp;
   const postManifestFactsMatch = Boolean(plan.postManifestFactsFp && currentFactsFp === plan.postManifestFactsFp);
   if (!factsMatch && !postManifestFactsMatch) {
     throw new CliError(EXIT.ERROR, 'TARGET_FACTS_DRIFT_BLOCKED: 目标仓既有命令已变化，请重新 scan/plan');
@@ -4826,7 +4783,7 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null, execut
       actions: actions.map((action) => ({
         path: action.path,
         action: action.action,
-        status: action.action === 'managed-block-write'
+        status: action.action === 'managed-block-write' || isArtifactsRegisterAction(action)
           ? 'noop'
           : ACTIVATION_ACTIONS.has(action.action)
             ? 'already-set'
@@ -4839,6 +4796,10 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null, execut
                   : 'preserved'
       }))
     };
+    if (activeRollbackOut) {
+      writeRollbackOutputFile(activeRollbackOut, capturePreStateSnapshot({ repoRoot, plan }));
+      replayPayload.rollbackPath = activeRollbackOut;
+    }
     if (activeExecutionOut) {
       writeExecutionOutputFile(activeExecutionOut, replayPayload);
       replayPayload.executionPath = activeExecutionOut;
@@ -4871,7 +4832,19 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null, execut
     return resolvedSlots;
   };
   let succeeded = false;
+  let rollbackSnapshot = null;
+  const agentWrites = new Map();
+  const agentCreatedDirs = new Set();
+  let hooksSetWritten = false;
+  const markAgentFileWritten = (relPath) => {
+    agentWrites.set(relPath, sampleAgentWriteState(repoRoot, relPath));
+    for (const dirRel of collectParentRelDirs(relPath)) {
+      agentCreatedDirs.add(dirRel);
+    }
+  };
   try {
+    rollbackSnapshot = capturePreStateSnapshot({ repoRoot, plan });
+    const snapshotKnownFiles = new Set((rollbackSnapshot.files ?? []).map((f) => f.path));
     if (managedPaths.length > 0 && !activeBaseline) {
       const filesJson = path.join(tempRoot, 'files.json');
       const tempBaseline = path.join(tempRoot, 'baseline.json');
@@ -4883,7 +4856,11 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null, execut
 
     for (const action of actions) {
       if (MANIFEST_ACTIONS.has(action.action)) {
-        results.push(executeManifestAction(repoRoot, action, plan.targetBaseline[action.path]));
+        const mRes = executeManifestAction(repoRoot, action, plan.targetBaseline[action.path]);
+        results.push(mRes);
+        if (mRes.status !== 'preserved' && mRes.status !== 'noop') {
+          markAgentFileWritten(action.path);
+        }
       } else if (action.action === 'dep-install') {
         if (action.policy === 'no-install' || action.effect === 'skip') {
           installState = {
@@ -4916,6 +4893,11 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null, execut
           const ok = Boolean(lastProc && !lastProc.timedOut && !lastProc.spawnError && lastProc.exit === 0);
           const diff = diffDepArtifacts(repoRoot, beforeSnap);
           const residualFiles = diff.files;
+          for (const rel of residualFiles) {
+            if (snapshotKnownFiles.has(rel)) {
+              agentWrites.set(rel, sampleAgentWriteState(repoRoot, rel));
+            }
+          }
           const residualScanIncomplete = !ok && diff.incomplete;
           const detail = lastProc
             ? (lastProc.stderr || lastProc.stdout || lastProc.spawnError || (lastProc.timedOut ? `超时（${TOOL_TIMEOUT_MS} ms）` : '')).trim().slice(-2000)
@@ -5052,7 +5034,24 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null, execut
         const output = executeCommand(repoRoot, [managed, 'write', '--cwd', repoRoot, '--baseline', activeBaseline, '--spec', spec]);
         let parsed;
         try { parsed = JSON.parse(output); } catch { parsed = { status: 'written' }; }
-        results.push({ path: action.path, action: action.action, status: parsed.status ?? 'written' });
+        const writtenStatus = parsed.status ?? 'written';
+        if (writtenStatus !== 'noop') markAgentFileWritten(action.path);
+        results.push({ path: action.path, action: action.action, status: writtenStatus });
+      } else if (isArtifactsRegisterAction(action)) {
+        const curSlots = ensureResolvedSlots();
+        const resolvedCommands = curSlots ? buildCommandsFromSlots(curSlots) : null;
+        const regRes = executeArtifactsRegisterAction(repoRoot, action, plan.targetBaseline[action.path], {
+          resolvedCommands,
+          sampleArtifactStateFn: sampleArtifactState
+        });
+        if (regRes.status !== 'noop') markAgentFileWritten(action.path);
+        results.push({
+          path: action.path,
+          action: action.action,
+          status: regRes.status,
+          addedSection3Keys: regRes.addedSection3Keys,
+          skippedSection3Keys: regRes.skippedSection3Keys
+        });
       } else if (action.action === 'seed-copy-if-absent') {
         const expectedEntry = plan.targetBaseline[action.path];
         const { abs, stat } = resolveSafeRepoTarget(repoRoot, action.path, { expectedKind: 'file' });
@@ -5073,6 +5072,7 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null, execut
             }
             throw err;
           }
+          markAgentFileWritten(action.path);
           results.push({ path: action.path, action: action.action, status: 'created' });
         }
       } else if (action.action === 'directory-create-if-absent') {
@@ -5085,6 +5085,10 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null, execut
           throw new CliError(EXIT.ERROR, `TARGET_BASELINE_DRIFT_BLOCKED: 目录目标在执行期间意外出现：${action.path}`);
         } else {
           fs.mkdirSync(abs, { recursive: true });
+          agentCreatedDirs.add(action.path);
+          for (const dirRel of collectParentRelDirs(action.path)) {
+            agentCreatedDirs.add(dirRel);
+          }
           results.push({ path: action.path, action: action.action, status: 'created' });
         }
       } else if (action.action === 'changelog-init-if-absent') {
@@ -5109,6 +5113,7 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null, execut
           if (child.status === 0 && parsed?.status === 'created') {
             const after = resolveSafeRepoTarget(repoRoot, action.path, { expectedKind: 'file' });
             if (!after.stat) throw new CliError(EXIT.ERROR, 'CHANGELOG 初始化报告 created 但文件不存在');
+            markAgentFileWritten(action.path);
             results.push({ path: action.path, action: action.action, status: 'created' });
           } else if (child.status === 1 && parsed?.status === 'exists-kept') {
             throw new CliError(EXIT.ERROR, `TARGET_CONCURRENT_WRITE_BLOCKED: CHANGELOG 在初始化前被并发创建：${action.path}`);
@@ -5129,6 +5134,7 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null, execut
           if (written.error || written.exit !== 0) {
             throw new CliError(EXIT.ERROR, `写入本地 ${action.key} 失败：${written.error ?? `git 退出码 ${written.exit}`} ${written.stderr.trim()}`.trim());
           }
+          hooksSetWritten = true;
           const directValues = runGit(repoRoot, ['config', '--local', '--no-includes', '--null', '--get-all', action.key]);
           const after = readEffectiveHooksPath(repoRoot).value;
           if (directValues.error || directValues.exit !== 0 || directValues.stdout !== `${action.value}\0` || after !== action.value) {
@@ -5158,6 +5164,7 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null, execut
             throw new CliError(EXIT.ERROR, `TARGET_BASELINE_DRIFT_BLOCKED: ${action.path} 的权限自出计划后变了（批准 ${expectedCurrent}，现在 ${liveText}），不 chmod`);
           }
           fs.chmodSync(abs, live | 0o111);
+          markAgentFileWritten(action.path);
           const after = fs.lstatSync(abs).mode & 0o777;
           if (!hasExecBits(after) || octal3(after) !== action.mode) {
             throw new CliError(EXIT.ERROR, `chmod 后 ${action.path} 的权限位是 ${octal3(after)}，与计划的 ${action.mode} 不一致`);
@@ -5168,8 +5175,31 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null, execut
     }
     succeeded = true;
   } catch (err) {
+    let rollbackExtra = '';
+    if (rollbackSnapshot) {
+      try {
+        const partialRollback = recordAgentPostState(rollbackSnapshot, {
+          repoRoot,
+          results,
+          installState,
+          agentWrites,
+          agentCreatedDirs,
+          hooksWriteState: { writtenValue: hooksSetWritten ? '.githooks' : null }
+        });
+        const rollbackTemp = path.join(tempRoot, 'rollback.json');
+        writeRollbackOutputFile(rollbackTemp, partialRollback);
+        if (activeRollbackOut) {
+          writeRollbackOutputFile(activeRollbackOut, partialRollback);
+          rollbackExtra = `\n回滚快照：${activeRollbackOut}\n内部回滚副本：${rollbackTemp}`;
+        } else {
+          rollbackExtra = `\n回滚快照：${rollbackTemp}`;
+        }
+      } catch {
+        rollbackExtra = '';
+      }
+    }
     const doneSummary = results.length > 0 ? results.map((item) => `${item.path}(${item.action}:${item.status})`).join(', ') : '无';
-    const message = `${err instanceof Error ? err.message : String(err)}\n已完成动作：${doneSummary}\n恢复证据目录：${tempRoot}`;
+    const message = `${err instanceof Error ? err.message : String(err)}\n已完成动作：${doneSummary}\n恢复证据目录：${tempRoot}${rollbackExtra}`;
     throw new CliError(err instanceof CliError ? err.code : EXIT.ERROR, message);
   } finally {
     if (succeeded && (activeBaselineInput || managedPaths.length === 0)) fs.rmSync(tempRoot, { recursive: true, force: true });
@@ -5203,6 +5233,18 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null, execut
     ...(provision ? { provision, degraded } : {}),
     actions: results
   };
+  if (activeRollbackOut && rollbackSnapshot) {
+    const finalRollback = recordAgentPostState(rollbackSnapshot, {
+      repoRoot,
+      results,
+      installState,
+      agentWrites,
+      agentCreatedDirs,
+      hooksWriteState: { writtenValue: hooksSetWritten ? '.githooks' : null }
+    });
+    writeRollbackOutputFile(activeRollbackOut, finalRollback);
+    executionPayload.rollbackPath = activeRollbackOut;
+  }
   const retainedExecPath = needsExecutionRecord ? retainInternalExecution(repoRoot, plan.planFp, executionPayload) : null;
   if (activeExecutionOut) {
     writeExecutionOutputFile(activeExecutionOut, executionPayload);
@@ -5408,6 +5450,7 @@ export function coversForActions(actions) {
   if (actions.some((action) => action.action === 'callable-check')) covers.push('callable-check');
   if (actions.some((action) => action.action === 'baseline-check')) covers.push('baseline-check');
   if (actions.some((action) => action.action === 'managed-block-write')) covers.push('managed-blocks');
+  if (actions.some((action) => isArtifactsRegisterAction(action))) covers.push('artifacts-register');
   if (actions.some((action) => SEED_ACTIONS.has(action.action))) covers.push('seeds');
   if (actions.some((action) => ACTIVATION_ACTIONS.has(action.action))) covers.push('hook-activation');
   return covers;
@@ -5419,8 +5462,18 @@ export function buildPlan({ cwd, factsFile, answersFile, readbackFile = null }) 
   validateAnswers(answersFile);
   if (readbackFile !== null) validateReadbackFile(readbackFile);
 
+  const factsScope = factsFile.scope ?? 'full';
+  const factsCovers = Array.isArray(factsFile.covers) ? factsFile.covers : [4];
+  const isLegacyCommandsOnly = factsScope === 'full' && canonicalJson(factsCovers) === canonicalJson([4]);
+
   // 不信任事实文件里 facts 段自称的内容：先看它与自带的 machineFp 是否自洽，再重扫比对。
-  const currentFacts = scanExistingCommands(repoRoot);
+  const currentFacts = isLegacyCommandsOnly
+    ? scanExistingCommands(repoRoot)
+    : buildFactsFileWithProbes(repoRoot, {
+        scope: factsScope,
+        items: factsCovers,
+        scanExistingCommandsFn: scanExistingCommands
+      }).facts;
   const currentFp = digest(currentFacts);
   if (digest(factsFile.facts) !== factsFile.machineFp) {
     throw new CliError(EXIT.ERROR, '事实文件的 facts 段与它自带的 machineFp 不一致，文件被改动过。请重新运行 scan');
@@ -5429,14 +5482,17 @@ export function buildPlan({ cwd, factsFile, answersFile, readbackFile = null }) 
     const changes = describeFactChanges(factsFile.facts, currentFacts);
     throw new CliError(
       EXIT.STALE,
-      `目标仓的既有命令自上次 scan 以来变了（machineFp 不一致），不出计划：\n  ${changes.join('\n  ') || '（无法定位到具体条目）'}\n请重新运行 scan。`
+      `目标仓的既有机器事实自上次 scan 以来变了（machineFp 不一致），不出计划：\n  ${changes.join('\n  ') || '（无法定位到具体条目）'}\n请重新运行 scan。`
     );
   }
 
-  const factIds = new Set(currentFacts.map((fact) => fact.id));
-  validateJudgments(factsFile.judgments, factIds);
+  const commandFacts = currentFacts.filter((fact) => fact.kind === 'existing-command');
+  const allFactIds = new Set(currentFacts.map((fact) => fact.id));
+  const commandFactIds = new Set(commandFacts.map((fact) => fact.id));
+  validateJudgments(factsFile.judgments, allFactIds, commandFactIds);
   const judgments = [...factsFile.judgments].sort((a, b) => compareCodePoints(a.id, b.id));
-  const { slots, unassigned } = assignSlots(currentFacts, judgments);
+  const { slots, unassigned } = assignSlots(commandFacts, judgments);
+  const commandsFactsFp = digest(commandFacts);
 
   let readbackFp = null;
   let hooks = [];
@@ -5495,11 +5551,16 @@ export function buildPlan({ cwd, factsFile, answersFile, readbackFile = null }) 
   const setupActions = buildSetupActions({ cwd: repoRoot, answers: answersFile, plannedSlots });
   const covers = coversForActions(setupActions.actions);
   const finalSlots = setupActions.slots ?? plannedSlots;
+  const artifactsSection3Items = setupActions.actions
+    .filter((action) => isArtifactsRegisterAction(action) && !action.section3BlockedReason)
+    .flatMap((action) => action.section3Entries.map((entry) => `artifacts-section3:${entry.key}`));
+  const aiItems = [...usedJudgmentIds, ...artifactsSection3Items];
 
   const plan = {
     schema: PLAN_SCHEMA,
     repoRoot,
     factsFp: currentFp,
+    ...(!isLegacyCommandsOnly ? { factsScope, factsCovers, commandsFactsFp } : {}),
     ...(setupActions.postManifestFactsFp ? { postManifestFactsFp: setupActions.postManifestFactsFp } : {}),
     judgmentsFp: digest(judgments),
     answersFp: digest(answersFile),
@@ -5510,7 +5571,7 @@ export function buildPlan({ cwd, factsFile, answersFile, readbackFile = null }) 
     hooks,
     slots: finalSlots,
     unassigned,
-    aiItems: usedJudgmentIds,
+    aiItems,
     paused: setupActions.paused,
     ...(setupActions.recipes.length > 0 ? { recipes: setupActions.recipes } : {}),
     ...(setupActions.conditional ? { conditional: setupActions.conditional } : {}),
@@ -5677,6 +5738,14 @@ function inspectActionEndState(repoRoot, action, baselineEntry, ctx = {}) {
       case 'managed-block-write': {
         const ok = managedActionApplied(repoRoot, action, baselineEntry);
         return outcome(ok ? 'applied' : 'mismatch', ok);
+      }
+      case 'artifacts-register-write': {
+        const resolvedCommands = ctx.execution?.resolvedSlots ? buildCommandsFromSlots(ctx.execution.resolvedSlots) : null;
+        const res = inspectArtifactsRegisterEndState(repoRoot, action, baselineEntry, {
+          resolvedCommands,
+          sampleArtifactStateFn: sampleArtifactState
+        });
+        return outcome(res.status, res.ok, res.evidence ?? (res.reason ? { reason: res.reason } : undefined));
       }
       case 'seed-copy-if-absent': {
         if (!stat?.isFile()) return outcome('absent', false);
@@ -5862,7 +5931,7 @@ export function verifyPlan({ cwd, plan, baselinePath = null, executionPath = nul
     let refusal = null;
     let refusalCode = null;
     try {
-      const expectedFactsFp = plan.postManifestFactsFp ?? plan.factsFp;
+      const expectedFactsFp = plan.postManifestFactsFp ?? plan.commandsFactsFp ?? plan.factsFp;
       if (digest(scanExistingCommands(repoRoot)) !== expectedFactsFp) {
         refusal = 'TARGET_FACTS_DRIFT_BLOCKED: 既有命令定义自计划后变化，禁止按旧计划授权实跑';
         refusalCode = 'TARGET_FACTS_DRIFT_BLOCKED';
@@ -5924,6 +5993,22 @@ export function verifyPlan({ cwd, plan, baselinePath = null, executionPath = nul
 
   // 4. 计划里每个动作的落盘终态，以及 Hook 四槽的最终状态、基线状态与运行时证据。
   const actions = inspectedActions.map((action) => inspectActionEndState(repoRoot, action, plan.targetBaseline[action.path], { execution }));
+  const registerActionRes = actions.find((entry) => entry.action === 'artifacts-register-write') ?? null;
+  if (registerActionRes) {
+    checks.push({
+      id: CHECK_IDS.ARTIFACTS_REGISTER,
+      command: 'artifacts-register verify docs/ARTIFACTS.md',
+      cwd: repoRoot,
+      expectExit: 0,
+      exit: registerActionRes.ok ? 0 : 1,
+      ran: true,
+      timedOut: false,
+      status: registerActionRes.ok ? 'passed' : 'failed',
+      failures: registerActionRes.ok
+        ? []
+        : [{ path: registerActionRes.path, code: 'ARTIFACTS_REGISTER_MISMATCH', reason: registerActionRes.evidence?.reason ?? registerActionRes.status }]
+    });
+  }
   const hasBaselineActions = plan.actions.some((action) => action.action === 'baseline-check');
   const slots = hookAction
     ? hookSlotsFromAction(hookAction).map((slot) => {
@@ -5983,6 +6068,8 @@ export function verifyPlan({ cwd, plan, baselinePath = null, executionPath = nul
 
 const OPTIONS = {
   cwd: { type: 'string' },
+  scope: { type: 'string' },
+  items: { type: 'string' },
   facts: { type: 'string' },
   answers: { type: 'string' },
   readback: { type: 'string' },
@@ -5991,6 +6078,13 @@ const OPTIONS = {
   baseline: { type: 'string' },
   execution: { type: 'string' },
   'execution-out': { type: 'string' },
+  rollback: { type: 'string' },
+  'rollback-out': { type: 'string' },
+  result: { type: 'string', multiple: true },
+  preflight: { type: 'string' },
+  restore: { type: 'string' },
+  format: { type: 'string', default: 'markdown' },
+  'dry-run': { type: 'boolean', default: false },
   'approved-fp': { type: 'string' },
   'hook-run': { type: 'string', default: 'never' },
   help: { type: 'boolean', short: 'h' }
@@ -6000,22 +6094,28 @@ const USAGE = `
 Usage: node setup_helper.mjs <command> [options]
 
 Commands:
-  scan     --cwd <repoRoot> [--out <facts.json>]
-           只读探测既有质量门禁命令，输出事实文件 (lazypack-facts/1)
+  preflight --cwd <dir> [--scope full|docs-only] [--out <preflight.json>]
+           确定性前置双检（目录存在/可写、Git 仓库边界、固定层、包完整性、tracker 与常驻入口）；阻断时退出 1
+  scan     --cwd <repoRoot> [--scope full|docs-only] [--items all|1,2,...] [--out <facts.json>]
+           只读探测机器事实（默认 covers=[4]；传 --items all 或 --scope docs-only 输出第 2 步 1–10 项全量机器事实）
   readback --cwd <repoRoot> [--out <readback.json>]
            只读读回既有 Hook 的受管块与出处行，输出事实文件 (lazypack-facts/1, covers [7])
+  normalize-answers --cwd <repoRoot> --answers <raw.json> [--facts <facts.json>] [--readback <readback.json>] [--out <answers.json>]
+           第 3 步回答校验与条件分支归一（留存/门禁/UI/执行方法层），输出 lazypack-answers/1
   plan     --cwd <repoRoot> --facts <facts.json> --answers <answers.json> [--readback <readback.json>] [--out <plan.json>]
-           重扫并与 factsFp 比对，生成槽位与确定性 actions 计划 (lazypack-plan/1)
+           重扫并与 machineFp 比对，生成槽位与确定性 actions 计划（含 Step 5.6 登记册写入，lazypack-plan/1）
   render   --plan <plan.json>
            校验计划完整性与动作白名单后渲染确认清单；无变更重跑不输出清单
-  execute  --cwd <repoRoot> --plan <plan.json> --approved-fp <planFp> [--baseline <baseline.json>] [--execution-out <execution.json>]
-           校验计划目标仓、完整性与目标基线后按序执行 Step 5.1–5.8；未传外部路径时保留并返回内部 baselinePath / executionPath
+  execute  --cwd <repoRoot> --plan <plan.json> --approved-fp <planFp> [--baseline <baseline.json>] [--execution-out <execution.json>] [--rollback-out <rollback.json>]
+           写前采样会话内 $S_{pre}$ 快照并按序执行 Step 5.1–5.8；未传外部路径时保留并返回内部 baselinePath / executionPath
   verify   --cwd <repoRoot> --plan <plan.json> [--baseline <baseline.json>] [--execution <execution.json>] [--hook-run never|authorized] [--out <result.json>]
-           最终核验并输出验证结果文件 (lazypack-result/1)：委托 managed_blocks verify（只认 execute 用过的写前基线）
-           与 verify_hook_install.mjs（静态验收），并核对 Step 5.1–5.4 执行记录；授权实跑前复核静态结果、命令事实、路由与有效 Hook 列表。
-           outcome blocked 退出 1，done / partial / noop 退出 0
+           最终核验并输出验证结果文件 (lazypack-result/1)；outcome blocked 退出 1，done / partial / noop 退出 0
+  restore  --cwd <repoRoot> --rollback <rollback.json> [--dry-run] [--out <restore.json>]
+           第 5.9 步会话内三态恢复；出现外部手改或路由冲突时保留并发文件并退出 1
+  report   --result <result.json> [--result <result2.json>...] [--plan <plan.json>] [--preflight <preflight.json>] [--rollback <rollback.json>] [--restore <restore.json>] [--format markdown|json] [--out <report.md>]
+           第 6 步诚实完成报告渲染：按验证结果文件渲染状态、命令、退出码、未跑项与预置提示
 
-事实、回答、读回、计划与验证结果文件必须在目标仓之外。格式见 references/setup-pipeline.md。
+事实、回答、读回、计划、快照与验证结果文件必须在目标仓之外。格式见 references/setup-pipeline.md。
 `;
 
 /** target 是 assertSafeOutput 返回的规范路径；没有 --out 时为 null，打印到标准输出。 */
@@ -6047,15 +6147,69 @@ export function main(argv) {
     return EXIT.OK;
   }
   if (!command) throw new CliError(EXIT.USAGE, `缺少子命令\n${USAGE}`);
-  if ((command === 'scan' || command === 'plan' || command === 'readback' || command === 'verify') && !values.cwd) {
+  if (['preflight', 'scan', 'plan', 'readback', 'normalize-answers', 'verify', 'restore'].includes(command) && !values.cwd) {
     throw new CliError(EXIT.USAGE, `缺少 --cwd <目标仓>（必填，不再默认当前目录）\n${USAGE}`);
+  }
+
+  if (command === 'preflight') {
+    let safeOutRoot = null;
+    try {
+      const resolved = path.resolve(values.cwd);
+      if (fs.statSync(resolved).isDirectory()) safeOutRoot = fs.realpathSync(resolved);
+    } catch {
+      safeOutRoot = null;
+    }
+    const target = values.out ? assertSafeOutput(safeOutRoot, values.out) : null;
+    const preflightRes = runPreflight({
+      cwd: values.cwd,
+      scope: values.scope ?? 'full',
+      skillRoot: SKILL_ROOT
+    });
+    emit(
+      preflightRes,
+      target,
+      `前置双检${preflightRes.ok ? '通过' : '未通过'}（scope=${preflightRes.scope}，阻断 ${preflightRes.blockingReasons.length} 项）`
+    );
+    if (!preflightRes.ok) {
+      console.error(preflightRes.relayHint ?? preflightRes.blockingReasons.join('\n'));
+      return EXIT.ERROR;
+    }
+    return EXIT.OK;
   }
 
   if (command === 'scan') {
     const repoRoot = realRepoRoot(values.cwd);
     const target = values.out ? assertSafeOutput(repoRoot, values.out) : null;
-    const factsFile = buildFactsFile(repoRoot);
-    emit(factsFile, target, `扫描完成：${factsFile.facts.length} 条既有命令，machineFp ${factsFile.machineFp}`);
+    const scope = values.scope ?? 'full';
+    const isLegacyDefault = values.items === undefined && (values.scope === undefined || values.scope === 'full');
+    const factsFile = isLegacyDefault
+      ? buildFactsFile(repoRoot)
+      : buildFactsFileWithProbes(repoRoot, {
+          scope,
+          items: values.items ?? null,
+          scanExistingCommandsFn: scanExistingCommands
+        });
+    emit(factsFile, target, `扫描完成：${factsFile.facts.length} 条机器事实（covers=[${factsFile.covers.join(',')}]），machineFp ${factsFile.machineFp}`);
+    return EXIT.OK;
+  }
+
+  if (command === 'normalize-answers') {
+    if (!values.answers) throw new CliError(EXIT.USAGE, '缺少 --answers <raw.json>');
+    const repoRoot = realRepoRoot(values.cwd);
+    const target = values.out ? assertSafeOutput(repoRoot, values.out) : null;
+    assertOutputDoesNotOverwriteInputs(target, [
+      { label: '输入回答文件', file: values.answers },
+      { label: '事实文件', file: values.facts },
+      { label: '读回文件', file: values.readback }
+    ]);
+    const normalized = normalizeAnswersFile({
+      cwd: repoRoot,
+      rawAnswers: readJsonFile(path.resolve(values.answers), '输入回答文件'),
+      factsFile: values.facts ? readJsonFile(path.resolve(values.facts), '事实文件') : null,
+      readbackFile: values.readback ? readJsonFile(path.resolve(values.readback), '读回文件') : null,
+      skillRoot: SKILL_ROOT
+    });
+    emit(normalized, target, `回答归一完成：origin=${normalized.origin}`);
     return EXIT.OK;
   }
 
@@ -6103,9 +6257,16 @@ export function main(argv) {
     if (!values['approved-fp']) throw new CliError(EXIT.USAGE, '缺少 --approved-fp <planFp>');
     const repoRoot = realRepoRoot(values.cwd);
     const executionTarget = values['execution-out'] ? assertSafeOutput(repoRoot, values['execution-out']) : null;
+    const rollbackTarget = values['rollback-out'] ? assertSafeOutput(repoRoot, values['rollback-out']) : null;
     assertOutputDoesNotOverwriteInputs(executionTarget, [
       { label: '计划文件', file: values.plan },
-      { label: '基线文件', file: values.baseline }
+      { label: '基线文件', file: values.baseline },
+      { label: '回滚快照文件', file: values['rollback-out'] }
+    ]);
+    assertOutputDoesNotOverwriteInputs(rollbackTarget, [
+      { label: '计划文件', file: values.plan },
+      { label: '基线文件', file: values.baseline },
+      { label: '执行记录文件', file: values['execution-out'] }
     ]);
     const planFile = readJsonFile(path.resolve(values.plan), '计划文件');
     const result = executePlan({
@@ -6113,7 +6274,8 @@ export function main(argv) {
       plan: planFile,
       approvedFp: values['approved-fp'],
       baselinePath: values.baseline ?? null,
-      executionOutPath: executionTarget
+      executionOutPath: executionTarget,
+      rollbackOutPath: rollbackTarget
     });
     process.stdout.write(`${JSON.stringify(result)}\n`);
     return EXIT.OK;
@@ -6147,6 +6309,70 @@ export function main(argv) {
     if (result.outcome === 'blocked') {
       console.error('核验未通过：outcome blocked，失败项见结果文件的 checks[].failures 与 actions[]；本轮未完成，列明原因并暂停');
       return EXIT.ERROR;
+    }
+    return EXIT.OK;
+  }
+
+  if (command === 'restore') {
+    if (!values.rollback) throw new CliError(EXIT.USAGE, '缺少 --rollback <rollback.json>');
+    const repoRoot = realRepoRoot(values.cwd);
+    const rollbackAbs = resolveExternalFilePath(repoRoot, values.rollback, {
+      label: '回滚快照文件',
+      code: 'UNSAFE_ROLLBACK_PATH',
+      missingPrefix: '找不到回滚快照文件'
+    });
+    const target = values.out ? assertSafeOutput(repoRoot, values.out) : null;
+    assertOutputDoesNotOverwriteInputs(target, [
+      { label: '回滚快照文件', file: rollbackAbs }
+    ]);
+    const restoreRes = restoreFromSnapshot({
+      cwd: repoRoot,
+      snapshot: readJsonFile(rollbackAbs, '回滚快照文件'),
+      dryRun: Boolean(values['dry-run'])
+    });
+    emit(restoreRes, target, `恢复完成：outcome=${restoreRes.outcome}（completeRollbackClaim=${restoreRes.completeRollbackClaim}）`);
+    if (restoreRes.outcome === 'partial-conflict') {
+      console.error(`存在未覆盖的外部修改或配置冲突（${restoreRes.residualPaths.join('、') || '见 restore.json'}），请按引导人工确认`);
+      return EXIT.ERROR;
+    }
+    return EXIT.OK;
+  }
+
+  if (command === 'report') {
+    const resultPaths = Array.isArray(values.result) ? values.result : [];
+    if (resultPaths.length === 0) throw new CliError(EXIT.USAGE, '缺少 --result <result.json>');
+    const results = resultPaths.map((filePath) => readJsonFile(path.resolve(filePath), '验证结果文件'));
+    const planFile = values.plan ? readJsonFile(path.resolve(values.plan), '计划文件') : null;
+    const preflightFile = values.preflight ? readJsonFile(path.resolve(values.preflight), '前置检查文件') : null;
+    const rollbackFile = values.rollback ? readJsonFile(path.resolve(values.rollback), '回滚快照文件') : null;
+    const restoreFile = values.restore ? readJsonFile(path.resolve(values.restore), '恢复结果文件') : null;
+    const format = values.format ?? 'markdown';
+    const reportText = renderHonestyReport({
+      results,
+      plans: planFile ? [planFile] : [],
+      preflight: preflightFile,
+      rollback: rollbackFile,
+      restore: restoreFile,
+      format
+    });
+    if (values.out) {
+      const firstRoot = typeof results[0]?.repoRoot === 'string' && results[0].repoRoot ? canonicalFilePath(results[0].repoRoot) : null;
+      const outTarget = assertSafeOutput(firstRoot, values.out);
+      assertOutputDoesNotOverwriteInputs(outTarget, [
+        ...resultPaths.map((file, idx) => ({ label: `验证结果文件[${idx}]`, file })),
+        { label: '计划文件', file: values.plan },
+        { label: '前置检查文件', file: values.preflight },
+        { label: '回滚快照文件', file: values.rollback },
+        { label: '恢复结果文件', file: values.restore }
+      ]);
+      try {
+        fs.writeFileSync(outTarget, reportText, 'utf8');
+      } catch (err) {
+        throw new CliError(EXIT.ERROR, `写不进 ${outTarget}：${err.code ?? err.message}`);
+      }
+      console.log(`报告已生成：format=${format}\n输出已写入 ${outTarget}`);
+    } else {
+      process.stdout.write(reportText);
     }
     return EXIT.OK;
   }

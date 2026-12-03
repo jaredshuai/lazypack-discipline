@@ -1,17 +1,17 @@
 /**
  * scripts/test_clean_room_install.mjs
  *
- * 净室安装测试（#109，#113 迁移第 5 项）。只把 skills/lazypack-setup/ 拷到系统临时目录，
- * 再把夹具仓库拷到旁边，用拷出的那份 skill 里现有的确定性入口完成装配，
+ * 净室安装测试（#109，#113 迁移第 5–6 项）。只把 skills/lazypack-setup/ 拷到系统临时目录，
+ * 再把夹具仓库拷到旁边，用拷出的那份 skill 里现有的确定性入口完成装配、恢复演练与报告生成，
  * 然后断言产物。全程不调用本仓库里 skill 目录以外的任何脚本。
  *
- * 装配由夹具旁的预置回答文件 answers.json 驱动：
- *   - step3_answers 对应 SKILL.md 第 3 步会向用户提的问题；
- *   - assumed 仅保留常驻入口文件名与仓库可见性（供构造第 3.A 步策略）；
- *     原 assumed.slot_results 已退场，第 5 步第 1–4 项（manifest、依赖安装、可调用核验与基线校验）
- *     现由 setup_helper.mjs 的 plan → render → execute → verify 管线搭配跨平台离线桩命令驱动。
+ * 装配由夹具旁的预置回答文件 answers.json 驱动，全链路走包内确定性入口：
+ *   package_manifest.mjs check → preflight → scan → readback → normalize-answers →
+ *   plan → render → execute（含可选 --rollback-out）→ verify → report / restore；
+ *   第 5 步第 1–4 项（manifest、依赖安装、可调用核验与基线校验）由 setup_helper.mjs
+ *   管线搭配跨平台离线桩命令驱动。
  *
- * 哪些环节走包内确定性入口、哪些由测试胶水或离线桩代做、哪些未覆盖，逐条列在
+ * 哪些环节走包内确定性入口、哪些由测试辅助断言或离线桩模拟、哪些未覆盖，逐条列在
  * docs/agents/clean-room-install.md。本测试同时核对那张表：每一行的步骤
  * 编号都出自 SKILL.md，SKILL.md 的每个步骤编号也都在表里。
  *
@@ -62,9 +62,6 @@ const UNNUMBERED_COVERAGE_ROW = '5（最终产物检查）';
 /** 包内唯一规定了文字的指针行（references/managed-blocks.md §3.1.2 的 P7）。 */
 const ROLES_POINTER =
   '- **角色与职责**：查阅 [docs/agents/roles.md](docs/agents/roles.md)，遵循各角色防撞车边界与项目指引。';
-
-/** 留存维度的默认落点（SKILL.md 第 5 步第 5 项）。 */
-const RETENTION_DEFAULT_PATHS = { ideas: 'docs/ideas/inbox.md', minutes: 'docs/interviews' };
 
 /** 原样复制的种子文件：模板名 → 目标仓内路径（SKILL.md 第 5 步第 5 项）。 */
 const SEED_COPIES = [
@@ -138,7 +135,7 @@ function writeArtifact(dir, name, value) {
 }
 
 // ---------------------------------------------------------------------------
-// 胶水：skill 里没有确定性入口、真实装配中由 AI 按文档手算或手写的环节
+// 测试辅助：断言产物校验与文本归一化
 // ---------------------------------------------------------------------------
 
 /** 去 BOM 并把 CRLF 规范化为 LF。 */
@@ -146,40 +143,9 @@ function normalizeText(text) {
   return text.replace(/^﻿/, '').replace(/\r\n/g, '\n');
 }
 
-/** SHA-256 前 16 位小写十六进制。 */
-function digest16(data) {
-  return createHash('sha256').update(data).digest('hex').slice(0, 16);
-}
-
 /** 读取拷出的 skill 里的文本文件。 */
 function readSkillText(workspace, ...segments) {
   return fs.readFileSync(path.join(workspace.skill, ...segments), 'utf8');
-}
-
-/** 由第 3 步的留存选择得到留存策略字典（references/managed-blocks.md §3.1.1）。 */
-function buildRetention(workspace) {
-  const { step3_answers: answers, assumed } = workspace.answers;
-  const selected = answers['3.A.retention'].selected;
-  const dimensions = selected.filter((item) => item !== 'decisions-only').sort();
-  for (const dimension of dimensions) {
-    assert.ok(dimension in RETENTION_DEFAULT_PATHS, `净室测试不支持留存维度 ${dimension}`);
-  }
-  const singleModes = { ideas: 'ideas-pool', minutes: 'minutes-only' };
-  const mode =
-    dimensions.length === 0 ? 'decisions-only' : dimensions.length === 1 ? singleModes[dimensions[0]] : 'hybrid';
-  const enabled = (dimension) => dimensions.includes(dimension);
-  const paths = {};
-  const visibility = {};
-  for (const dimension of ['ideas', 'minutes']) {
-    paths[dimension] = enabled(dimension) ? RETENTION_DEFAULT_PATHS[dimension] : '';
-    visibility[dimension] = enabled(dimension) ? assumed.repo_visibility : 'none';
-  }
-  paths.raw_qa = '';
-  visibility.raw_qa = 'none';
-  const retentionSrc = digest16(
-    Buffer.from(normalizeText(readSkillText(workspace, 'references', 'retention-sections.md')), 'utf8')
-  );
-  return { dimensions, mode, paths, retentionSrc, visibility };
 }
 
 /** 读取配方 *.unit.json 的四槽推荐命令（不假设或手抄，源自包内单一事实源）。 */
@@ -379,15 +345,42 @@ function readStubCalls(stubDir) {
 /**
  * 对工作区里的目标仓执行一遍装配。pass 用作 artifacts 子目录名，
  * 每一遍都重新取基线与执行记录（不允许覆盖）。
- * 包检查没通过时在写任何文件之前返回，record.stoppedAt 为 'package-check'。
+ * 包检查没通过时在写任何文件之前返回，record.stoppedAt 为 'package-check'；
+ * 随后运行 preflight 并断言通过（preflight 阻断分支由 test_setup_helper_preflight_scan.mjs 覆盖）。
  */
-function install(workspace, pass, { recipes = undefined, installPolicy = 'run', testBaseline = 'run', stubConfig = {} } = {}) {
+function install(
+  workspace,
+  pass,
+  {
+    recipes = undefined,
+    installPolicy = 'run',
+    testBaseline = 'run',
+    stubConfig = {},
+    scanItems = null,
+    artifactsConfig = undefined,
+    rollbackOut = null
+  } = {}
+) {
   const { assumed, step3_answers: step3 } = workspace.answers;
   const residentEntry = assumed.resident_entry;
-  const record = { manifest: {}, writes: {}, seeds: {}, activation: {}, provision: null, execution: null, stubCalls: [], stoppedAt: null };
+  const record = {
+    preflight: null,
+    facts: null,
+    readback: null,
+    normalizedAnswers: null,
+    manifest: {},
+    writes: {},
+    artifactsRegister: null,
+    seeds: {},
+    activation: {},
+    provision: null,
+    execution: null,
+    stubCalls: [],
+    honestyReport: '',
+    stoppedAt: null
+  };
 
-  // 第 1 步里唯一的确定性入口：包完整性检查，在 skill 目录里运行。
-  // SKILL.md 规定退出码非 0 时立即停止、不写入任何文件，这里照做。
+  // 第 1 步包完整性检查：在 skill 目录里运行，退出码非 0 时立即停止、不写入任何文件。
   record.packageCheck = runSkillScript(workspace, 'package_manifest.mjs', ['check'], { cwd: workspace.skill });
   if (record.packageCheck.status !== 0) {
     record.stoppedAt = 'package-check';
@@ -396,8 +389,19 @@ function install(workspace, pass, { recipes = undefined, installPolicy = 'run', 
   const artifacts = path.join(workspace.artifacts, pass);
   fs.mkdirSync(artifacts);
 
-  // 写前基线。
+  // 第 1 步前置双检（preflight）：只读核查目录、Git 仓、包完整性与前置常驻条件。
+  const preflightFile = path.join(artifacts, 'preflight.json');
+  runSkillScript(workspace, 'setup_helper.mjs', ['preflight', '--cwd', workspace.repo, '--out', preflightFile], {
+    cwd: workspace.repo,
+    expect: [0]
+  });
+  record.preflight = JSON.parse(fs.readFileSync(preflightFile, 'utf8'));
+  assert.equal(record.preflight.schema, 'lazypack-preflight/1');
+  assert.equal(record.preflight.ok, true, `preflight 应通过：${JSON.stringify(record.preflight.blockingReasons)}`);
+
+  // 写前基线（仅传入由 managed_blocks.mjs 核验的产物，不包含第 5.6 步独立管理的 docs/ARTIFACTS.md）。
   const managedPaths = [...LAYER0.map((item) => item.path), residentEntry];
+  assert.ok(!managedPaths.includes('docs/ARTIFACTS.md'));
   const baseline = path.join(artifacts, 'baseline.json');
   managedBlocks(workspace, [
     'snapshot',
@@ -409,34 +413,42 @@ function install(workspace, pass, { recipes = undefined, installPolicy = 'run', 
     baseline
   ]);
 
-  const chosen = step3['3.B.preset'];
-  const preset = {
-    mode: 'declarative',
-    id: chosen.id,
-    newProject: false,
-    installPolicy,
-    testBaseline,
-    slots: chosen.slots
-  };
-  const retention = buildRetention(workspace);
-  const pipelineAnswers = {
-    schema: 'lazypack-answers/1',
-    origin: 'preset',
-    answers: {
-      setup: {
-        residentEntry,
-        retention,
-        preset,
-        ...(recipes ? { recipes } : {})
-      }
-    },
-    rulings: []
-  };
+  // 第 2 步只读扫描与状态读回。
   const factsFile = path.join(artifacts, 'facts.json');
   const readbackFile = path.join(artifacts, 'readback.json');
-  runSkillScript(workspace, 'setup_helper.mjs', ['scan', '--cwd', workspace.repo, '--out', factsFile], { cwd: workspace.repo, expect: [0] });
+  const scanArgs = ['scan', '--cwd', workspace.repo, '--out', factsFile, ...(scanItems ? ['--items', scanItems] : [])];
+  runSkillScript(workspace, 'setup_helper.mjs', scanArgs, { cwd: workspace.repo, expect: [0] });
   runSkillScript(workspace, 'setup_helper.mjs', ['readback', '--cwd', workspace.repo, '--out', readbackFile], { cwd: workspace.repo, expect: [0] });
-  const answersFile = writeArtifact(artifacts, 'answers.json', pipelineAnswers);
+  record.facts = JSON.parse(fs.readFileSync(factsFile, 'utf8'));
+  record.readback = JSON.parse(fs.readFileSync(readbackFile, 'utf8'));
+
+  // 第 3 步回答归一：直接从夹具 step3_answers 由管线确定性归一出 lazypack-answers/1。
+  const rawAnswersInput = structuredClone(workspace.answers);
+  rawAnswersInput.origin = 'preset';
+  rawAnswersInput.step3_answers['3.B.preset'] = {
+    ...step3['3.B.preset'],
+    newProject: false,
+    installPolicy,
+    testBaseline
+  };
+  rawAnswersInput.step3_answers.setup = {
+    residentEntry,
+    ...(recipes ? { recipes } : {}),
+    ...(artifactsConfig ? { artifacts: artifactsConfig } : {})
+  };
+  const rawAnswersFile = writeArtifact(artifacts, 'raw-answers.json', rawAnswersInput);
+  const answersFile = path.join(artifacts, 'answers.json');
+  runSkillScript(
+    workspace,
+    'setup_helper.mjs',
+    ['normalize-answers', '--cwd', workspace.repo, '--answers', rawAnswersFile, '--facts', factsFile, '--readback', readbackFile, '--out', answersFile],
+    { cwd: workspace.repo, expect: [0] }
+  );
+  record.normalizedAnswers = JSON.parse(fs.readFileSync(answersFile, 'utf8'));
+  assert.equal(record.normalizedAnswers.schema, 'lazypack-answers/1');
+  assert.equal(record.normalizedAnswers.origin, 'preset');
+  assert.equal(record.normalizedAnswers.presetSourceNotice, '回答来自预置文件');
+
   const planFile = path.join(artifacts, 'setup-plan.json');
   runSkillScript(workspace, 'setup_helper.mjs', [
     'plan', '--cwd', workspace.repo, '--facts', factsFile, '--readback', readbackFile, '--answers', answersFile, '--out', planFile
@@ -447,9 +459,11 @@ function install(workspace, pass, { recipes = undefined, installPolicy = 'run', 
 
   const stubs = makeToolStubs(path.join(artifacts, 'stubs'), stubConfig);
   const execFile = path.join(artifacts, 'execution.json');
-  const execution = runSkillScript(workspace, 'setup_helper.mjs', [
-    'execute', '--cwd', workspace.repo, '--plan', planFile, '--approved-fp', setupPlan.planFp, '--baseline', baseline, '--execution-out', execFile
-  ], { cwd: workspace.repo, env: stubs.env, expect: [0] });
+  const executeArgs = [
+    'execute', '--cwd', workspace.repo, '--plan', planFile, '--approved-fp', setupPlan.planFp, '--baseline', baseline, '--execution-out', execFile,
+    ...(rollbackOut ? ['--rollback-out', rollbackOut] : [])
+  ];
+  const execution = runSkillScript(workspace, 'setup_helper.mjs', executeArgs, { cwd: workspace.repo, env: stubs.env, expect: [0] });
   const executionResult = lastJsonLine(execution.stdout);
   assert.ok(executionResult, 'setup_helper execute 应输出 JSON 结果');
   assert.equal(executionResult.status, 'applied', 'setup_helper execute 状态应为 applied');
@@ -461,6 +475,7 @@ function install(workspace, pass, { recipes = undefined, installPolicy = 'run', 
   for (const action of executionResult.actions) {
     if (action.action === 'manifest-init' || action.action === 'manifest-patch') record.manifest[action.path] = action.status;
     else if (action.action === 'managed-block-write') record.writes[action.path] = action.status;
+    else if (action.action === 'artifacts-register-write') record.artifactsRegister = action.status;
     else if (action.action === 'seed-copy-if-absent' || action.action === 'directory-create-if-absent') record.seeds[action.path] = action.action === 'seed-copy-if-absent' && action.status === 'created' ? 'copied' : action.status;
     // SKILL.md 第 6 步与 changelog-tool.md 约定用 exists-kept 表示既有 CHANGELOG 原位保留
     else if (action.action === 'changelog-init-if-absent') record.changelogInit = action.status === 'created' ? 'created' : 'exists-kept';
@@ -471,12 +486,29 @@ function install(workspace, pass, { recipes = undefined, installPolicy = 'run', 
     RESIDENT_DEPENDENCIES.map((item) => [item.path, sampleArtifactState(workspace.repo, item.path, item.block)])
   );
 
-  // 第 5 步第 8 项与末尾的最终产物检查：生效配置、可执行位与 Step 5.1–5.4 执行记录由 verify 联合收口。
+  // 第 5 步第 8 项与末尾的最终产物检查：生效配置、可执行位、登记册与 Step 5.1–5.4 执行记录由 verify 联合收口。
   const resultFile = path.join(artifacts, 'result.json');
   record.verify = runSkillScript(workspace, 'setup_helper.mjs', [
     'verify', '--cwd', workspace.repo, '--plan', planFile, '--baseline', baseline, '--execution', execFile, '--out', resultFile
   ], { cwd: workspace.repo });
   record.result = fs.existsSync(resultFile) ? JSON.parse(fs.readFileSync(resultFile, 'utf8')) : null;
+  record.resultFile = fs.existsSync(resultFile) ? resultFile : null;
+  record.planFile = planFile;
+  record.preflightFile = preflightFile;
+  if (record.result) {
+    const reportFile = path.join(artifacts, 'report.md');
+    runSkillScript(
+      workspace,
+      'setup_helper.mjs',
+      [
+        'report', '--result', resultFile, '--plan', planFile, '--preflight', preflightFile,
+        ...(rollbackOut && fs.existsSync(rollbackOut) ? ['--rollback', rollbackOut] : []),
+        '--out', reportFile
+      ],
+      { cwd: workspace.repo, expect: [0] }
+    );
+    record.honestyReport = fs.readFileSync(reportFile, 'utf8');
+  }
   record.managedPaths = managedPaths;
   return record;
 }
@@ -554,6 +586,9 @@ function assertVerified(record, outcome, hookMode, runtimeReason, { extraCheckId
   assert.equal(hookRuntime.ran, false, '净室测试不实跑 Hook');
   assert.match(hookRuntime.reason, runtimeReason);
   assert.ok(report.actions.every((action) => action.ok), `每个动作的落盘终态应相符：${JSON.stringify(report.actions)}`);
+  assert.ok(record.honestyReport.includes('回答来自预置文件'), '第 6 步诚实完成报告应显式标出回答来自预置文件');
+  assert.ok(record.honestyReport.includes('`hook-runtime`'), '第 6 步诚实完成报告不应省略未实跑的 hook-runtime 项');
+  assert.ok(record.honestyReport.includes(`\`${outcome}\``), `第 6 步诚实完成报告应如实报告 outcome=${outcome}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -684,6 +719,7 @@ for (const fixtureName of ['ts-new', 'py-new', 'mixed-language', 'doc-stale']) {
       const testSlot = first.result.slots.find((slot) => slot.slot === 'test');
       assert.equal(testSlot.state, 'wired', 'pytest 退出码 5 只反映尚无测试，不把槽位标成未接线');
       assert.equal(testSlot.baseline.status, 'failed (no tests collected)');
+      assert.ok(first.honestyReport.includes('正常收集且无用例（exit=5）'), 'py-new 完成报告应如实反映 pytest=5');
     }
 
     if (fixtureName === 'mixed-language') {
@@ -704,6 +740,7 @@ for (const fixtureName of ['ts-new', 'py-new', 'mixed-language', 'doc-stale']) {
       assert.ok(releaseAfter.equals(releaseFixture), '既有无标记 RELEASE.md 应保持 PAUSE 逐字节不变');
       assert.ok(!releaseAfter.toString('utf8').includes('lazypack:start'), 'PAUSE 的 RELEASE.md 不得被追加托管块');
       assert.ok(fs.existsSync(path.join(workspace.repo, 'docs', 'README.md')), '过时文档夹具的文档目录应保留');
+      assert.ok(first.honestyReport.includes('RELEASE.md') && first.honestyReport.includes('保持受保护原样'), 'doc-stale 完成报告应说明 RELEASE.md 受保护原样');
     }
 
     // 托管产物：新文件走 create，已有的常驻入口走 append 且块外字节不变；独立无标记文件保持 PAUSE 跳过写入。
@@ -956,6 +993,10 @@ test('mixed-language 安装失败：最多重试一次后记 failed 且如实列
   );
   assert.equal(failed.result.checks.find((c) => c.id === 'managed-blocks').status, 'passed');
   assert.equal(failed.result.checks.find((c) => c.id === 'hook-static').status, 'passed');
+  assert.ok(failed.honestyReport.includes('`blocked`'), '安装失败报告应标出 blocked');
+  assert.ok(failed.honestyReport.includes('install-failed'), '安装失败报告应标出 install-failed 告警');
+  assert.ok(failed.honestyReport.includes('rollbackClaim=false'), '安装失败报告必须声明 rollbackClaim=false');
+  assert.ok(failed.honestyReport.includes('pnpm-lock.yaml'), '安装失败报告应如实列出残留文件');
 
   // 失败恢复闭环（Droid #4）：以健康桩重跑完整 scan -> readback -> plan --readback -> render -> execute -> verify，确认自动恢复为 wired
   const recovered = install(ws, 'pass-2', { stubConfig: {} });
@@ -973,4 +1014,139 @@ test('mixed-language 安装失败：最多重试一次后记 failed 且如实列
     recoveredHook.includes('format=wired:preset:recommended lint=wired:existing:pre-existing test=wired:existing:pre-existing type=wired:existing:pre-existing'),
     '恢复重跑后 Hook 应将失败槽位升级为 wired:preset:recommended'
   );
+});
+
+test('ts-new 全量 scan --items all：1–10 项全量机器事实经完整管线闭环且重跑零改动', (t) => {
+  const ws = makeWorkspace(t, 'ts-new');
+  const first = install(ws, 'pass-1', { scanItems: 'all' });
+  assert.deepEqual(first.facts.covers, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  assert.ok(first.facts.facts.length > 0 && first.facts.facts.every((fact) => fact.source === 'machine'));
+  assert.deepEqual(first.plan.factsCovers, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  assertVerified(first, 'partial', 'new', /未实跑/);
+
+  const treeBefore = describeTree(ws.repo);
+  const second = install(ws, 'pass-2', { scanItems: 'all' });
+  assert.equal(second.render.stdout, '');
+  assertVerified(second, 'noop', 'existing', /触发条件不满足/);
+  assert.deepEqual(describeTree(ws.repo), treeBefore);
+});
+
+test('ts-new 第 5.6 步 docs/ARTIFACTS.md 受管写入与 Section 3 登记：同轮 4/4 指针生效且重跑零改动', (t) => {
+  const ws = makeWorkspace(t, 'ts-new');
+  const artifactsConfig = {
+    enabled: true,
+    section3Entries: [
+      {
+        kind: 'local-file',
+        key: 'src/index.ts',
+        zone: '现状与使用说明',
+        status: 'current',
+        maintainerTrigger: '入口变更时同步更新',
+        description: 'TypeScript 示例入口模块'
+      }
+    ]
+  };
+  const first = install(ws, 'pass-1', { artifactsConfig });
+  assert.equal(first.artifactsRegister, 'create');
+  assert.equal(first.artifactStates['docs/ARTIFACTS.md'], 'managed');
+
+  const residentText = fs.readFileSync(path.join(ws.repo, 'AGENTS.md'), 'utf8');
+  for (const dep of RESIDENT_DEPENDENCIES) {
+    assert.ok(residentText.includes(dep.path), `同轮写入登记册后 AGENTS.md 应含 ${dep.path} 指针`);
+  }
+  const registerText = fs.readFileSync(path.join(ws.repo, 'docs', 'ARTIFACTS.md'), 'utf8');
+  const entryIdx = registerText.indexOf('[src/index.ts](../src/index.ts)');
+  const commentIdx = registerText.indexOf('<!-- 示例：');
+  assert.ok(entryIdx > 0 && commentIdx > entryIdx, 'Section 3 新建行应插入表尾示例注释之前');
+  assertVerified(first, 'partial', 'new', /未实跑/, { extraCheckIds: ['artifacts-register'] });
+
+  const treeBefore = describeTree(ws.repo);
+  const second = install(ws, 'pass-2', { artifactsConfig });
+  assert.equal(second.artifactsRegister, 'noop');
+  assert.equal(second.render.stdout, '');
+  assertVerified(second, 'noop', 'existing', /触发条件不满足/, { extraCheckIds: ['artifacts-register'] });
+  assert.deepEqual(describeTree(ws.repo), treeBefore);
+});
+
+test('ts-new 第 5.9 步会话内三态恢复：干净回滚与残留如实报告、外部手改冲突退出 1 并渲染报告', (t) => {
+  // 场景 A：完整装配 + 离线安装桩产生依赖残留后执行 restore
+  const wsClean = makeWorkspace(t, 'ts-new');
+  const rollbackClean = path.join(wsClean.artifacts, 'rollback-clean.json');
+  const agentsBefore = fs.readFileSync(path.join(wsClean.fixtureRepo, 'AGENTS.md'));
+  const pkgBefore = fs.readFileSync(path.join(wsClean.fixtureRepo, 'package.json'));
+  install(wsClean, 'pass-1', { rollbackOut: rollbackClean });
+  assert.ok(fs.existsSync(rollbackClean), 'execute --rollback-out 应写出 rollback.json');
+  for (const createdRel of [
+    'pnpm-lock.yaml',
+    'node_modules',
+    'CODING_STANDARDS.md',
+    'RELEASE.md',
+    'docs/agents/roles.md',
+    '.githooks/pre-commit'
+  ]) {
+    assert.ok(fs.existsSync(path.join(wsClean.repo, createdRel)), `restore 前应确认本轮已创建 ${createdRel}`);
+  }
+
+  const restoreCleanOut = path.join(wsClean.artifacts, 'restore-clean.json');
+  const restoreCleanRun = runSkillScript(
+    wsClean,
+    'setup_helper.mjs',
+    ['restore', '--cwd', wsClean.repo, '--rollback', rollbackClean, '--out', restoreCleanOut],
+    { cwd: wsClean.repo, expect: [0] }
+  );
+  assert.equal(restoreCleanRun.status, 0);
+  const restoreClean = JSON.parse(fs.readFileSync(restoreCleanOut, 'utf8'));
+  assert.equal(restoreClean.schema, 'lazypack-restore/1');
+  assert.equal(restoreClean.completeRollbackClaim, false, '有外部依赖安装时绝不宣称完全回滚');
+  assert.equal(restoreClean.outcome, 'restored-with-residuals');
+  assert.equal(restoreClean.gitHooksPath.status, 'restored');
+  assert.deepEqual(restoreClean.gitHooksPath.restoredTo, []);
+  assert.equal(run('git', ['-C', wsClean.repo, 'config', '--local', '--get-all', 'core.hooksPath'], { expect: [1] }).status, 1);
+  assert.ok(
+    restoreClean.residualPaths.includes('node_modules'),
+    `node_modules 等依赖环境残留不得暴力删除并应如实列入 residualPaths，实际=${JSON.stringify(restoreClean.residualPaths)}`
+  );
+  assert.equal(fs.existsSync(path.join(wsClean.repo, 'pnpm-lock.yaml')), false, '未经后续修改的新建 pnpm-lock.yaml 应安全删除');
+  assert.equal(fs.existsSync(path.join(wsClean.repo, 'node_modules')), true, '依赖缓存目录 node_modules 应保留不被暴力删除');
+  assert.ok(fs.readFileSync(path.join(wsClean.repo, 'AGENTS.md')).equals(agentsBefore), 'restore 应原字节还原 AGENTS.md');
+  assert.ok(fs.readFileSync(path.join(wsClean.repo, 'package.json')).equals(pkgBefore), 'restore 应原字节还原 package.json');
+  for (const removedRel of ['CODING_STANDARDS.md', 'RELEASE.md', 'docs/agents/roles.md', '.githooks/pre-commit', '.githooks']) {
+    assert.equal(fs.existsSync(path.join(wsClean.repo, removedRel)), false, `restore 应删除本轮新建产物 ${removedRel}`);
+  }
+
+  // 场景 B：写后人工修改受管产物触发三态冲突保护，退出 1 且保留人工修改并进入 report
+  const wsConflict = makeWorkspace(t, 'ts-new');
+  const rollbackConflict = path.join(wsConflict.artifacts, 'rollback-conflict.json');
+  const conflictInstall = install(wsConflict, 'pass-1', { rollbackOut: rollbackConflict });
+  const standardsPath = path.join(wsConflict.repo, 'CODING_STANDARDS.md');
+  const userEdited = `${fs.readFileSync(standardsPath, 'utf8')}\n<!-- user custom edit -->\n`;
+  fs.writeFileSync(standardsPath, userEdited, 'utf8');
+
+  const restoreConflictOut = path.join(wsConflict.artifacts, 'restore-conflict.json');
+  const restoreConflictRun = runSkillScript(
+    wsConflict,
+    'setup_helper.mjs',
+    ['restore', '--cwd', wsConflict.repo, '--rollback', rollbackConflict, '--out', restoreConflictOut],
+    { cwd: wsConflict.repo, expect: [1] }
+  );
+  assert.equal(restoreConflictRun.status, 1);
+  const restoreConflict = JSON.parse(fs.readFileSync(restoreConflictOut, 'utf8'));
+  assert.equal(restoreConflict.outcome, 'partial-conflict');
+  assert.equal(restoreConflict.completeRollbackClaim, false);
+  assert.equal(fs.readFileSync(standardsPath, 'utf8'), userEdited, '冲突文件必须保持用户后续修改原样');
+
+  const combinedReportOut = path.join(wsConflict.artifacts, 'report-with-restore.md');
+  runSkillScript(
+    wsConflict,
+    'setup_helper.mjs',
+    [
+      'report', '--result', conflictInstall.resultFile, '--plan', conflictInstall.planFile,
+      '--preflight', conflictInstall.preflightFile, '--rollback', rollbackConflict, '--restore', restoreConflictOut,
+      '--out', combinedReportOut
+    ],
+    { cwd: wsConflict.repo, expect: [0] }
+  );
+  const combinedReport = fs.readFileSync(combinedReportOut, 'utf8');
+  assert.ok(combinedReport.includes('partial-conflict'));
+  assert.ok(combinedReport.includes('completeRollbackClaim=false'));
 });

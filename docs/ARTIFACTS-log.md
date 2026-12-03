@@ -9,6 +9,38 @@
 
 ## 每轮记录
 
+### 2026-12-03 PR #147 Qoder CN 复审五条文档与测试断言收口
+
+- 检查范围：P1–P5、P8–P11 全部 9 条；逐条核对 `qodercn-review` 对 `458baba` 的 5 条文档与测试断言建议，审校 `docs/ARTIFACTS-log.md`、`docs/agents/clean-room-install.md`、`docs/ARTIFACTS.md`、`scripts/test_clean_room_install.mjs` 与 `scripts/test_setup_helper.mjs`，确认 `skills/lazypack-setup/` 源码及 `DECISIONS.md` 零改动，本条不写任何仓外本地路径。
+- 依据版本：开工 `458baba`；收尾为本轮 `feat/setup-pipeline-final-slice` 工作区；声明文件 `docs/agents/doc-pairs.md`，检查器 `node scripts/check_doc_pairs.mjs`。
+- 处理结果：已同步；修正 `docs/ARTIFACTS-log.md` 上一 PR 评审条目标题，区分 Cubic 23 条（修 22 项、按规约答复保留 1 项）+ Qoder CN 6 项；将 `docs/agents/clean-room-install.md`「五类净室专项」对齐覆盖表扩正为六类（补入 `execution-playbooks`）并精准描述 `package_manifest` 停机点与 `preflight` 阻断分工；收紧 `docs/ARTIFACTS.md` `test_clean_room_install.mjs` 行覆盖范围说明；同步 `scripts/test_clean_room_install.mjs` `install()` 注释并在该测试与 `scripts/test_setup_helper.mjs` 第 5.9 步 `restore` 前先断言 `pnpm-lock.yaml` 与全量新建受管产物（含 `RELEASE.md`、`docs/agents/roles.md`、`.githooks/pre-commit`）已存在再断言删除。
+- 未覆盖范围：本地离线测试使用零外网跨平台工具桩与合成仓，Windows 本机跳过 POSIX 权限位与硬链专项并留待 Linux/macOS CI 验证；本轮未修改 `skills/lazypack-setup/` 包内任何文件，未新建 worktree、未使用 Docker、未改任何 `DECISIONS.md`。
+- 未决事项：待跑齐本地门禁、推送本轮收口提交并核对远端 CI 全绿后向协调者回报完成（关联 PR #147 / `#113`）。
+
+### 2026-12-03 PR #147 Codex 复审两条 P2 修复收口（`setup_probe.mjs` 预检容错）
+
+- 检查范围：P1–P5、P8–P11 全部 9 条；核对 `chatgpt-codex-connector[bot]` 提出的 3 条 P2 意见（非 Git 仓阻断已于 `2e43a89` 修完，另两项涉及缺失 `skillRoot` 与不可读 `issue-tracker.md` 时 `preflight` 抛裸异常）及同类 `inspectResidentEntry` 读盘逻辑，确认 `docs/DECISIONS.md` 与 `skills/lazypack-setup/references/DECISIONS.md` 零改动，本条不写任何仓外本地路径。
+- 依据版本：开工 `2e43a89`；收尾为本轮 `feat/setup-pipeline-final-slice` 工作区；声明文件 `docs/agents/doc-pairs.md`，检查器 `node scripts/check_doc_pairs.mjs`。
+- 处理结果：已同步；`skills/lazypack-setup/scripts/setup_probe.mjs` 在 `inspectFixedLayerSnapshot`、`checkIssueTrackerSubstantive`、`probeResidentCandidate` 与 `inspectResidentEntry` 均加入 `try/catch` 保护，确保缺少/损坏 `skillRoot` 或不可读 `docs/agents/issue-tracker.md`/`AGENTS.md` 时结构化返回 `lazypack-preflight/1` 阻断报告与退出码 1；在 `scripts/test_setup_helper_preflight_scan.mjs` 补齐缺失 `skillRoot`（全平台）与 `0o000` 不可读文件（POSIX 非 root）回归，并重新生成 `skills/lazypack-setup/MANIFEST.json`。
+- 未覆盖范围：`chmod 0o000` 不可读回归仅在 POSIX 非 root 下运行，Windows 本机仅执行缺失 `skillRoot` 回归并在远端 Linux/macOS CI 补齐 POSIX 场景；离线测试不连接远端；未新建 worktree、未使用 Docker、未改任何 `DECISIONS.md`。
+- 未决事项：待刷新清单、完成本地全部门禁并推送本轮修复后，核销 5 条已修评审线程并跟踪新 HEAD 上远端三平台 CI 全绿即可合并（关联 PR #147 / `#113`）。
+
+### 2026-12-03 PR #147 首轮 CI 与两路评审（Cubic 23 条（修 22 项 / 按规约保留 1 项）+ Qoder CN 6 项）修复收口
+
+- 检查范围：P1–P5、P8–P11 全部 9 条；逐条核对 Ubuntu/macOS 首轮 CI 失败、`cubic-dev-ai` 23 条建议与 `qodercn-review` 6 条意见，审校 `setup_probe.mjs`、`setup_register.mjs`、`setup_restore_report.mjs`、`setup_helper.mjs`、`references/setup-pipeline.md`、`docs/agents/clean-room-install.md`、`docs/ARTIFACTS.md`、`MANIFEST.json` 及四份测试套件，确认 `docs/DECISIONS.md` 与 `skills/lazypack-setup/references/DECISIONS.md` 零改动，本条不写任何仓外本地路径。
+- 依据版本：开工 `d141ff5`；收尾为本轮 `feat/setup-pipeline-final-slice` 工作区；声明文件 `docs/agents/doc-pairs.md`，检查器 `node scripts/check_doc_pairs.mjs`。
+- 处理结果：已同步；`setup_probe.mjs` 改为剥离全部 `GIT_*` 环境变量（含 `GIT_CONFIG_*`）、`checkIssueTrackerSubstantive` 复用 `annotateMarkdownFences` 完整跳过代码块围栏、如实暴露 `git status` 错误、在 `full` 模式 `preflight` 强制要求独立 Git worktree 根并导出原子独占新建工具 `writeExclusiveNewFileBuffer`；`setup_register.mjs` 禁止 `external-url` 含凭据 userinfo、新建登记册使用 `writeExclusiveNewFileBuffer` 防 TOCTOU 覆盖并在更新前二次复核基线、幂等重放经 `inspectArtifactsRegisterEndState` 核验 `baselineEntry.existingSection3Keys`（Cubic `setup_register.mjs:369` 涉及的 `unbound` `raw_qa` 保留按 `verification.md`/`managed-blocks.md`/`retention-sections.md` 既有规约不动并作线程答复）；`setup_restore_report.mjs` 与 `setup_helper.mjs` 严格追踪本轮代理实际写入文件、新建目录与 `git-config-set` 成功写状态（撤除 `.githooks` 盲目读盘兜底），隔离未归属并发修改、补齐新建文件 POSIX 权限位碰撞检查与 `O_NOFOLLOW`/`fstat` 写删前复核、支持重复 `restore` 将 `core.hooksPath` 判为 `already-restored`、合并多结果 `slots`、并在中止异常时写出请求 `--rollback-out` 路径；同步更新 `setup-pipeline.md`、`clean-room-install.md`（章节改名）、`docs/ARTIFACTS.md`、各专项回归测试（含修复 Ubuntu/macOS `readonly-repo` `t.after` 清理 `ENOENT` 及 Windows symlink `EPERM` 容错）及重新生成 `MANIFEST.json`。
+- 未覆盖范围：本地离线测试使用零外网跨平台工具桩与合成仓，不连接远端 npm/PyPI 或 Git 托管平台（`chatgpt-codex-connector` 复审尚未返回新结果，`droid-review` 首轮达 40 轮上限出错终止）；Windows 本机跳过 POSIX 权限位与硬链接专项并留待 Linux/macOS CI 验证；内核级 compare-and-unlink/rename 原语由标准库最晚复核替代并持续保持 `completeRollbackClaim: false`；未新建 worktree、未使用 Docker、未改任何 `DECISIONS.md`。
+- 未决事项：待完成全部本地门禁实跑、推送新提交至 `feat/setup-pipeline-final-slice` 并回复解决保留线程后，持续跟踪远端三平台 CI 与新一轮自动评审直到全绿可合并（关联 PR #147 / `#113`）。
+
+### 2026-12-03 Item #113 收官切片（preflight / scan 1–10 / normalize-answers / Step 5.6 / Step 5.9 / Step 6 report）
+
+- 检查范围：P1–P5、P8–P11 全部 9 条；人工核对 `setup_probe.mjs`、`setup_register.mjs`、`setup_restore_report.mjs`、`setup_helper.mjs`、`SKILL.md`、`references/setup-pipeline.md`、`docs/agents/clean-room-install.md`、`docs/ARTIFACTS.md`、`MANIFEST.json` 及 `test_setup_helper*.mjs` / `test_clean_room_install.mjs` 的一致性和契约边界，确认 `docs/DECISIONS.md` 与 `skills/lazypack-setup/references/DECISIONS.md` 零改动，本条不写任何仓外本地路径。
+- 依据版本：开工 `e255679`；收尾为本轮 `feat/setup-pipeline-final-slice` 工作区；声明文件 `docs/agents/doc-pairs.md`，检查器 `node scripts/check_doc_pairs.mjs`。
+- 处理结果：已同步；新增全 Node 标准库同包模块 `setup_probe.mjs`、`setup_register.mjs` 与 `setup_restore_report.mjs` 并集成进 `setup_helper.mjs`，完成 #113 迁移顺序表第 6 项余下可判定步骤迁入：前置双检 `preflight`（目录/Git 根与子仓边界/包完整性/固定层快照/Tracker/常驻入口/`--scope docs-only`）、第 2 步第 1–10 项全量只读探测（`scan --items all` / `--scope docs-only`，严格 `source: "machine"`，AI 仅补充 `judgments` `source: "ai"`）、第 3 步 `normalize-answers`（多选/混选 `pending`、`decisions-only` vs `暂不配置`、`raw_qa` 仓外别名 `bound`/`unbound` 与仓内 6 项守门、`repo-visibility` 默认 `public-repo`、`origin: "preset"` 标示与重跑零提问）、第 5.6 步 `docs/ARTIFACTS.md` 受管写入（前置零写入门禁、写前重读防并发、受管区与 Section 3 字节级合并、`artifacts-register` 核验与同轮 4/4 指针衔接）、第 5.9 步 `restore`（会话内 $S_{\text{pre}}$/$S_{\text{agent}}$ 三态还原、条件撤回 `core.hooksPath`、`partial-conflict` 防覆写、残留列报与 `completeRollbackClaim: false`）及第 6 步 `report` 诚实完成报告；新增 3 份独立回归套件（共 20 条）、在 `test_setup_helper.mjs` 末尾补齐端到端冒烟用例，升级 `test_clean_room_install.mjs` 接入 `preflight`/`normalize-answers`/`report`/`restore` 全链路并撤除 `buildRetention` 胶水，同步精简 `SKILL.md`、更新 `setup-pipeline.md` 与 `clean-room-install.md`、补充 `docs/ARTIFACTS.md` 登记并重生成 `MANIFEST.json`。
+- 未覆盖范围：本地离线测试使用跨平台桩与临时合成仓，不连接远端 npm/PyPI 或 GitHub/托管平台查私有性（真实联网装包由 CI `real-toolchains` 独立覆盖）；AI 语义核验（`aiChecksRequired` 正文审查）、`coverage`/`repo-visibility`/`dissent` 主观生成及报告外上下文解释不在离线单测中实跑 AI 会话；Windows 本机跳过 POSIX 可执行位/硬链接专项且由 Linux/macOS runner 补全；`--scope docs-only` 与复杂 3.A/5.6/5.9 边界由 `test_setup_helper_*.mjs` 覆盖而非 netroom 夹具全排列；未修改任何 `DECISIONS.md`、未新建 worktree、未使用 Docker。
+- 未决事项：待按序完成全部 10 项本地门禁复核、提交推送 `feat/setup-pipeline-final-slice` 并开 PR 后，在远端跟踪三平台 CI 与自动复审结果直至可合并（关联 `#113`）。
+
 ### 2026-12-03 PR #146 Cubic 增量复审 P2 修复（非 Windows 工具可执行位校验）
 
 - 检查范围：P1–P5、P8–P11 全部 9 条；针对 Cubic 增量复审对 `8b34cf9` 的唯一剩余 P2（`isLocalPresetEnvReady` 未校验非 Windows 工具可执行权限）复核 `setup_helper.mjs`、`test_setup_helper.mjs` 与 `MANIFEST.json`，确认 `docs/DECISIONS.md` 与 `skills/lazypack-setup/references/DECISIONS.md` 零改动，本条不写任何仓外本地路径。

@@ -31,230 +31,88 @@ description: >-
 
 ### 第 1 步：前置双检 (Pre-flight Double Check)
 
-**包完整性（先于双检）**：在本 skill 目录运行 `node scripts/package_manifest.mjs check`，核对 [MANIFEST.json](MANIFEST.json) 登记的每个文件存在且内容一致、包内文档的相对链接与配方引用的 `assets/` 源路径都在包内、必须保持 LF 的脚本与 cron/systemd 配置不含 CR、各单元契约（`*.unit.json`）字段齐全、`id` 与 `version` 同卡片相同、引用的文件都在包内，且 [references/unit-matrix.md](references/unit-matrix.md) 与契约一致。退出码非 0 时**立即停止，不写入任何文件**，把输出的 `FAIL` 行原样告诉用户，并说明 skill 安装不完整、需要重新安装；不得从网络、本仓克隆或其他目录补取缺失资源后继续装配。
+**确定性前置入口**：先在 target 目录外运行一次只读前置双检（同时内含在本 skill 目录运行 `node scripts/package_manifest.mjs check` 的包完整性与固定层快照校验，详见 [references/setup-pipeline.md](references/setup-pipeline.md)）：
 
-执行前置只读检查，规则遵循 [references/verification.md](references/verification.md) §1：
+```bash
+node <lazypack-setup目录>/scripts/setup_helper.mjs preflight --cwd <目标仓> [--scope full|docs-only] [--out <preflight.json>]
+```
 
-1. **Issue Tracker**：核验 `docs/agents/issue-tracker.md` 是否存在、非空且包含实质性 tracker 说明正文（除标题行外必须包含正文描述，纯中文实质说明有效，仅有标题或空模板视为无效）。
-2. **常驻入口**：跟随 Matt 的选择。若 `CLAUDE.md` 存在则优先选用，否则选用 `AGENTS.md`；核验文件内是否存在 `## Agent skills` 入口块，且该标题块作用域内部有效指向 `docs/agents/issue-tracker.md`（若指向 `domain.md` 则一并引用，但缺失 `domain.md` 绝不阻断）。
-
-> **前置失败判定**：若任一检查项未通过，**立即停止，严禁写入任何文件**，向用户输出准确接力提示：
-> `请先运行 /setup-matt-pocock-skills 完成前置配置，再运行 /lazypack-setup。`
-
-> **文档整理子流程 (`--docs-only`) 快速入口**：
-> 当用户仅要求整理文档归属（或输入包含 `--docs-only`）时，若目标项目已具备基本 Git 根与文档目录，允许直接进入第 2 步 §9（存量文档与归属探测），跳过语言包管理器、Hook 接线与工具依赖的重复核验。
+- **包完整性与固定层**：退出码非 0 或 `packageIntegrity.ok === false` 时**立即停止、零写入目标仓**，原样输出 `FAIL` 行并说明 skill 安装不完整、需重新安装（不得从网络或别处补取文件后继续）。
+- **可判定前置核验（均 `ok === false` 时阻断、退出码 `1` 并保持零写入）**：目标目录存在且可写；目标为独立 Git 工作树根（禁止落在父 Git 子目录或存在未授权越界条件）；`full` 模式下另核验 `docs/agents/issue-tracker.md` 非空且含标题外正文，以及常驻入口（`CLAUDE.md` 优先于 `AGENTS.md`）`## Agent skills` 作用域内存在有效指向（遵循 [references/verification.md](references/verification.md) §1）；`--scope docs-only` 快速入口允许在具备 Git 根与文档目录时跳过包管理器与工具依赖核验直接进入文档梳理。
+- **AI 语义核验与失败接力**：若 `preflight` 返回 `aiChecksRequired`（例如 `issue-tracker-substantive`），AI 需只读核验该正文是否确为实质性 tracker 说明而非空模板/占位句。任一项未通过均**立即停止、严禁写入任何文件**，向用户输出 `relayHint` 接力提示（核心句：`请先运行 /setup-matt-pocock-skills 完成前置配置，再运行 /lazypack-setup。`）。
 
 ---
 
 ### 第 2 步：项目只读探测 (Probing)
 
-按以下顺序只读收集项目事实（**严格禁止在确认前执行任何外部包管理器、构建工具或项目测试脚本**，如 `uv sync --check` 或 pytest 收集；仅允许只读文件系统、Git 元数据、PATH 查找与代码图谱查询）：
-1. **Git 根与工作区**：定位 `.git` 目录，检查目标写入路径是否存在已暂存/未暂存修改。
-2. **常驻规则入口**：确认选用 `CLAUDE.md` 还是 `AGENTS.md`（若两者并存，选 `CLAUDE.md`，并在报告中注明双文件现状）。
-3. **语言、包管理器与支持矩阵优先级**：
-   - 检查 `package.json`、`Cargo.toml`、`go.mod`、`pyproject.toml`、`uv.lock`、`poetry.lock` 等；
-   - 识别 Python 管理器时综合清单与配置文件（不仅看 lockfile 存在），证据冲突时受限报告，坚决不默认迁移；
-   - 按语言与包管理器判定对应配方支持矩阵优先级（保留原 Python 探测与支持矩阵；增加 TypeScript/JavaScript 判定）：
-     * **Python 矩阵**（遵循 [presets/python-uv-ruff.md](presets/python-uv-ruff.md) §2）：
-       · 优先级 1（多语言）：100% 保留非 Python 语言现有门禁；
-       · 优先级 2（非 uv 管理器如 Poetry/PDM）：保留现有命令，缺失项仅给适配当前管理器的手动指引，不迁移至 uv；
-       · 优先级 3（标准 pyproject.toml 且 PATH 有 uv）：完全支持，提供完整配方推荐；
-       · 优先级 4（有 pyproject.toml 但缺失 uv）：受限分支，报告 uv 缺失并提示手动安装，setup 绝不在全局静默安装软件；
-       · 优先级 5（传统 setup.py/requirements.txt）：传统布局受限分支，保留已有命令，缺失项给手动指引；
-       · 优先级 6（无 Python 清单）：退出 Python 配方，但通用 setup 继续装配通用工程纪律。
-     * **TypeScript/JavaScript 矩阵**（遵循 [presets/ts-biome-vitest.md](presets/ts-biome-vitest.md) §2）：
-       · 优先级 1（多语言）：100% 保留非 TS 语言现有门禁；
-       · 优先级 2（非 pnpm 管理器如 yarn/npm/bun）：保留现有命令，缺失项仅给适配当前管理器的手动指引，不迁移至 pnpm；
-       · 优先级 3（标准 package.json、PATH 有 pnpm，且存在 tsconfig.json 或 .ts/.tsx 文件）：完全支持，提供完整配方推荐（Biome + tsc + Vitest 按项补缺）；
-       · 优先级 4（有 package.json 及 TS 信号，但缺失 pnpm）：受限分支，报告 pnpm 缺失并提示手动安装，setup 绝不在全局静默安装软件；
-       · 优先级 5（传统纯 JS/无 tsconfig）：受限分支，保留已有命令，缺失项给手动指引；
-       · 优先级 6（显式选择 TS 的新仓分支）：**恢复明确选择 TS 的新仓分支**；当目标目录为空目录或未初始化工程，且用户显式指定/选择了 TypeScript 时，**绝对不因无清单而直接退出，亦不自行猜测语言**；直接提供标准 TS 最小化工程模板初始化（ESM `"type": "module"`、最小 package/scripts、双 tsconfig、CLI `parseArgs`、bin/files、可选 MCP、单包 `pnpm-workspace.yaml: verifyDepsBeforeRun: error` 契约）。
-   - **解耦声明**：缺对应清单或缺对应包管理器仅限制特定语言配方补缺，**绝对不关闭、不改写仓库已有的其他有效门禁**，亦不阻断通用纪律装配。
-4. **既有质量门禁命令**：按 [setup-pipeline.md](references/setup-pipeline.md)，带 `--cwd <目标仓>` 运行 `scripts/setup_helper.mjs scan`；第 3 步后带上 `--readback` 运行 `plan` 分槽，同槽冲突即停，补判断。聚合脚本覆盖按 [verification.md §3.3](references/verification.md#33-门禁命令规范执行边界与缓存授权) 判断，写入 `judgments`。工具没查到的由你只读查找。向用户说明：命令原样保留、不拆；事实变了指出哪条。
-5. **既有变异测试配置**：检查是否存在变异测试工具配置：
-   - TypeScript 项目：检查 `stryker.conf.js`、`stryker.conf.mjs`、`.stryker.conf.json`；
-   - Python 项目：检查 `pyproject.toml` 中的 `[tool.mutmut]` 段、`setup.cfg` 中的 `[mutmut]` 段。
-   已有配置原样保留。
-6. **既有 Hook 管理器**：探测 `.husky/`、`lefthook.yml`、`package.json` 中的 `simple-git-hooks` 等。
-7. **既有产物状态与受管 Hook 出处读回**：
-   - 对本轮涉及的角色、常驻入口、编码标准、发布纪律与 Hook 产物（含拟新建项）先按 [managed-blocks.md §5.3.1](references/managed-blocks.md#531-确定性写入与最终核验) 采集一次原始基线并执行只读 `verify`；重跑判定 NO-OP 前也必须执行。占位符残留、无效 header 或指纹不符均不得因 `input` 相同而跳过；首次发现问题只列修复差异，不自动覆写。后续写盘复用这份基线，草案阶段不重新采样。登记册单独按第 5 步第 6 项处理其受管区与获批 Section 3，不把该专用协作写入吸收为通用基线。
-   - 检查根目录与 `docs/` 下是否已存在六类产物，解析是否存在有效 lazypack 托管标记（见 [references/managed-blocks.md](references/managed-blocks.md)）；
-   - 探测 `CHANGELOG.md`、`scripts/changelog.mjs` 与 `scripts/check_report_layers.mjs`：三者均为**非受管对象**（无 lazypack 标记，不参与 fp/input 决策树）。`CHANGELOG.md` 存在即原位保留并记入 Section 3 登记候选；两个 `.mjs` 已存在时视为本地副本，不覆盖；
-   - **受管 Hook 出处读回**：带 `--cwd <目标仓>` 运行 `node scripts/setup_helper.mjs readback --out <readback.json>`，再把该文件以 `--readback` 传给 `plan`；按 [setup-pipeline.md §7](references/setup-pipeline.md#7-调用时机与怎么向用户解释) 解释结果：`valid` / `no-provenance` 说明恢复了哪些值，`absent` / `unmanaged` / `drift` / `broken` 说明停在什么状态、差异在哪一行。读回口径留在 [managed-blocks.md §5.6](references/managed-blocks.md#56-hook-托管块出处读回与重跑恢复契约-provenance-recovery-on-re-run)，不在这里复述。
-8. **访谈材料与想法留存现状探测**：
-   - 读取 `docs/agents/roles.md` §3 或常驻入口中是否已存在生效的留存策略与路径配置；
-   - 探测是否存在 `docs/plantree/ideas/`、`docs/ideas/`、`docs/interviews/` 等线索目录；
-   - **约束（探测不等于授权，失效指针具体判定）**：目录存在仅作为路径线索。具体判定“失效指针”：①目标缺失（历史配置记录了路径但磁盘上目标文件/目录不存在）；②标记损坏（协作文件或登记中标记残缺破坏）；③规则与路径不自洽（条文与实际路径冲突）。严格区分“用户确认计划新建”与“历史失效”：历史失效列入必要未知澄清，不能凡发现目录缺失就擅自自动修改路径；仅当存在明确生效条文且路径自洽时，才判定为“已知策略（0 提问）”。
-9. **角色技能可用性核实**：只读核实分配给各角色的 Skill / MCP 的实际可用证据，严格区分四种正交维度：
-   - **技能已安装证据**（如定义文件存在、命令在 PATH 中）；
-   - **实际可调用证据**（如会话中实测调用通过）；
-   - **门禁接线状态**（如 pre-commit Hook 已接线并配置对应检查命令）；
-   - **项目图谱索引状态**（如存在 `.codegraph/` 索引目录，区分于工具未安装）。
-   四种维度分别描述，不彼此替代。三类输入场景与示例输出如下：
-   - **已知可用**（工具已安装且实测可调用）：`依赖已就绪 (技能已安装，当前会话调用已验证) [已就绪]`；
-   - **明确缺失**（环境中未检测到工具）：`依赖缺失 (宿主环境未检测到对应工具/Skill) [未安装]`；
-   - **未验证**（未经当前会话调用或项目图谱未建）：`依赖约束 (...)；工具可用但本项目未建立 .codegraph/ 索引目录 [部分依赖未验证/图谱未建]` 或 `未验证 (...) [未验证]`。
-   不将所有 MCP 的安装作为前置双检的阻断项（非阻断项，仅如实反映在角色表中）。
-10. **存量文档与归属探测 (Document Homes Discovery)**：
-   - **扫描前留存边界**：先仅探测固定策略载体（`docs/agents/roles.md`、根 `AGENTS.md` / `CLAUDE.md`）和目录是否存在。留存策略或路径未决、失效、冲突，或本次将变更路径但尚未确认时，暂停递归发现、指针跟踪与文档内容读取，先进入 3.A 的留存澄清；确认后再以当前及拟写策略的 raw_qa 仓内路径并集恢复本项探测，然后处理文档归属。已有生效策略且本次不变时可直接使用现行排除集合；之后若提出路径变更，先确认新路径并更新排除集合，再继续扫描。
-   - 遵循 [references/document-routing.md](references/document-routing.md) 执行指针先行探测与八大逻辑区域归属识别；
-   - **指针先行**:
-     * 优先读取目标项目现存 `docs/ARTIFACTS.md` 提取已登记项；
-     * 读取 `docs/agents/issue-tracker.md`，若明确声明工单路径在 `.scratch/`（如 `.scratch/tickets/`），该路径内的文件严格作为持久权威来源纳入候选；未在声明中的文件（如 `.scratch/cache/tmp.log`）仅作为不在本次已授权登记范围，不臆断为可丢弃缓存；
-     * 读取常驻入口（`AGENTS.md` / `CLAUDE.md`）指针；
-    - **有界扫描与安全边界**:
-      * **声明在先优先于通用剪枝**: 项目已明确声明的合法仓内路径（例如 `docs/agents/issue-tracker.md` 明确声明的 `.scratch/tickets/` 或常驻入口指向的规格文件）优先于通用剪枝，正常追踪纳入候选；
-      * **未声明的排除目录**（路径段精确匹配，与 [document-routing.md](references/document-routing.md) §2.2 及 `doc_scanner.mjs` 同一集合）：`node_modules`, `.git`, `vendor`, `dist`, `build`, `target`, `out`, `.cache`, `.pytest_cache`, `__pycache__`, `.venv`, `venv`, `.idea`, `.vscode`, `.lazypack-backup`, `.DS_Store`, `raw-qa`；
-      * **敏感文件**（精确匹配，与上述两处同一集合，以免误杀设计文档）：`.env`（文件名恰好等于 `.env`）、`.env.*`（文件名以 `.env.` 开头）、`credentials.json`、`client_secret.json`、`*.pem`（文件名以 `.pem` 结尾）、`*.key`（文件名以 `.key` 结尾）、`id_rsa`、`id_ed25519`、`.ssh/`（路径以 `.ssh/` 开头，或路径中含有 `/.ssh/`）。一律静默排除且不读取。普通设计文档（如 `docs/credentials-architecture.md`）正常解析。在扫描报告中概括说明“部分敏感与系统目录已按安全边界排除，本次探测属于有界扫描”，不虚报无界全覆盖；
-      * **敏感留存目录**：规范 raw_qa 目录（路径段 `raw-qa`，与 `doc_scanner.mjs` 同一排除集合）连同当前及本次已确认拟写策略的 `retention.paths.raw_qa` 仓内路径并集一律静默排除、不读取内容，避免把敏感原始问答的路径/哈希/标题带入扫描结果，上报时并入「按安全边界排除」；调用 `doc_helper.mjs scan`/`plan` 时用可重复的 `--exclude <相对路径>` 传入该并集；
-      * **嵌套 Git 边界预检**: 调用 `doc_helper.mjs scan`/`plan` 前，先用受既有排除集合与符号链接/Junction 边界约束的只读安全目录枚举，发现含 `.git` 目录或 `.git` 文件的嵌套仓库根，以及 `.gitmodules` 已声明的 submodule 路径；不穿透这些边界。每个根都以可重复 `--exclude <相对路径>` 传入 helper。无法完成预检时只做已界定范围并报告未覆盖，绝不直接运行全仓 helper；不新增扫描器，也不假设 `doc_scanner.mjs` 自动跳过整个嵌套仓库；
-      * 符号链接指向工作区外时立即停止深入并报告，绝不自动穿透读取；外部网络资源与私有存储未获显式授权不读取；
-      * 区分四类登记对象（本地文件/有效章节锚点、存在的目录索引入口、声明的外部 URL、留存种子/私有绑定），维持既有非空与授权契约；
-    - **逻辑归属与权威范围**:
-      * 识别八大逻辑区域（方向、需求与验收、设计与决策、规则与术语、工作与进度、现状与使用说明、验证与观察、来源材料）；八区为逻辑导航，不强制预建八个物理目录；
-      * `current` 状态在同一业务主题/用途范围内全局唯一；多 feature 需求规格或多个有效 ADR 各自主管对应主题，合法共存为 `current`；集合目录不自动批准其全部子文件；
-      * 提取细粒度章节锚点（`path#anchor`），基于标准 Markdown 标题 Slug 规则解析；若锚点不确定或存在重名标题，不盲目猜测死锚点，退回使用相对路径并在说明列文字标注；
-      * 发现同主题竞争基准时，标记为冲突项，留待第 3 步聚合澄清。
-    - **逐区覆盖与本地失效信号留痕**：遵循 [references/document-routing.md](references/document-routing.md) §2.1 第 5 项（子项目根发现）、§2.3、§2.4；先冻结搜索范围再扫描，八大逻辑区域逐区记录「实际搜索范围 / 发现情况 / 未覆盖原因」，并为每个发现项给出去向（已登记 / 拟登记 / 待裁 / 保护跳过 + 理由）；对已读取存量文档中的仓内相对路径引用记录「出处 / 引用原文/目标相对路径 / 解析基准 / 实际检查结果」；引用原文/目标相对路径仅记录非敏感条目，敏感或仓外引用按 §2.4 第 6 项只记类别、不暴露路径或原文；仅静态解析、现行语境且不存在的仓内引用标为待裁线索。判定口径、排除/敏感/静默边界与去向契约以该 reference 为唯一正文，本节不复述。
+**严格禁止在确认前执行任何外部包管理器、构建工具或项目测试脚本**（如 `uv sync --check` 或 pytest 收集）。先调用确定性只读扫描与读回收集机器事实（全部标记 `source: "machine"`，AI 严禁改动 `facts` 或 `machineFp`）：
+
+```bash
+node <lazypack-setup目录>/scripts/setup_helper.mjs scan --cwd <目标仓> --items all [--scope full|docs-only] --out <facts.json>
+node <lazypack-setup目录>/scripts/setup_helper.mjs readback --cwd <目标仓> --out <readback.json>
+```
+
+管线与 AI 的分工如下（探测规则详情见 [references/setup-pipeline.md](references/setup-pipeline.md) §3）：
+
+1. **Git 根与工作区**：`scan` 只读探明 `.git`、worktree 根、HEAD、`core.hooksPath`（`--local --no-includes` 与 `--includes`）、本地分支状态与目标拟写路径变更状态。
+2. **常驻规则入口**：`scan` 探测 `CLAUDE.md` 与 `AGENTS.md` 存在性并按 `CLAUDE.md` 优先选定入口；双文件并存时 AI 应在报告中注明双文件现状。
+3. **语言、包管理器与支持矩阵优先级**：`scan` 只读采集 `package.json`/`pyproject.toml`/`Cargo.toml`/`go.mod` 与 lockfile 信号并按单一配方口径计算支持矩阵优先级（[presets/python-uv-ruff.md](presets/python-uv-ruff.md) §2 与 [presets/ts-biome-vitest.md](presets/ts-biome-vitest.md) §2）；证据冲突受限报告、不默认迁移管理器。无清单新仓中，仅当用户显式选择 TypeScript 时进入 TS 优先级 6 新仓模板分支（不猜语言、不因无清单误退出），缺对应清单或管理器绝不改写仓库已有其他有效门禁。
+4. **既有质量门禁命令**：`scan` 探测根 `package.json` 全部脚本完整调用（不拆 `definition`）；AI 读取聚合脚本 `definition`，按 [verification.md §3.3](references/verification.md#33-门禁命令规范执行边界与缓存授权) 将 `coverage`（`slots`/`compliant`）或异议 `dissent`（固定 `source: "ai"`）写入 `facts.json` 的 `judgments`，并在第 3 步后带 `--readback` 交 `plan` 分槽。工具未查到的仓外/子项目命令按 §3.3 只读查找并在确认清单中单列；向用户说明命令原样保留、事实变更指明条目。
+5. **既有变异测试配置**：`scan` 检查 `stryker.conf.*`/`.stryker.conf.json`、`pyproject.toml` `[tool.mutmut]` 与 `setup.cfg` `[mutmut]` 存在性；已有配置一律原样保留。
+6. **既有 Hook 管理器**：`scan` 探测 `.husky/`、`lefthook.yml`、`package.json#simple-git-hooks`、`pre-commit` 配置等存在性。
+7. **既有产物状态与受管 Hook 出处读回**：`scan` 与 `readback` 联合探明六类产物现状、非受管种子（`CHANGELOG.md`、`scripts/changelog.mjs`、`scripts/check_report_layers.mjs`，均按本地副本优先保留不覆盖）及 `.githooks/pre-commit` 的 `absent`/`unmanaged`/`no-provenance`/`valid`/`drift`/`broken` 状态与出处；随后以 `managed_blocks.mjs snapshot` 冻结除登记册外的写前基线（登记册由第 5.6 步专用流程独立保护，见 [managed-blocks.md §5.3.1](references/managed-blocks.md#531-确定性写入与最终核验) 与 [§5.6](references/managed-blocks.md#56-hook-托管块出处读回与重跑恢复契约-provenance-recovery-on-re-run)）。
+8. **访谈材料与想法留存现状探测**：`scan` 从 `roles.md` §3、常驻入口与 `docs/ideas/`、`docs/interviews/`、`docs/plantree/ideas/` 提取现行留存策略及目标缺失/损坏/冲突三类失效指针线索；**探测不等于授权**，历史失效一律列入第 3.A 步必要未知澄清。
+9. **角色技能可用性核实**：`scan` 采集定义文件、PATH 可执行候选、Hook 接线与 `.codegraph/` 索引状态（四维正交，非前置阻断项）；AI 补充当前会话内的「实际可调用证据」判定，按已就绪/未安装/部分依赖未验证或图谱未建如实填入角色说明。
+10. **存量文档与归属探测 (Document Homes Discovery)**：`scan` 在有界枚举、敏感目录/文件静默排除、`raw_qa` 并集排除、嵌套 `.git`/submodule/symlink 越界防护下采集文档发现候选、子项目根与失效信号（不暴露任何敏感路径原文）；AI 遵循 [references/document-routing.md](references/document-routing.md) 完成留存前暂停门控（strategy 未决先完成 3.A 澄清再用新 `raw_qa` 并集恢复）、八大逻辑区域语义归属与同主题冲突识别、细粒度有效锚点确认、逐区覆盖/本地失效引用线索记录；如需调用 `doc_helper.mjs scan`/`plan`，务必把工具探得的嵌套 Git 根与 `raw_qa` 并集以可重复 `--exclude <相对路径>` 传入。如通过远端托管平台查询仓库私有性（仅在需要判别 `repo-visibility` 时联网执行），结果作为 `kind: "repo-visibility"` 写入 `judgments`（`source: "ai"`），**严禁把任何 remote URL 字段写入该判断对象**。
 
 ---
 
 ### 第 3 步：必要未知澄清 (拆分为通用澄清与门禁配置)
 
-**执行顺序说明**：本步骤拆分为四个子阶段，按顺序执行：
-- **3.A 通用纪律澄清**：语言无关，总是执行（访谈留存、文档归属）
-- **3.B 语言与质量门禁配置**：语言相关，按探测结果条件触发（仅当探测到语言或用户显式选择配置时）
-- **3.C 项目层 UI 装配（按需）**：语言无关，独立于 3.B；即使 3.B 被跳过（含空仓拒绝质量门禁）也要询问一次
-- **3.D 执行方法层（按需）**：语言无关，独立于 3.B/3.C；引导用户按需启用 [execution-playbooks](recipes/execution-playbooks.md)
+**执行顺序与确定性归一**：本步骤按 `3.A → 3.B → 3.C → 3.D` 顺序执行提问/澄清；收集到交互回答（或演练预置回答）后，调用确定性归一入口生成标准化 `lazypack-answers/1`（禁止覆盖原始输入）：
+
+```bash
+node <lazypack-setup目录>/scripts/setup_helper.mjs normalize-answers --cwd <目标仓> --answers <raw.json> [--facts <facts.json>] [--readback <readback.json>] --out <answers.json>
+```
+
+合法性校验、多选/自由文本解析与冲突保底 `pending`、正交维度的 `decisions-only` 与 `暂不配置`（`unconfigured`）区分、`raw_qa` 仓外别名 `bound`/`unbound` 与仓内私有路径 6 项守门、`repo-visibility` 默认 `public-repo`、全拒绝（`hookManager=none`）、`3.C` 非空目录冲突、`3.D` 装配开关、重跑读回零提问标记与「来自预置文件」标记全部由 `normalize-answers` 固化，详见 [references/setup-pipeline.md](references/setup-pipeline.md) §4。AI 在对话中承担以下交互与确认职责：
 
 ---
 
 #### 3.A 通用纪律澄清（语言无关，总是执行）
 
-本子阶段处理与编程语言无关的通用工程纪律事项，无论仓库是否为空、是否探测到语言清单，均需执行。
-
-- **默认零提问**：能从仓库探测推导的事实不得提问。
+本子阶段处理与编程语言无关的通用工程纪律事项，无论仓库是否为空、是否探测到语言清单，均需执行；**默认零提问**（能从 `scan`/`readback` 推导的有效策略不得重复询问）。
 
 ##### 访谈记录与碎片想法留存偏好澄清
 
-- 当探测判定留存策略未决、失效或存在冲突时，向用户呈现单次澄清问题；
-- 阐明：需求研讨（如 `/grill-with-docs`）中产生的碎片想法对长期演进具有参考价值，但直接代码化存在偏离基准风险。直接收集启用的维度集合（支持 8 种任意正交组合，或明确回答「暂不配置」）：
-  - `ideas`：想法池（在 docs/ideas/inbox.md 或用户选定路径留存未立项想法，标为 exploration）；
-  - `minutes`：结构化纪要（在 docs/interviews/ 留存经脱敏的研讨背景、决议摘要与参与者记录，作为 reference）；
-  - `raw_qa`：原始问答片段（独立敏感维度，默认不启用；仅在用户显式要求并提供经授权的私有存储位置时开启——推荐仓外安全引用别名（`private-storage`），其次为仓内规范相对路径 `docs/raw-qa/`（`private-repo`，仅在已核实仓库为私有时可选，且仓内路径须通过第 5 步的写前核验；Agent 不得自创其他仓内路径，用户明确指定除外；选仓内路径须先告知原文将进入 git 历史、仓库日后转公开即随之公开）；仓外别名遵循 `session-authorized` 机制，公开产物仅存安全别名，宿主绝对私有路径不入代码仓亦不建持久绑定表；仓外别名在当前会话未获明确授权映射则保持 unbound 待绑定，不写材料，下一会话重新按需授权，仓内私有相对路径无需会话授权映射）；
-  - 或选择极简 `decisions-only`（全关：仅保留 CONTEXT.md 与 ADR，过程材料用完即弃）；
-- **交互与确权契约**：
-  - **交互类型必须为集合选择**：宿主提问工具提供多选能力（如多选/multi-select 开关）时，必须开启多选，`ideas`、`minutes`、`raw_qa` 各为一个独立可勾选项，`decisions-only`（仅决议，不留过程材料）也作为选项列出；仅当宿主多选能把 `ideas`、`minutes`、`raw_qa`、`decisions-only` 四项全部列为独立可选项时才使用多选；`暂不配置` 在容量允许时列为第五个选项，放不下时在题干写明「暂不配置请在自由填写栏写『暂不配置』」；四项列不全、或第五项放不下且控件无自由填写栏时，视同不支持多选控件，按下条自由文本降级处理。禁止以单选提问，禁止把 `ideas+minutes` 等组合列为互斥套餐来代替多选；宿主侧跳过或拒答按下文 `pending` 处理，不等于 `暂不配置`；
-  - **宿主不支持多选控件时的降级**：只问一次自由文本问题：`要留存哪些材料？可写 ideas + minutes + raw_qa（可选一项或多项）、都要、decisions-only（仅决议，不留过程材料），或暂不配置。` 允许中文分隔符、空格及加号，不要求用户按编号单选，也不逐项追问已明确的维度；
-  - **集合解析与歧义保护**：三维度去重后作为无序集合；`都要` 等明确表达为三项全开；`decisions-only` 是已确认的空集合，`暂不配置` 是 `unconfigured`，两者不能混同。维度与 `decisions-only`/`暂不配置` 混选、或表达不清时，仅就冲突澄清并保持 `pending`，不猜测用户选择。核验样例见 [references/verification.md](references/verification.md) §5；
-  - **raw_qa 勾选不放宽约束**：勾选 `raw_qa` 或回答 `都要` 视为用户显式要求 raw_qa，但只确认留存意愿，不代替经授权的私有存储位置——仓外安全引用别名（`visibility.raw_qa` = `private-storage`），或仓库本身为私有时的仓内规范相对路径（`private-repo`）。勾选 raw_qa 但未给出私有存储位置时，同轮只追问一次三选问题：A「仓外私有存储（推荐）」填写安全引用别名（如 `vault:raw-qa`），选 A 而未给别名时在同一追问内再提示一次，仍无别名则整个留存问题 `pending`、零写入；B「当前仓库 docs/raw-qa/」仅在已核实仓库为私有时提供，提供时须告知用户原始问答将进入 git 历史、仓库日后转为公开即随之公开，记 `paths.raw_qa`=`"docs/raw-qa"`、`private-repo`，无需会话映射；C「不留存 raw_qa」按其余已选维度照常记录并告知用户 raw_qa 未生效（raw_qa 为唯一勾选时回到集合选择问题，不记录，不得记为 `decisions-only`）；仓库为公开或无法核实为私有时不提供 B，并在题干说明「当前仓库为公开或无法核实为私有，仓内选项不可用」；宿主无选择控件时降级为自由文本「raw_qa 存在哪里？可写：仓外别名（如 vault:raw-qa，推荐）、当前仓库（docs/raw-qa/，仅私有仓可选）或不留存。」（B 不可用时省略「当前仓库」部分）；追问无应答则整个留存问题保持 `pending`、零写入；选择时已随答案给出位置的不再追问；凡 raw_qa 落入仓内路径（经 B、随选择答案给出或用户指定的非规范路径），记录前均须告知用户原始问答将进入 git 历史、仓库日后转为公开即随之公开。位置齐备时 `dimensions` 中加入 `raw_qa`，位置写入 `paths.raw_qa`，`visibility.raw_qa` 取非 `none` 值（`private-storage` 或 `private-repo`）；仓外别名在当前会话未完成授权映射时记为 `unbound`、不写材料、不登记 ARTIFACTS，并明确告知用户「raw_qa 尚未生效，需提供授权存储后才会留存」，仓内私有相对路径无需会话授权映射；
-  - **未答/超时（pending）**：用户无应答、超时或未回答时，保持问题待答，状态为 `pending`，**严禁静默假定默认选项，严禁在 `roles.md` 中写入任何 §3 留存策略或假定配置，严禁生成带未展开占位符的假 header，严禁写入留存文件**；
-  - **明确暂不配置（unconfigured）**：用户明确回复「暂不配置」时，记录为 `unconfigured`，在 `roles.md` §3 写入 unconfigured 权威段落，继续其他独立 setup 事项；不作为 Matt 前置阻断项，不影响质量门禁；拒答或放弃作答但未说出「暂不配置」按上条 `pending` 处理，不写入；
-  - 策略变更绝不追溯删除磁盘上已有历史材料。
+- 当探测判定留存策略未决、失效或存在冲突时，向用户呈现单次集合选择问题（宿主支持独立 4–5 项多选控件时启用多选列出 `ideas`、`minutes`、`raw_qa`、`decisions-only` 及 `暂不配置`；否则降级为单次自由文本问题：`要留存哪些材料？可写 ideas + minutes + raw_qa（可选一项或多项）、都要、decisions-only（仅决议，不留过程材料），或暂不配置。`）。禁止互斥套餐单选；宿主跳过/拒答未说出「暂不配置」一律交工具记 `pending`（零写入，不写 `roles.md` §3、不生成假 header）。
+- **启用 `raw_qa` 时的单轮存储追问与披露**：勾选 `raw_qa` 但未给出私有存储位置时，同轮只追问一次三选（或自由文本）：A「仓外私有存储别名（推荐，如 `vault:raw-qa`，公开产物仅存别名不落本机绝对路径，未在当前会话授权映射则记 `unbound` 且不写材料/不登记）」、B「当前私有仓 `docs/raw-qa/`」（仅在 `repo-visibility` 已核实为 `private-repo` 时提供，并**必须事先告知用户原文将进入 git 历史、仓库日后转公开即随之公开**）、C「不留存 `raw_qa`」（按其余已选维度记录；若为唯一勾选项则返回集合重选，不得记为 `decisions-only`）。
 
 ##### 同主题冲突与文档归属澄清 (Document Homes & Conflict Clarification)
 
-- **同主题冲突聚合与替代确认**:
-  - 遵循 [references/document-routing.md](references/document-routing.md) §4.2 执行；
-- **受控物理迁移规划 (Phase 2)**:
-  - **默认首选**: 坚持 `preserve-existing`（原位保留与登记）为默认路径，绝不把"整理文档"等同于"必须迁移"；
-  - **正当性准入**: 仅当用户显式要求重组目录，或存量文档位置严重违背工程规范时，Agent 方可生成迁移计划规范 `plan_spec.json`；
-  - **确定性计划计算**: 调用 `node skills/lazypack-setup/scripts/doc_helper.mjs plan --cwd <targetRepo> --input <plan_spec.json>` 计算出站/入站相对链接重写、`docs/ARTIFACTS.md` Section 3 登记行追加、预期哈希以及双指纹（`input_fp` 与 `plan_fp`）；在命令中以重复 `--exclude <相对路径>` 传入当前生效策略与本次已确认拟写策略的 raw_qa 仓内路径并集，以及按 §2.1 第 5 项/§2.2 预检发现的嵌套 Git 根，保证迁移先执行时两种策略的敏感路径和嵌套仓库边界都受保护；角色文件及根 AGENTS.md / CLAUDE.md 均由 setup 保持原位，迁移源、目标或入站重写涉及它时停止该迁移计划，采用保留原位方案或先完成独立的角色引用更新后重新规划。
-- **三种在途流程状态与写前零写入拦截**: 当探测到同一业务主题存在多份竞争基准（如 `specs/pay-v1.md` 与 `specs/pay-v2.md`）时，向用户呈现单次合并澄清；用户选定项标为 `current`；**仅当用户明确确认存在替代/废弃关系时**，被取代项才标记为 `superseded` 并互指新项；**若用户仅选定 current 但未确认其他旧项状态或关系未知，其他旧项严格保持待裁（`待裁 / unconfirmed`），严禁擅自自动降级为 `superseded` 或 `reference`**；原件物理位置保持不变，**首期绝不自动执行 git mv 归档**；已有登记行依首期保护不予覆盖；
-- **用户请求迁移处理**: 若用户在交互中要求将文件物理搬迁至标准推荐目录，Agent 明确告知 Phase 1 仅支持保留既有原位登记（`preserve-existing`），物理迁移与链接重构属于 Phase 2 治理规划；询问用户是否接受原位保留登记；若用户不接受，保持**零写入并安全退出**；
-- **三种在途流程状态与写前零写入拦截**: 未答/超时记为 `pending`，明确拒绝记为 `declined`，迁移未果记为 `migration-unsupported-declined`；三者均严禁写入登记册，对应零写入门禁必须在写盘前判定拦截，原件不降级，保持目标文件严格零相关写入；
-- 策略变更绝不追溯删除磁盘已有历史文档。
+- 遵循 [references/document-routing.md](references/document-routing.md) §4.2 执行同主题冲突澄清：用户选定项标为 `current`，**仅当用户明确确认存在替代/废弃关系时**才将旧项标为 `superseded`，否则旧项严格保持待裁、原件保持原位、不覆盖已有登记行。
+- **Phase 1 原位保留 vs Phase 2 物理迁移**：默认坚持 `preserve-existing`；用户明确要求搬迁且仅接受迁移时，Phase 1 对登记册保持 `pending`/`declined`/`migration-unsupported-declined` 零写入门禁，并说明物理迁移须经 `doc_helper.mjs plan --cwd <targetRepo> --input <plan_spec.json>` 计算双指纹、入站/出站重写与可重复 `--exclude <相对路径>`（含新旧 `raw_qa` 路径并集与嵌套 Git 根）后另行确认执行。策略变更绝不追溯删除历史材料。
 
 ---
 
 #### 3.B 语言与质量门禁配置（语言相关，按探测结果条件触发）
 
-本子阶段处理编程语言相关的质量门禁配置，按第 2 步探测结果条件触发。
-
-##### 触发条件判定
-
-- **已探测到语言清单**（优先级 1-5 分支）：
-  - 若探测到有效的 `package.json`、`pyproject.toml`、`Cargo.toml`、`go.mod` 等语言清单文件，直接进入对应语言的配方推荐逻辑；
-  - 根据第 2 步 §3 探测到的支持矩阵优先级，推荐对应配方或给出受限分支说明。
-
-- **空仓或无语言清单场景**（优先级 6 新仓分支或完全空仓）：
-  - 若目标目录为空目录或未探测到任何语言清单文件，**不自动假设用户需要配置质量门禁**；
-  - 向用户明确询问：**"本仓库未探测到语言清单。是否需要配置质量门禁？"**
-    * **选项 A：暂不配置**：跳过 3.B 全部内容，仅装配通用纪律（3.A 已完成），继续第 4 步；**3.C 的 UI 模板仍会单独询问，不随 3.B 一起跳过**；
-    * **选项 B：现在配置**：进入语言选择与配方推荐流程（见下文"语言选择与配方推荐"）。
-  - 若用户选择"暂不配置"，记录为 `gate-unconfigured`，继续装配通用纪律产物（常驻入口、`CODING_STANDARDS.md`、`RELEASE.md`、`docs/ARTIFACTS.md`、`docs/agents/roles.md`），不创建 Hook 文件，不配置 `core.hooksPath`。
-
-##### 语言选择与配方推荐
-
-当用户选择"现在配置"或已探测到语言清单时，根据固定层 §6.2 推荐默认工具：
-    * Python 项目（满足优先级 3 条件）：推荐 `uv` + `ruff` + `ty` + `pytest` 配方（按项补缺提问：用户可按门禁槽位独立选择采纳或拒绝）；
-    * TS/JS 项目（满足优先级 3 或优先级 6 新仓 TS 分支）：推荐 `ts-biome-vitest` 配方（包含 Biome、tsc 与 Vitest；按项补缺提问：用户可按 format, lint, type, test 槽位独立选择采纳或拒绝；CLI 产物询问是否需要 bin/parseArgs，询问是否启用 MCP 服务，这两项由人工按 [presets/ts-biome-vitest.md](presets/ts-biome-vitest.md) §5.3–§5.4 手工装配，暂不由 `setup_helper.mjs` 自动生成清单；配置所有权遵循 `tool-or-user` 原则，setup 实行零工具私有配置写入；单包 `pnpm-workspace.yaml` 仅用于自安装保护，不等同授权 monorepo；存在父级 workspace 或既有 `packages:` 时触发保护暂停，退出自动装包与 `package.json` 修改）；
-    * **Recipe 4: 变异测试配方**（多语言优先级 0，可与基础配方并存的补充质检层）：
-      - **适用条件探测**（遵循 [recipes/mutation-testing.md](recipes/mutation-testing.md) §2）：
-        · TypeScript 路径：探测到 `package.json` 且依赖中包含测试框架（vitest / jest / mocha / karma）；
-        · Python 路径：探测到 `pyproject.toml` 或 `requirements.txt`；
-        · 可同时支持 TypeScript 与 Python（混合项目）。
-      - **推荐时机**：在基础配方推荐之后、作为独立可选层询问；
-      - **推荐内容**：
-        · TypeScript：安装 `@stryker-mutator/{runner}`（根据探测到的测试框架选择 vitest-runner / jest-runner / mocha-runner / karma-runner）；
-        · Python：安装 `mutmut>=2.5.1,<3`（result-ids 与缓存校验下限）；
-        · 分发 5 个核心工具脚本到 `scripts/`（mutation-baseline.mjs, parse-stryker-report.mjs, parse_mutmut_report.py, mutmut_nightly.py, create-mutation-issues.mjs；源在包内 `assets/mutation/scripts/`）；
-        · 多选触发面配置（GitHub Actions / 本地 cron/systemd / VS Code tasks）。
-      - **未探测到测试框架处理**：若 TypeScript 项目未探测到支持的测试框架，给出信息性警告并跳过 Stryker 安装，但**仍分发工具脚本**（框架无关，可用于手动配置）；
-      - **退出处理**：用户可选择退出变异测试配方；退出后不自动删除工具脚本与触发面文件（保护用户修改），再次 setup 时将其作为未接线的环境既有工具展示，需用户显式选择是否重新启用；
-      - **边界声明**：变异测试**不进入 pre-commit Hook**（属于夜跑质检层，不是秒级提交前门禁）；零工具私有配置写入（不创建 `stryker.conf.js` / `setup.cfg [mutmut]`）。
-  - **未命中配方适用条件时的处理**：若缺少 `pyproject.toml`（`python-uv-ruff` 不支持自动新建 `pyproject.toml`）或不满足配方条件，明确告知退出 Python 门禁配方并记为暂停项，通用纪律装配继续，不向用户发起无意义的配方提问；
-  - **重跑与退出后的澄清边界**：
-    * 若重跑探测成功恢复了有效出处与接线事实，且仓库状态未变：**默认零提问 (0 questions)**，不向用户重复报价或再次询问是否采纳已决定项；
-    * 若仓库此前已退出配方且环境中有残留工具：再次 setup 时**严禁自动接线回配方**；将其作为未接线的环境既有工具向用户展示，明确询问用户是否重新启用配方接线或保持现状，必须有用户的显式选择；
-  - **全拒绝分支行为规范**：
-    * 若用户在澄清提问中**全部拒绝所有推荐工具**，且项目中无任何既有门禁：
-    * **绝对不创建 `.githooks/pre-commit` 文件**；
-    * **绝对不配置 Git `core.hooksPath`**；
-    * 常驻入口 `AGENTS.md` / `CLAUDE.md` **保持原有通用稳定指针文本，坚决不向其中动态注入未接线状态**；
-    * 仅在完成报告中如实记录未接线事实。
-  - 明确询问用户是否采纳推荐安装默认工具，还是保持未接线（`missing`）。
-  - 阐明：用户接受推荐仅授权生成安装计划与条件分支，不等于工具已装好，更不等于门禁已生效。
-  - 每个问题必须声明“为什么仓库内无法可靠确定”并附推荐选项。
-  - **跨子阶段复用**：访谈留存澄清由 3.A 唯一承担；3.B 不再次展示留存问题，也不把已确认的维度集合压缩为互斥单选。只有新发现真实冲突时回到 3.A 按原契约澄清。
-  - **同主题冲突与文档归属澄清 (Document Homes & Conflict Clarification)**：
-    * **同主题冲突聚合与替代确认**:
-      - 遵循 [references/document-routing.md](references/document-routing.md) §4.2 执行；
-    * **受控物理迁移规划 (Phase 2)**:
-      - **默认首选**: 坚持 `preserve-existing`（原位保留与登记）为默认路径，绝不把“整理文档”等同于“必须迁移”；
-      - **正当性准入**: 仅当用户显式要求重组目录，或存量文档位置严重违背工程规范时，Agent 方可生成迁移计划规范 `plan_spec.json`；
-      - **确定性计划计算**: 沿用 3.A 的计划计算与排除参数契约（当前及拟写策略的 raw_qa 仓内路径并集）；已有计划不重复生成。新增真实变更须回到整体确认，不能沿用另一份计划的审批指纹；
-    * **三种在途流程状态与写前零写入拦截**: 当探测到同一业务主题存在多份竞争基准（如 `specs/pay-v1.md` 与 `specs/pay-v2.md`）时，向用户呈现单次合并澄清；用户选定项标为 `current`；**仅当用户明确确认存在替代/废弃关系时**，被取代项才标记为 `superseded` 并互指新项；**若用户仅选定 current 但未确认其他旧项状态或关系未知，其他旧项严格保持待裁（`待裁 / unconfirmed`），严禁擅自自动降级为 `superseded` 或 `reference`**；原件物理位置保持不变，**首期绝不自动执行 git mv 归档**；已有登记行依首期保护不予覆盖；
-    * **用户请求迁移处理**: 若用户在交互中要求将文件物理搬迁至标准推荐目录，Agent 明确告知 Phase 1 仅支持保留既有原位登记（`preserve-existing`），物理迁移与链接重构属于 Phase 2 治理规划；询问用户是否接受原位保留登记；若用户不接受，保持**零写入并安全退出**；
-    * **三种在途流程状态与写前零写入拦截**: 未答/超时记为 `pending`，明确拒绝记为 `declined`，迁移未果记为 `migration-unsupported-declined`；三者均严禁写入登记册，对应零写入门禁必须在写盘前判定拦截，原件不降级，保持目标文件严格零相关写入；
-    * 策略变更绝不追溯删除磁盘已有历史文档。
+- **已探测到语言清单（优先级 1–5）或空仓选择「现在配置」**：按第 2 步矩阵推荐对应配方（Python: `python-uv-ruff`；TS/JS 优先级 3 或显式选择 TS 的优先级 6 新仓: `ts-biome-vitest`；可选夜跑 `mutation-testing`），允许按 `format`、`lint`、`type`、`test` 四槽独立 `accept`/`decline`；未提问或拒答交 `normalize-answers` 区分 `gate-unconfigured` / `pending` / `all-declined`（全拒绝且无既有命令时记 `hookManager: "none"`，不建 Hook、不写 `core.hooksPath`）。
+- 每个问题须说明「为什么仓库内无法可靠确定」并附推荐项，明确接受推荐不等于已装好或门禁已生效。TS `cli_bin` / `mcp_server` 需人工按 [presets/ts-biome-vitest.md](presets/ts-biome-vitest.md) §5.3–§5.4 装配，不走自动清单生成。
+- 重跑若 `readback` 有效（`valid` / `no-provenance`）且状态未变默认 **0 提问**；曾退出配方但有残留工具时不得自动接回，须请用户显式裁决。
+- 留存与同主题文档归属澄清由 3.A 唯一承担，3.B 不再重复提问；发现新冲突时回到 3.A 处理。
 
 ---
 
 #### 3.C 项目层 UI 装配（独立按需，不受 3.B 结果影响）
 
-本子阶段只决定"要不要套用 UI 模板"，与语言质量门禁彼此独立：**即使 3.B 被跳过**（用户选择"暂不配置"、空仓拒绝质量门禁、或记录为 `gate-unconfigured`），也必须在此单独询问一次。
-
-- **询问时机**：3.A 完成后、进入第 4 步之前，单独问一次，与 3.B 是否执行无关。
-- **适用条件**（Recipe 5: React + Vite App Shell 1）：
-  - 目标是文件/任务/消息/设置型 Web 客户端，需要开箱可跑的 L2 外壳 + L1 控件；
-  - 目标为空目录或干净前端目录，Node 24 + npm 可用（**首轮唯一保证路径**）；
-  - 已有 Ant Design/ProComponents、其他 shadcn style、Next.js/Vue、非 npm 包管理器，或 Node 主版本不是 24：退出，说明冲突项，不混装、不迁移、不换源。
-- **与语言门禁的关系**：不是"与语言门禁配方并存"。UI 配方不复制 TS 门禁规则，也不把起始副本的 npm + oxlint 脚本当成目标门禁政策；npm 项目即使采纳 TS 配方也只走 `alternative-manager` 受限分支（保留现有命令、不迁 pnpm）。
-- **配方正文**：[recipes/react-vite-app-shell.md](recipes/react-vite-app-shell.md)；起始副本随包分发，在 [assets/react-vite-app-shell-1/](assets/react-vite-app-shell-1/)（ShadcnStore 免费 Block + shadcn/ui Base Nova，MIT，合成数据）；缺失或包检查失败时按配方 §5.1 报错停止，不从别处补取。
-- **边界**：L2 App Shell + L1 控件，不是 L3 业务页；不覆盖已存在文件（首轮只支持干净/空目标，任一目标路径已存在即零写入退出）；`New task` / `Open task`、侧栏移动端搜索框是未接线占位。
-- **不采纳时**：记录 `ui-recipe-declined`，不展示模板产物、不产生任何写入；重跑 setup 时作为按需项再次询问，但不自动套用。
+无论 3.B 是否执行（含跳过、全拒绝或 `gate-unconfigured`），进入第 4 步前均须单独询问一次是否装配 [recipes/react-vite-app-shell.md](recipes/react-vite-app-shell.md)（起始副本 [assets/react-vite-app-shell-1/](assets/react-vite-app-shell-1/)；首轮仅支持干净/空前端目录 + Node 24 + npm，存在非空冲突或版本不符由 `normalize-answers` 与配方 §5 阻断退出）。不采纳记 `ui-recipe-declined`，零写入。
 
 ---
 
 #### 3.D 执行方法层（按需）
 
-本子阶段决定是否装配项目级执行方法层模板，与语言门禁（3.B）及 UI 模板（3.C）彼此独立，可单独启用或跳过：
-
-- **询问内容**：询问用户是否装配 `execution-playbooks`（含 10 份任务执行 Playbook、24 条按需原则单文件、子代理契约、项目本地验证技能模板、多引擎工具映射表与 Node 标准库静态校验器；配方正文见 [recipes/execution-playbooks.md](recipes/execution-playbooks.md)，随包资产在 [assets/execution-playbooks/](assets/execution-playbooks/)）。
-- **激活与上下文预算**：显式按需点名激活，不注册常驻 SessionStart Hook，对常驻 `AGENTS.md` / `CLAUDE.md` 受管块新增 **+0 字节**；按需单任务读取仅加载命中 Playbook 与原则叶正文。
-- **写盘与保护**：全部 17 项资产均以 `seed-copy-if-absent`（`managed: false`）写入，目标已存在时原位保留不覆盖；如启用，随 `setup_helper.mjs verify` 一并运行只读 `playbooks-static` 校验。
-- **不采纳时**：记录 `playbooks-recipe-declined`，不纳入计划、零写入；严禁未获用户选择私自写入。
+独立询问是否启用 `execution-playbooks`（[recipes/execution-playbooks.md](recipes/execution-playbooks.md)，17 项非受管随包资产在 [assets/execution-playbooks/](assets/execution-playbooks/)，对常驻入口新增 **+0 字节**，启用时随 `verify` 运行只读 `playbooks-static`）。不采纳记 `playbooks-recipe-declined`，严禁私自写入。
 
 ---
 
@@ -340,7 +198,7 @@ description: >-
 
 用户整体确认后，按以下严格顺序安全写盘（写入规则遵循 [references/managed-blocks.md](references/managed-blocks.md)）：
 
-**确定性写入与执行管线入口（第 5 步第 1–5、7、8 项及末尾核验）**：最小新仓清单初始化与按字段补缺（5.1）、按配方去重后的单次批量依赖安装（5.2）、逐项可调用核验（5.3）、只读基线检查（5.4）、角色/常驻入口/编码标准/发布纪律/Hook 的托管块与固定指针渲染（5.5、5.7）及生效动作（5.8），统一由 `node scripts/setup_helper.mjs` 的 `plan → render → execute → verify` 确定性管线驱动：声明式 `answers.setup.preset` 产出条件计划分支，确认后一次调用 `execute --approved-fp <planFp> [--baseline <baseline.json>] [--execution-out <execution.json>]` 按序完成安装、核验、基线与托管块条件物化写入；AI 不手写 `gen`/`input`/`fp`/转义，也不得改用文本 Edit 或临时指纹算法。字段、失败归因与幂等契约以 [references/setup-pipeline.md](references/setup-pipeline.md) 为准；`docs/ARTIFACTS.md` Section 3 仍按第 6 项专用契约处理。
+**确定性写入与执行管线入口（第 5 步第 1–9 项及末尾核验）**：最小新仓清单初始化与按字段补缺（5.1）、按配方去重后的单次批量依赖安装（5.2）、逐项可调用核验（5.3）、只读基线检查（5.4）、角色/编码标准/发布纪律/Hook 与种子写入（5.5）、`docs/ARTIFACTS.md` 登记册受管写入与 Section 3 合并（5.6）、常驻入口四行指针与既有管理器适配（5.7）、Hook 生效动作（5.8）及会话内三态恢复（5.9），统一由 `node scripts/setup_helper.mjs` 的 `plan → render → execute [--rollback-out <rollback.json>] → verify` 与 `restore` 确定性管线驱动。声明式 `answers.setup.preset` 产出条件计划分支，确认后一次调用 `execute --approved-fp <planFp> [--baseline <baseline.json>] [--execution-out <execution.json>] [--rollback-out <rollback.json>]` 按序完成全部写入；AI 不手写 `gen`/`input`/`fp`/转义，也不得改用文本 Edit 或临时指纹算法。字段、失败归因与幂等契约以 [references/setup-pipeline.md](references/setup-pipeline.md) 为准。
 
 0. **先执行受控迁移与文档登记单批次顺序执行与补偿保护 (Deterministic Execution with Single Atomic Write & Rollback Defense)**：
    - 先完成下文第 6 项的前置保护及零写入门禁裁决；若登记册受保护或对应项仍待答/拒绝，本步及后续相关写入均暂停。以下第 6 项的保护规则在执行迁移前即适用。
@@ -411,63 +269,39 @@ description: >-
      * **来源**：`templates/section9-discussion-protocol.md`（原样复制，不做变量替换）
      * **用途**：当需要改固定层条文时，提供 §9 多 AI 讨论的详细执行流程（临时目录、提示词隔离、三轮流程、独立性约束等）
 6. **产物登记册写入与整文件保护**：
-   - `docs/ARTIFACTS.md`：
-     * **前置门禁裁决与整文件保护**：在对本文件开展任何写入前，首先裁决前置保护与零写入门禁。若目标文件处于 `PAUSE`、`BROKEN` 或未托管状态，保持整文件保护零写入；若同主题冲突或留存策略处于 `pending` 或 `declined`，对应项的零写入门禁必须在写盘前判定拦截，严禁写入后再宣布零写入；
-     * **统一写前重读防外部并发篡改 (Unified Pre-write Re-read Defense)**：在执行写盘前，重新读取磁盘上的目标文件：
-       - 若目标文件为 NEW（拟新建）且本轮第 0 项迁移没有创建它：校验磁盘上目标文件物理不存在；若磁盘上已意外出现该文件，立即触发 `PAUSE`；
-       - 若目标文件为既有文件：读取其实时磁盘字节并计算 SHA256，与第 4 步记录的统一写前基线哈希 $H_{\text{baseline}}$ 比对；仅本轮第 0 项迁移已改变的文件，按该步已批准且核验一致的预期输出哈希比对。若哈希不符（表明在用户确认期间被外部并发修改），**立即触发 `PAUSE` 暂停写盘并向用户告警**；绝对禁止覆写外部改动，亦不执行回滚；绝不将外部并发变更吸收为己方基线；
-     * **内存统一合并 (In-Memory Merge, 彻底消除自身写入误判并发)**：重读核验通过后，在内存中统一计算受管区与协作区变更：
-       - 受管区：严格基于前置存在核验（`docs/agents/issue-tracker.md`）及上述独立产物的真实写入成功状态渲染登记行；重新从磁盘采样 Layer 0 依赖状态生成最终 `header.input` 并计算 `fp`；若某产物处于 `PAUSE`、`BROKEN` 或未托管状态，彻底省略对应登记行；若受管块内容与磁盘已有托管块完全一致，判定为 `NO-OP`；
-       - 协作区 (Section 3)：四类登记对象（本地文件/章节存在且非空、存在的目录索引入口、声明的外部 URL 不抓取、留存协作种子与私有绑定维持原有 session-auth 契约）经确认后按 5 列推荐表头（或既有兼容排版）与 POSIX 规范相对路径/章节锚点（`path#anchor`）去重追加；绝不覆盖已有旧表头与人工行；
-     * **单次原子写盘 (Single Atomic Write)**：将合并后的完整文档一次性写入磁盘，写后立即读回核验；托管块 NO-OP 与 Section 3 追加完全正交（即使受管块 NO-OP，若有经确认的协作区条目，单次写入仅更新协作区内容，块外与块内字节均精确受控）；原生换行格式（CRLF 或 LF）、BOM 状态及缺失末尾换行时的单换行分隔符严格保持。
+   - `docs/ARTIFACTS.md` 的受管写入、Section 3 合并、防并发篡改、零写入拦截与写后核验已全部迁入 `setup_helper.mjs` 的 `artifacts-register-write` 动作（详见 [references/setup-pipeline.md](references/setup-pipeline.md) §5–§8）：
+     * 工具在 `plan`/`execute` 时强制执行整文件保护（`paused`/`broken`/`drift` 保持零写入）、零写入门禁（`pending`/`declined`/`migration-unsupported-declined`）、硬链/symlink 拒绝、统一写前重读防并发、内存合并（受管区依据 `issue-tracker.md` 与独立产物真实状态渲染；Section 3 支持表尾注释前插入、去重并逐字节保留 BOM/混合换行/旧表头与人工行）及单次原子写，并由 `verify` 通过 `artifacts-register` 核验。
+     * **AI 职责边界**：AI 仅负责在启用 `answers.setup.artifacts` 时提供经第 2 步语义归属与第 3.A 步确认后冻结进 `planFp` 的 `section3Entries`（合法 `kind`/`zone`、固定 6 状态词之一 `current`/`reference`/`exploration`/`superseded`/`pipeline`/`wip`、非空 `maintainerTrigger` 与 `description`；`private-binding` 必须 `sessionBound: true`），绝不绕过计划自行手写或覆盖 `docs/ARTIFACTS.md`。
 7. **后改既有入口 (F07)**：
-   - 常驻入口（`CLAUDE.md` 或 `AGENTS.md`）：由 `setup_helper.mjs` 按 Layer 0/1 依赖真实状态决定四行固定指针的保留或省略（同轮若经第 5.6 步写入 `docs/ARTIFACTS.md`，须按 `stage: "layer0"` → §5.6 → `stage: "resident"` 两阶段生成与执行），随后由 `managed_blocks.mjs` 以目标文件原始换行和块外字节保护写入；不再由 AI 自由撰写指针或指纹。
-   - 若有既有 Hook 管理器：按既有约定追加受控调用行。
+   - 常驻入口（`CLAUDE.md` 或 `AGENTS.md`）：同轮启用 `answers.setup.artifacts` 时，`plan` 自动将 `docs/ARTIFACTS.md` 写入排在常驻入口之前，使单轮即可依据最新真实盘面一次生成 4/4 固定指针（若显式分 `stage: "layer0"` 与 `stage: "resident"` 两阶段执行亦同样受支持）；未启用的产物、或 `PAUSE`/`BROKEN` 产物自动省略对应指针。写入经 `managed_blocks.mjs` 保留原有换行与块外字节。
+   - 若有既有 Hook 管理器（`hookManager: "existing-manager"`）：AI 按既有管理器约定追加受控调用行。
 8. **生效副作用（已迁入管线）**：
-    - `core.hooksPath` 与可执行位由 `setup_helper.mjs execute` 按计划里的生效动作完成，AI 不再手工执行 `git config` 或 `chmod`：原生 Hook 计划与执行要求 `--cwd` 就是 Git 实际 worktree 根；`git-config-set` 分别读取直接本地值与包含 Git includes 的有效值，任一非 `.githooks` 自定义值都拒绝覆盖。有效值已是 `.githooks` 时记 `already-set` 且不写入（重跑零写入）；仅在两者均未设置时于写站点再次复核并新增直接本地值，出现第三值即停。`chmod-exec` 只在 POSIX 生成，计划快照包含权限与硬链接数；计划 no-op 前也核对权限漂移，多硬链文件一律拒绝，确认后在当前权限位上加执行位并读回（相当于 `chmod a+x`，由 `verify` 等价 `test -x` 核验）。Windows 没有可执行位，不生成该动作。全拒绝分支（计划里没有 Hook 写入动作）不生成这两项，也就不配置 `core.hooksPath`；
-    - **Hook 静态验收与最终核验（确定性只读入口）**：原生 `.githooks/pre-commit` 写盘、生效配置完成后，运行 `node <lazypack-setup目录>/scripts/setup_helper.mjs verify ...`（命令见下方「最终产物检查」）。它读取**原始字节**，委托随包 `scripts/verify_hook_install.mjs` 检查 shebang（含 BOM / 首行换行）、shebang 之后的任何 CR 字节、**唯一完整起止标记及正文 `fp`**、父目录/文件真实路径安全、当前用户 POSIX 有效执行权限以及以 `git config --null` 读取的实际生效 Git Hook 路由，并委托 `managed_blocks.mjs verify` 核对托管块；不运行真实 Hook、不运行项目测试、不修改 Git 配置、不写目标仓文件。对 Husky、Lefthook 等管理器入口不套用本原生 Hook 检查器。Node 不可用时不得声称脚本已运行；只可按同等字节与路由检查逐项给出真实证据，做不到则静态激活状态标 `未验证`。静态验收通过（`CONFIGURED_STATIC_ONLY`）仅能记 `静态配置就绪`，**不能**代替下条 Git 原生调用或证明质量检查已通过；
-    - **Hook 运行时验证（确定性步骤，含安全门控）**：触发条件为本轮实际新建/更新了 Hook 文件、变更了 `core.hooksPath` 或补加了执行权限；`verify` 据此判断。触发后默认仍只做静态核验，结果文件里 `hook-runtime` 记 `ran: false` 与原因；仅当已获用户显式安全授权（或在隔离验证环境中运行）时带 `--hook-run authorized`；实跑前还必须由 `managed-blocks` 与 `hook-static` 通过、重扫命令事实与 `factsFp` 一致、有效 Hook 列表没有计划外 `hook.pre-commit.command`，任一不满足都禁止执行。满足后才由 Git 原生 `git hook run pre-commit`（当前仅管理 `pre-commit`，后续扩展按同一模板）触发验证，记录实际调用的命令、退出码与四槽各自的 `[lazypack]` 输出证据；**仅凭 Git 退出码 0 不足以宣称门禁执行**，四槽各有至少一条模板真实的 Running、结果、复用、跳过或阻断 `[lazypack]` 记录才算运行时已验证；任意槽位前缀文本不算证据。若已有 Hook 在块前 `exit 0` 或无证据证明四槽实际到达，记 `运行时未验证`，不得称门禁通过；严禁以 `sh <file>` 等显式解释器直调替代——解释器直调不要求 shebang，会掩盖首行缺失缺陷；**安全门控**：若 Hook 内含 `not-run` 或副作用未知的接线命令，不得直接执行整条 Hook——须先获用户显式安全授权，或在隔离验证环境中运行；无法安全执行时保留 `not-run` 并在完成报告中如实标注运行时验证不可用及原因；仅当环境客观无法执行（如无 git 可用）时才允许跳过，且必须在完成报告中标注 `未验证` 并写明具体原因。
+    - `core.hooksPath` 与可执行位由 `setup_helper.mjs execute` 按计划里的生效动作完成，AI 不再手工执行 `git config` 或 `chmod`：原生 Hook 计划与执行要求 `--cwd` 就是 Git 实际 worktree 根；`git-config-set` 分别读取直接本地值与包含 Git includes 的有效值，任一非 `.githooks` 自定义值都拒绝覆盖。有效值已是 `.githooks` 时记 `already-set` 且不写入（重跑零写入）；仅在两者均未设置时于写站点再次复核并新增直接本地值，出现第三值即停。`chmod-exec` 只在 POSIX 生成，计划快照包含权限与硬链接数；计划 no-op 前也核对权限漂移，多硬链文件拒绝，确认后在当前权限位上加执行位并读回，Windows 不生成该动作。全拒绝分支无 Hook 写入动作，不配置 `core.hooksPath`；
+    - **Hook 静态验收与最终核验（确定性只读入口）**：运行 `setup_helper.mjs verify` 委托 `verify_hook_install.mjs` 与 `managed_blocks.mjs verify` 收口核验；静态验收通过（`CONFIGURED_STATIC_ONLY`）仅能记 `静态配置就绪`，不等于运行时已验证或质量检查已通过；
+    - **Hook 运行时验证（确定性步骤，含安全门控）**：仅在满足触发条件、静态/命令/configured-hooks 前置核验全过且显式获授权（`--hook-run authorized`）时执行原生 `git hook run pre-commit`（严禁用 `sh <file>` 替代）；未授权、含 `not-run` 或副作用未知指令、或客观环境受限时保持 `ran: false` 记「未运行」及原因；退出现象与证据判定见 [references/setup-pipeline.md](references/setup-pipeline.md) §8。
 9. **会话内三态恢复保护**：
-   - 若操作中断或失败，回退升级块时完整恢复旧块字节 $S_{\text{pre\_block}}$（含旧头与旧标记）；
-   - 依赖文件仅在 $S_{\text{curr}} == S_{\text{agent}}$ 时直接写回 $S_{\text{pre}}$ 原始字节文件；
-   - `core.hooksPath` 仅在当前值等于代理写入值时执行防覆盖恢复。
+   - `execute --rollback-out <rollback.json>` 在写前冻结会话内受控临时快照 $S_{\text{pre}}$ 并在写后/中途失败时记录 $S_{\text{agent}}$；需要恢复时调用 `node <lazypack-setup目录>/scripts/setup_helper.mjs restore --cwd <目标仓> --rollback <rollback.json> [--dry-run] [--out <restore.json>]`（详见 [references/setup-pipeline.md](references/setup-pipeline.md) §9）：
+   - 仅当 $S_{\text{curr}} == S_{\text{agent}}$ 时将已改文件精确还原为 $S_{\text{pre}}$ 原始字节（含升级前的旧标记头与原始 BOM/CRLF）或安全删除本轮新建文件与空目录；写后外部人工修改或移除触发 `conflict-preserved`（退出码 `1`，绝对不覆写外部内容）；
+   - `core.hooksPath` 仅在直接本地恰好唯一且有效值均等于代理写入值 `.githooks` 时防覆盖恢复，否则同样触发 `conflict-preserved`；
+   - 非空目录与依赖安装产物/残留（`node_modules/`、`.venv/`、中断部分写入）绝不暴力删除，如实记入 `residualPaths` 且固定 `completeRollbackClaim: false`。**严禁生成或执行全局 `git reset` / `git clean` 命令**。
 
-**最终产物检查（已迁入管线）**：最后一次正文或元数据修改后，运行 `node <lazypack-setup目录>/scripts/setup_helper.mjs verify --cwd <目标仓根> --plan <plan.json> --baseline <本轮原始基线JSON> [--execution <execution.json>] --out <result.json>`。`plan.json`、基线与执行记录必须是 `execute` 用过或产出的那几份（工具核对基线原始快照、执行记录 `resolvedSlots`/执行结果/退化状态一致性以及清单非依赖摘要 `expectedNonDepFp`/`expectedProjectHeaderFp`，不接受事后另取快照或篡改结果），结果文件放目标仓外（且不能是目录等非普通文件）并不得覆盖计划、基线（含内部保留基线）或执行记录（含内部保留执行记录）。若 `execute` 未收到外部 `--baseline` 或 `--execution-out`，其成功结果会返回并保留内部生成的 `baselinePath` 与 `executionPath`，后续 `verify` 必须使用（带 `--hook-run authorized` 时若缺失或未通过前置安装/可调用核验均以 `blocking: true` 记 `RUNTIME_PREREQUISITE_FAILED` 并阻断实跑）。两阶段安装必须分别保留并核验 `layer0` 与 `resident` 的**两份 plan/baseline**，完成报告合并两份结果；只验其中一份不算完成。任一结果退出码非零（`outcome: blocked`）则本轮未完成，按对应结果文件的 `checks[].failures` 与 `actions[]` 列明原因并暂停；不得只修好 Hook 指纹就宣称所有产物有效。结果文件（`lazypack-result/1`）里的 `outcome`、`checks`、`actions`、`slots`（含 `baseline`）与 `provision` 是第 6 步完成报告的数据来源：`ran: false` 的项如实写「未运行」及原因，不得写成通过；`partial` 表示存在适用的运行时核验但未验证，不适用的 Hook 运行时检查不妨碍纪律产物得到 `done` 或 unchanged 重跑得到 `noop`。该检查确认受管 header、变量展开、正文指纹、原始块外字节、Step 5.1–5.4 执行记录及本轮预期写入状态；除带 `--hook-run authorized` 且通过前置安全复核外不执行项目命令。NO-OP 需通过同一检查，不能只比较 input/fp。字段定义见 [references/setup-pipeline.md §8](references/setup-pipeline.md#8-验证结果文件lazypack-result1)。
+**最终产物检查（已迁入管线）**：最后一次正文或元数据修改后，运行 `node <lazypack-setup目录>/scripts/setup_helper.mjs verify --cwd <目标仓根> --plan <plan.json> --baseline <本轮原始基线JSON> [--execution <execution.json>] --out <result.json>`（如含阶段性双计划则两份均须校验并在报告合并；`--hook-run authorized` 须安全前置通过）。结果文件（`lazypack-result/1`，含可选 `artifacts-register` 核验）直接作为第 6 步完成报告的机器数据源；任一结果退出码非零（`outcome: blocked`）即本轮未完成，字段定义见 [references/setup-pipeline.md](references/setup-pipeline.md) §8。
 
 ---
 
 ### 第 6 步：输出诚实完成报告 (Honesty Report)
 
-写入完成后，输出结构化报告，严格区分各层次事实（遵循 [references/verification.md](references/verification.md) §4 与 §5）：
-- **既有命令保留事实**：逐字比对结果与聚合覆盖、执行来源、共享槽按 verification §3.3/§4 报告；只有有效调用字符串确实一致才可声称原样保留，工作目录适配另列。
-- **依赖安装事实**：列出实际执行的批量安装命令、退出码与命令可调用核验结果；未执行真实安装的环境明确说明为“流程演练”；若有环境残留独立说明。
-- **产物写入与登记事实**：逐项列出路径、实际操作状态（`new` / `append` / `unchanged` / `preserved` / `skipped`）、`src`、`gen`、`fp`。必须准确描述实际发生的操作，严禁使用含混的“已省略”掩盖保护或未修改事实：
-  * **拟生成与写入项**：若产物已受管写入，且某下游依赖暂停/损坏，分别准确报告“本轮拟生成内容未纳入该产物指针/登记行”及“实际写入后该文件不存在该行”；
-  * **登记册本身处于 PAUSE / BROKEN / 未托管时**：明确报告“登记册已保留受保护原样，本轮未做登记变更”；严禁声称在其中删改或省略了任何登记行；即便原始人工登记册包含过时记录亦不擅改，如实解释未托管保护边界；
-  * **登记册处于受管 NO-OP 时**：明确报告“登记册内容未变（未写盘）”，如实说明磁盘当前已有登记行，严禁虚报为本轮重写；
-  * **常驻入口按实际状态报告**：仅在实际追加/更新托管块时报告“指针已按受管产物实际状态条件写入”；若常驻入口被保护、暂停或未写入，严禁声称已修改指针；
-  * **部分失败或中断时**：分别记录实际成功写入项与保留未动项，严禁虚报交付状态。
-  * **CHANGELOG 播种事实**：如实报告 `scripts/changelog.mjs` 与 `scripts/check_report_layers.mjs`（`copied` / `preserved` / `skipped`）及 `CHANGELOG.md`（`created` / `exists-kept` / `not-run` / `exec-failed`）的实际状态与 Section 3 登记结果；严禁把骨架文件存在描述为「版本区段已由提交生成」，严禁把校验器已复制描述为「报告已分层核验」。
-- **文档归属与迁移事实 (Document Homes & Migration Facts)**：
-  * 列出原位保留项与 Section 3 登记结果；
-  * 列出物理迁移项（源路径、目标路径、预期 SHA256 核验结果、源文件删除核验）；
-  * 列出全仓入站引用重写结果；
-  * 列出 WAL 终态记录与隔离备份目录位置；
-  * 若发生冲突或失败，明确报告是补偿回滚成功（恢复初态）还是因 `pre_rollback_collision` 暂停挂起；
-  * 明确死链核验范围仅限于有界扫描范围内的 Markdown 标准相对链接。
-  *如实列出识别到的业务文档、物理路径（保留原位）、归属的 8 个知识区、分配的角色与状态（`current` / `superseded`）、同主题裁决结果；若因并发冲突或用户拒绝而暂停/未写入，如实记录为 `pending` / `declined` / `migration-unsupported-declined` 并说明零写入事实；明确报告“所有既有文档保留原位，未执行物理移动或迁移”。
-  * **逐区覆盖事实**：按 [references/document-routing.md](references/document-routing.md) §2.3 列出八大逻辑区域逐区记录（实际搜索范围 / 发现情况 / 未覆盖原因；显式排除项只写类别，不复述敏感路径）与每个发现项的去向（已登记 / 拟登记 / 待裁 / 保护跳过 + 理由）；某区未发现时保留实际搜索范围并写明「未发现」；「已完整覆盖」仅指声明的有界范围；说明搜索范围如何冻结及本次范围调整（如有）。
-  * **本地引用检查事实**：按 §2.4 列出本轮所有已读取文档中的仓内相对引用检查清单（CI/脚本路径引用为其中一类）（出处 / 引用原文/目标相对路径 / 解析基准 / 实际检查结果；引用原文/目标相对路径仅记录非敏感条目，敏感或仓外引用按 §2.4 第 6 项只记类别、不暴露路径或原文），仅将静态解析、现行语境且不存在的仓内引用标注为**待裁线索**，如实记录本轮是否获得用户授权处理以及实际处理结果（未获授权即保持原样）；对存在、未知、动态、外部与历史/示例引用写明类别，未伪判 missing；未执行任何所发现命令，未出仓或读取敏感文件。
-- **留存策略与协作材料事实**：如实报告访谈留存模式与启用维度（`decisions-only` / `ideas-pool` / `minutes-only` / `raw-qa` / `hybrid` / `unconfigured` / `pending`）、目标路径、纪要入口建立情况与可见性；未答或超时如实报告为“待确认 pending（未配置，零写入）”；用户明确回答「暂不配置」报告为“用户明确暂不配置 unconfigured”；私有原文报告存储形态与状态（仓外别名未绑定标 `unbound`，仓内私有相对路径标 `private-repo`，不虚报已交付）；既有人工文件报告为“人工产物受保护引用（未覆盖写盘）”。
-- **门禁状态**：逐项列出 `format`、`lint`、`type`、`test` 的接线状态（`wired` / `missing` / `install-failed` / `n/a`）；若存在 `install-failed`，重点告警阻断风险。
-- **门禁实跑与出处事实**：记录各命令实跑退出码（若 pytest 因无用例退出 5 明确说明为无用例收集而非错误）；记录配方标识、版本与四槽出处记录（全已有未采用时明确记录省略出处行）。
-- **Git Hook 激活证据 (F06)**：
-  * 严格区分 `静态配置就绪 (Configured)` 与 `运行时已验证 (Runtime Verified)`；激活状态、实际调用的命令、退出码与四槽 `[lazypack]` 证据一律从验证结果文件的 `checks[]` 与 `slots[].runtime` 渲染，`ran: false` 的项写「未运行」及原因，不凭记忆或推断补写；
-  * 本轮实际新建/更新了 Hook 文件、变更了 `core.hooksPath` 或补加了执行权限时，`git hook run <hook-name>` 为必测项（见第 5 步「生效副作用」），不得以解释器直调替代；含 `not-run` 或副作用未知命令时须经安全门控（显式授权或隔离环境），无法安全执行时保留 `not-run` 并如实标注运行时验证不可用及原因；仅因客观环境限制未执行时才允许标注 `未验证` 并写明具体原因；其余未经 Git 原生机制实际触发调用的情形，激活状态必须如实标为 `未验证`（仅标明配置就绪）；
-  * 若 Git 原生调用了 Hook 但门禁命令返回非零，如实记录“Git 调用已验证，但门禁检查失败”，绝不谎称检查通过；若处于全拒绝分支，明确断言 Hook 缺席。
-  * 注明新克隆机器启用步骤。
-- **未验证项标注**：`RELEASE.md` 块外平台打包段与未经实操的发布命令明确标 `未验证`。选定方案不等于上传已验证；未选定草稿不得陈述为现行打包事实。
-- **三态恢复清单**：依据会话内 $S_{\text{pre}}$ 快照提供新建文件的精确删除清单（`rm ...`）、既有修改的托管块行级恢复指引与依赖文件写回说明；绝不提供全局 reset/clean 命令。
+第 6 步的确定性机器事实部分已迁入 `setup_helper.mjs report`（契约见 [references/setup-pipeline.md](references/setup-pipeline.md) §10，诚实口径见 [references/verification.md](references/verification.md) §4–§5）：
+
+```bash
+node <lazypack-setup目录>/scripts/setup_helper.mjs report --result <result.json> [--result <resident-result.json>] [--plan <plan.json>] [--preflight <preflight.json>] [--rollback <rollback.json>] [--restore <restore.json>] [--format markdown|json] [--out <report.md>]
+```
+
+- **工具确定性渲染**：固定基于 `lazypack-result/1` 等输入渲染整体四态 `outcome`（`blocked` / `partial` / `done` / `noop`）、各动作实际状态与证据、受保护 `paused` 项（明确保持原样未修改）、`answersOrigin === "preset"` 时的「回答来自预置文件」提示、批量安装命令/重试次数/`rollbackClaim=false`/残留文件、四槽接线/出处（全已有省略出处行）/基线结果（准确区分 `pytest` 退出 5「正常收集且无用例」与 Vitest 零测 `not-ready`；出现 `install-failed` 输出阻断告警）、收尾核验全部条目的命令/期望与实际退出码及 `ran: false` 项（绝不省略）、Hook 静态 vs 运行时激活状态与新克隆启用命令，以及会话内三态恢复/残留列表（若传 `--rollback`/`--restore`）。
+- **AI 外部补充解释边界（禁止改写机器事实，禁止把 `ran: false` 说成通过）**：AI 在工具报告之外仅负责补充以下上下文说明与建议：
+  1. 人工核验项说明（如第 1 步 `aiChecksRequired` 对 `issue-tracker.md` 实质性正文的判断结论、既有命令聚合覆盖 `aiItems` 与工作目录适配说明、第 2 步 §9 会话内技能实际可调用情况）；
+  2. 文档归属与迁移补充事实（`preserve-existing` / 物理迁移重写详情、[references/document-routing.md](references/document-routing.md) §2.3 八大逻辑区域逐区覆盖摘要、§2.4 本地相对引用检查结果及未获授权的待裁线索）；
+  3. 留存与 `RELEASE.md` 边界提醒（`raw_qa` 会话绑定 `unbound` / `private-repo` 风险说明，明确声明 `RELEASE.md` 块外打包段与未实操发版命令为「未验证」、不把选定方案或 `CHANGELOG.md` / `check_report_layers.mjs` 骨架存在描述为已发版或已核验，具体判定以 lazypack-discipline 仓 `docs/agents/changelog-tool.md`、`docs/agents/report-layers.md` 为准）。
 
 ---
 
@@ -490,4 +324,4 @@ description: >-
 - [templates/changelog.mjs](templates/changelog.mjs)：CHANGELOG 播种（`init`）、结构校验（`check`）与发版编译（`release`）工具；判定口径唯一正文为 lazypack-discipline 仓 `docs/agents/changelog-tool.md`。
 - [templates/check_report_layers.mjs](templates/check_report_layers.mjs)：交付报告「用户体验与证据分层」段落播种（`init`）与结构校验（`check`）工具；判定口径唯一正文为 lazypack-discipline 仓 `docs/agents/report-layers.md`。
 - [scripts/doc_helper.mjs](scripts/doc_helper.mjs)：文档扫描、计划生成、迁移执行与物证校验辅助工具。
-- [scripts/setup_helper.mjs](scripts/setup_helper.mjs) 与 [references/setup-pipeline.md](references/setup-pipeline.md)：setup 管线入口（`scan`、`readback`、`plan`、`render`、`execute`、`verify`）及其事实、回答、计划与验证结果文件的格式；当前已迁入第 2 步第 4、7 项，第 5 步第 5、7、8 项与末尾的最终产物检查，第 5 步第 6 项登记册仍按本文执行。
+- [scripts/setup_helper.mjs](scripts/setup_helper.mjs)（协作模块：[setup_probe.mjs](scripts/setup_probe.mjs)、[setup_register.mjs](scripts/setup_register.mjs)、[setup_restore_report.mjs](scripts/setup_restore_report.mjs)）与 [references/setup-pipeline.md](references/setup-pipeline.md)：setup 确定性管线全量入口（`preflight`、`scan`、`readback`、`normalize-answers`、`plan`、`render`、`execute`、`verify`、`restore`、`report`）及其契约；现已覆盖第 1–6 步全部可判定动作，AI 仅保留语义理解、交互补问与外部解释职责。

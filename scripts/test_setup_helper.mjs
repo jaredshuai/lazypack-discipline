@@ -3726,3 +3726,209 @@ test('POSIX 下 node_modules/.bin 与 .venv/bin 工具缺少可执行位时仍�
   const pyOkPlan = planNamed(pyWs, scan(pyWs, { withJudgments: false }).file, 'py-exec.json');
   assert.equal(pyOkPlan.plan.actions.some((a) => a.action === 'dep-install'), false);
 });
+
+test('端到端综合冒烟：preflight → scan --items all → normalize-answers → plan → execute --rollback-out → verify → report → restore', (t) => {
+  const ws = makeBareWorkspace(t);
+  fs.mkdirSync(path.join(ws.repo, 'docs', 'agents'), { recursive: true });
+  fs.mkdirSync(path.join(ws.repo, 'src'), { recursive: true });
+  fs.writeFileSync(
+    path.join(ws.repo, 'docs', 'agents', 'issue-tracker.md'),
+    '# Issue Tracker\n\n所有缺陷与需求跟踪单均使用 GitHub Issues 登记，并在提交中关联编号。\n',
+    'utf8'
+  );
+  const agentsOriginal = '# AGENTS\n\n## Agent skills\n\n参考 `docs/agents/issue-tracker.md`。\n';
+  fs.writeFileSync(path.join(ws.repo, 'AGENTS.md'), agentsOriginal, 'utf8');
+  fs.writeFileSync(
+    path.join(ws.repo, 'package.json'),
+    `${JSON.stringify({ name: 'smoke-e2e', version: '0.1.0', packageManager: 'pnpm@12.3.4' }, null, 2)}\n`,
+    'utf8'
+  );
+  fs.writeFileSync(path.join(ws.repo, 'tsconfig.json'), '{}\n', 'utf8');
+  fs.writeFileSync(path.join(ws.repo, 'src', 'index.ts'), 'export const smoke = true;\n', 'utf8');
+
+  const preflightFile = path.join(ws.out, 'preflight.json');
+  helper(ws, ['preflight', '--cwd', ws.repo, '--out', preflightFile], { expect: EXIT.OK });
+  const preflightRes = readJson(preflightFile);
+  assert.equal(preflightRes.schema, 'lazypack-preflight/1');
+  assert.equal(preflightRes.ok, true);
+
+  const factsFile = path.join(ws.out, 'facts.json');
+  const readbackFile = path.join(ws.out, 'readback.json');
+  helper(ws, ['scan', '--cwd', ws.repo, '--items', 'all', '--out', factsFile], { expect: EXIT.OK });
+  helper(ws, ['readback', '--cwd', ws.repo, '--out', readbackFile], { expect: EXIT.OK });
+  const factsRes = readJson(factsFile);
+  assert.deepEqual(factsRes.covers, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  assert.ok(factsRes.facts.length > 0, 'scan --items all 必须产出非空机器事实');
+  assert.ok(factsRes.facts.every((f) => f.source === 'machine'));
+
+  const rawAnswersFile = path.join(ws.out, 'raw-answers.json');
+  fs.writeFileSync(
+    rawAnswersFile,
+    `${JSON.stringify(
+      {
+        origin: 'interactive',
+        step3_answers: {
+          '3.A.retention': { selected: ['ideas'] },
+          '3.B.preset': {
+            id: 'ts-biome-vitest',
+            newProject: false,
+            installPolicy: 'run',
+            testBaseline: 'run',
+            slots: ALL_ACCEPT
+          },
+          '3.C.ui_recipe': { answer: 'ui-recipe-declined' },
+          '3.D.execution_playbooks': { answer: 'playbooks-recipe-declined' },
+          setup: {
+            residentEntry: 'AGENTS.md',
+            artifacts: {
+              enabled: true,
+              section3Entries: [
+                {
+                  kind: 'local-file',
+                  key: 'src/index.ts',
+                  zone: '现状与使用说明',
+                  status: 'current',
+                  maintainerTrigger: '入口源码变更时更新',
+                  description: '端到端冒烟测试入口模块'
+                }
+              ]
+            }
+          }
+        }
+      },
+      null,
+      2
+    )}\n`,
+    'utf8'
+  );
+
+  const answersFile = path.join(ws.out, 'answers.json');
+  helper(
+    ws,
+    [
+      'normalize-answers',
+      '--cwd', ws.repo,
+      '--answers', rawAnswersFile,
+      '--facts', factsFile,
+      '--readback', readbackFile,
+      '--out', answersFile
+    ],
+    { expect: EXIT.OK }
+  );
+  const normAnswers = readJson(answersFile);
+  assert.equal(normAnswers.schema, 'lazypack-answers/1');
+  assert.equal(normAnswers.origin, 'interactive');
+  assert.equal(normAnswers.presetSourceNotice, undefined);
+
+  const planFile = path.join(ws.out, 'plan.json');
+  helper(
+    ws,
+    ['plan', '--cwd', ws.repo, '--facts', factsFile, '--readback', readbackFile, '--answers', answersFile, '--out', planFile],
+    { expect: EXIT.OK }
+  );
+  const planObj = readJson(planFile);
+  assert.ok(planObj.covers.includes('artifacts-register'));
+
+  const renderRes = helper(ws, ['render', '--plan', planFile], { expect: EXIT.OK });
+  assert.ok(renderRes.stdout.includes(planObj.planFp));
+
+  const stubs = makeOfflineStubs(path.join(ws.out, 'stubs'));
+  const execFile = path.join(ws.out, 'execution.json');
+  const rollbackFile = path.join(ws.out, 'rollback.json');
+  const execRes = helper(
+    ws,
+    [
+      'execute',
+      '--cwd', ws.repo,
+      '--plan', planFile,
+      '--approved-fp', planObj.planFp,
+      '--execution-out', execFile,
+      '--rollback-out', rollbackFile
+    ],
+    { expect: EXIT.OK, env: stubs.env }
+  );
+  const execSummary = JSON.parse(execRes.stdout.trim().split('\n').pop());
+  assert.equal(execSummary.status, 'applied');
+
+  const resultFile = path.join(ws.out, 'result.json');
+  helper(
+    ws,
+    [
+      'verify',
+      '--cwd', ws.repo,
+      '--plan', planFile,
+      '--baseline', execSummary.baselinePath,
+      '--execution', execFile,
+      '--out', resultFile
+    ],
+    { expect: EXIT.OK }
+  );
+  const verifyRes = readJson(resultFile);
+  assert.equal(verifyRes.outcome, 'partial');
+  assert.equal(verifyRes.answersOrigin, 'interactive');
+  assert.ok(verifyRes.checks.some((c) => c.id === 'artifacts-register' && c.status === 'passed'));
+  assert.ok(fs.readFileSync(path.join(ws.repo, 'AGENTS.md'), 'utf8').includes('docs/ARTIFACTS.md'));
+
+  const reportMdFile = path.join(ws.out, 'report.md');
+  helper(
+    ws,
+    [
+      'report',
+      '--result', resultFile,
+      '--plan', planFile,
+      '--preflight', preflightFile,
+      '--rollback', rollbackFile,
+      '--out', reportMdFile
+    ],
+    { expect: EXIT.OK }
+  );
+  const reportMd = fs.readFileSync(reportMdFile, 'utf8');
+  assert.ok(!reportMd.includes('回答来自预置文件'), '交互式来源不应出现预置提示');
+  assert.ok(reportMd.includes('artifacts-register'));
+  assert.ok(reportMd.includes('rollbackClaim=false'));
+
+  const smokeCreatedPaths = [
+    'docs/ARTIFACTS.md',
+    'CODING_STANDARDS.md',
+    'RELEASE.md',
+    'docs/agents/roles.md',
+    '.githooks/pre-commit'
+  ];
+  for (const relPath of smokeCreatedPaths) {
+    assert.ok(fs.existsSync(path.join(ws.repo, relPath)), `restore 前应存在本轮新建产物 ${relPath}`);
+  }
+
+  const restoreFile = path.join(ws.out, 'restore.json');
+  helper(ws, ['restore', '--cwd', ws.repo, '--rollback', rollbackFile, '--out', restoreFile], { expect: EXIT.OK });
+  const restoreRes = readJson(restoreFile);
+  assert.equal(restoreRes.schema, 'lazypack-restore/1');
+  assert.equal(restoreRes.completeRollbackClaim, false);
+  assert.equal(restoreRes.gitHooksPath.status, 'restored');
+  assert.deepEqual(restoreRes.gitHooksPath.restoredTo, []);
+  const hooksCheck = spawnSync('git', ['-C', ws.repo, 'config', '--local', '--get-all', 'core.hooksPath'], { encoding: 'utf8', windowsHide: true });
+  assert.equal(hooksCheck.status, 1);
+  assert.equal(fs.readFileSync(path.join(ws.repo, 'AGENTS.md'), 'utf8'), agentsOriginal);
+  for (const relPath of smokeCreatedPaths) {
+    assert.equal(fs.existsSync(path.join(ws.repo, relPath)), false, `restore 后应删除本轮新建产物 ${relPath}`);
+  }
+
+  const reportJsonFile = path.join(ws.out, 'report-final.json');
+  helper(
+    ws,
+    [
+      'report',
+      '--result', resultFile,
+      '--plan', planFile,
+      '--preflight', preflightFile,
+      '--rollback', rollbackFile,
+      '--restore', restoreFile,
+      '--format', 'json',
+      '--out', reportJsonFile
+    ],
+    { expect: EXIT.OK }
+  );
+  const reportJson = readJson(reportJsonFile);
+  assert.equal(reportJson.schema, 'lazypack-report/1');
+  assert.equal(reportJson.restore.outcome, restoreRes.outcome);
+  assert.equal(reportJson.restore.completeRollbackClaim, false);
+});
