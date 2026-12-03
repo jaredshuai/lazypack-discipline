@@ -92,16 +92,16 @@ function makePipelineWorkspace(t, { withRecipe = true } = {}) {
   fs.mkdirSync(artifacts);
   run('git', ['init', '--quiet', repo], { cwd: root, expect: [0] });
 
-  const fixtureAnswers = JSON.parse(fs.readFileSync(path.join(TS_FIXTURE, 'answers.json'), 'utf8'));
+  const unit = JSON.parse(fs.readFileSync(path.join(skill, 'presets', 'ts-biome-vitest.unit.json'), 'utf8'));
   const card = fs.readFileSync(path.join(skill, 'presets', 'ts-biome-vitest.md'), 'utf8');
   const version = /^version: (\S+)\s*$/m.exec(card)?.[1];
   const slots = Object.fromEntries(
-    ['format', 'lint', 'type', 'test'].map((slot) => [
+    unit.provides.map((slot, index) => [
       slot,
       {
-        state: fixtureAnswers.assumed.slot_results[slot].state,
-        command: fixtureAnswers.assumed.slot_results[slot].command,
-        provenance: `${fixtureAnswers.assumed.slot_results[slot].state}:preset:recommended`
+        state: 'wired',
+        command: unit.verify[index].command,
+        provenance: 'wired:preset:recommended'
       }
     ])
   );

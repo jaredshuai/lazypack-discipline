@@ -188,7 +188,7 @@ description: >-
 
 当用户选择"现在配置"或已探测到语言清单时，根据固定层 §6.2 推荐默认工具：
     * Python 项目（满足优先级 3 条件）：推荐 `uv` + `ruff` + `ty` + `pytest` 配方（按项补缺提问：用户可按门禁槽位独立选择采纳或拒绝）；
-    * TS/JS 项目（满足优先级 3 或优先级 6 新仓 TS 分支）：推荐 `ts-biome-vitest` 配方（包含 Biome、tsc 与 Vitest；按项补缺提问：用户可按 format, lint, type, test 槽位独立选择采纳或拒绝；CLI 产物询问是否需要 bin/parseArgs，询问是否启用 MCP 服务；配置所有权遵循 `tool-or-user` 原则，setup 实行零工具私有配置写入；单包 `pnpm-workspace.yaml` 仅用于自安装保护，不等同授权 monorepo）；
+    * TS/JS 项目（满足优先级 3 或优先级 6 新仓 TS 分支）：推荐 `ts-biome-vitest` 配方（包含 Biome、tsc 与 Vitest；按项补缺提问：用户可按 format, lint, type, test 槽位独立选择采纳或拒绝；CLI 产物询问是否需要 bin/parseArgs，询问是否启用 MCP 服务，这两项由人工按 [presets/ts-biome-vitest.md](presets/ts-biome-vitest.md) §5.3–§5.4 手工装配，暂不由 `setup_helper.mjs` 自动生成清单；配置所有权遵循 `tool-or-user` 原则，setup 实行零工具私有配置写入；单包 `pnpm-workspace.yaml` 仅用于自安装保护，不等同授权 monorepo；存在父级 workspace 或既有 `packages:` 时触发保护暂停，退出自动装包与 `package.json` 修改）；
     * **Recipe 4: 变异测试配方**（多语言优先级 0，可与基础配方并存的补充质检层）：
       - **适用条件探测**（遵循 [recipes/mutation-testing.md](recipes/mutation-testing.md) §2）：
         · TypeScript 路径：探测到 `package.json` 且依赖中包含测试框架（vitest / jest / mocha / karma）；
@@ -203,7 +203,7 @@ description: >-
       - **未探测到测试框架处理**：若 TypeScript 项目未探测到支持的测试框架，给出信息性警告并跳过 Stryker 安装，但**仍分发工具脚本**（框架无关，可用于手动配置）；
       - **退出处理**：用户可选择退出变异测试配方；退出后不自动删除工具脚本与触发面文件（保护用户修改），再次 setup 时将其作为未接线的环境既有工具展示，需用户显式选择是否重新启用；
       - **边界声明**：变异测试**不进入 pre-commit Hook**（属于夜跑质检层，不是秒级提交前门禁）；零工具私有配置写入（不创建 `stryker.conf.js` / `setup.cfg [mutmut]`）。
-  - **未命中配方适用条件时的处理**：若缺少 `pyproject.toml` 或不满足配方条件，明确告知退出 Python 门禁配方，通用纪律装配继续，不向用户发起无意义的配方提问；
+  - **未命中配方适用条件时的处理**：若缺少 `pyproject.toml`（`python-uv-ruff` 不支持自动新建 `pyproject.toml`）或不满足配方条件，明确告知退出 Python 门禁配方并记为暂停项，通用纪律装配继续，不向用户发起无意义的配方提问；
   - **重跑与退出后的澄清边界**：
     * 若重跑探测成功恢复了有效出处与接线事实，且仓库状态未变：**默认零提问 (0 questions)**，不向用户重复报价或再次询问是否采纳已决定项；
     * 若仓库此前已退出配方且环境中有残留工具：再次 setup 时**严禁自动接线回配方**；将其作为未接线的环境既有工具向用户展示，明确询问用户是否重新启用配方接线或保持现状，必须有用户的显式选择；
@@ -302,9 +302,9 @@ description: >-
 4. **新仓初始化配置（仅当为新仓初始化分支或清单字段缺失时展示）**：列出经整体确认的最小清单文件与补缺字段，包含新仓 `package.json`、scripts 动态路径、`packageManager` 声明、双 tsconfig 即 `tsconfig.json` 与 `tsconfig.build.json`、以及单包自安装保护 `pnpm-workspace.yaml`。
 5. **副作用确认与安装分支 (F01, F06)**：
    - **依赖安装计划、自安装保护与统一失败归因**：
-     * 列出已批准的单次批量安装命令（Python: `uv add --dev ruff ty pytest`，已按工具去重；TS/JS: 从配方卡单一候选基线生成精确批准命令 `pnpm add -D @biomejs/biome@2.5.12 typescript@6.0.3 vitest@5.0.0 vite@8.2.2 @types/node@^24.0.0`，已按工具去重，安装结果记录精确 resolved 版本；坚决不以无版本裸命令示例覆盖候选选择，部分采纳仅安装确认缺失项；新仓 `package.json` 的 `packageManager` 必须显式声明为 `pnpm@12.3.4`）及预计变更的文件（manifest / lockfile）；
-     * 列出 TS 单包自安装保护文件 `pnpm-workspace.yaml`（包含 `verifyDepsBeforeRun: error`）计划，定义既有文件/父级 workspace/冲突/重跑保护（声明单包配置仅为锁定自安装门禁，绝不等同授权 monorepo）；
-     * 动态生成路径参数（探测实际存在的 `src`, `test`, `tests` 目录，坚决不把 `tests` 写成 `test`）；
+     * 列出已批准的单次批量安装命令（Python: `uv add --dev ruff ty pytest`，已按工具去重；TS/JS: 从配方卡单一候选基线生成精确批准命令 `pnpm add -D @biomejs/biome@2.5.12 typescript@6.0.3 vitest@5.0.0 vite@8.2.2 @types/node@^24.0.0`，已按工具去重且自动跳过清单中已声明的包，安装结果记录精确 resolved 版本；坚决不以无版本裸命令示例覆盖候选选择，部分采纳仅安装确认缺失项；新仓 `package.json` 的 `packageManager` 必须显式声明为 `pnpm@12.3.4`）及预计变更的文件（manifest / lockfile）；
+     * 列出 TS 单包自安装保护文件 `pnpm-workspace.yaml`（包含 `verifyDepsBeforeRun: error`）计划，定义既有文件/父级 workspace/冲突/重跑保护（声明单包配置仅为锁定自安装门禁，绝不等同授权 monorepo；遇到父级 workspace 或既有 `packages:` 暂停时不改写 `package.json` 也不执行孤立安装）；
+     * 动态生成路径参数（探测实际存在的 `src`, `test`, `tests`, `lib` 目录，坚决不把 `tests` 写成 `test`；空 TS 新仓仅创建 `src` 并传 `src`）；
      * 明确区分静态接线状态 (`wired`) 与运行时实跑结果，明确 `not-ready`（如零测试收集）只能是补充摘要，绝对不能作为 Hook 门禁状态；
      * 明确统一失败归因（非文件系统原子性）：
        - 若安装命令返回退出码 0 且可调用核验成功 -> 门禁状态确定为 `wired`；
@@ -340,7 +340,7 @@ description: >-
 
 用户整体确认后，按以下严格顺序安全写盘（写入规则遵循 [references/managed-blocks.md](references/managed-blocks.md)）：
 
-**确定性托管块入口（第 5 步第 5、7 项）**：角色、常驻入口、编码标准、发布纪律与 Hook 的托管块 spec、固定指针、`gen` / `input` / `fp`、出处行、命令转义、依赖状态和缺省种子动作，统一由 `node scripts/setup_helper.mjs plan` 生成；整体确认时运行 `render --plan`，确认后以 `execute --approved-fp <planFp>` 执行。AI 不手写这些机械字段，也不得改用文本 Edit 或临时指纹算法。入口的字段、漂移阻断和幂等契约以 [references/setup-pipeline.md](references/setup-pipeline.md) 为准；`docs/ARTIFACTS.md` Section 3 仍按第 6 项专用契约处理。
+**确定性写入与执行管线入口（第 5 步第 1–5、7、8 项及末尾核验）**：最小新仓清单初始化与按字段补缺（5.1）、按配方去重后的单次批量依赖安装（5.2）、逐项可调用核验（5.3）、只读基线检查（5.4）、角色/常驻入口/编码标准/发布纪律/Hook 的托管块与固定指针渲染（5.5、5.7）及生效动作（5.8），统一由 `node scripts/setup_helper.mjs` 的 `plan → render → execute → verify` 确定性管线驱动：声明式 `answers.setup.preset` 产出条件计划分支，确认后一次调用 `execute --approved-fp <planFp> [--baseline <baseline.json>] [--execution-out <execution.json>]` 按序完成安装、核验、基线与托管块条件物化写入；AI 不手写 `gen`/`input`/`fp`/转义，也不得改用文本 Edit 或临时指纹算法。字段、失败归因与幂等契约以 [references/setup-pipeline.md](references/setup-pipeline.md) 为准；`docs/ARTIFACTS.md` Section 3 仍按第 6 项专用契约处理。
 
 0. **先执行受控迁移与文档登记单批次顺序执行与补偿保护 (Deterministic Execution with Single Atomic Write & Rollback Defense)**：
    - 先完成下文第 6 项的前置保护及零写入门禁裁决；若登记册受保护或对应项仍待答/拒绝，本步及后续相关写入均暂停。以下第 6 项的保护规则在执行迁移前即适用。
@@ -357,8 +357,8 @@ description: >-
    - 本步必须早于清单写入、依赖安装及角色文件更新。若返回任何阻断状态，停止后续 setup 写入，展示差异并重新生成/确认计划；不得把实际磁盘变化重算为原审批基线。
    - 第 4 步同时展示本批次迁移的预期结果与其后 setup 的最终草案；实际执行结果在完成报告中展示。迁移成功后，后续步骤只对本批次实际改变的文件使用计划里已批准的预期输出哈希作写前基线；必须先核对磁盘与该哈希一致。其他文件仍用第 4 步原基线，不从任意实时磁盘内容刷新基线。
 1. **应用已确认的最小新仓配置与清单补缺 (Pre-install Manifest & Config Provisioning)**：
-   - 若为新仓初始化分支（如新仓 TS）或已有工程清单字段缺失，优先写入整体确认清单内的最小新仓文件或补缺字段（新仓 `package.json`、scripts 动态路径、`packageManager` 声明、双 tsconfig 即 `tsconfig.json` 与 `tsconfig.build.json`、以及单包自安装保护 `pnpm-workspace.yaml`；Python 对应 `pyproject.toml` 既有约定）；
-   - **严格受控边界**：仅写入确认清单内明示的文件与字段；既有文件与配置遵循按项补缺与冲突保护，若遇冲突暂停（`PAUSE`）由人工裁决；父级 workspace 绝不覆盖篡改；空仓无测试时不捏造 dummy 测试用例获取绿灯；
+   - 若为新仓初始化分支（如无源码目录的新仓 TS 在 Phase 0 先建 `src/`，再写最小文件）或已有工程清单字段缺失，优先写入整体确认清单内的最小新仓文件或补缺字段（新仓 `package.json`、scripts 动态路径、`packageManager` 声明、双 tsconfig 即 `tsconfig.json` 与 `tsconfig.build.json`、以及单包自安装保护 `pnpm-workspace.yaml`；Python 仅原位保留既有 `pyproject.toml`，不自动新建）；
+   - **严格受控边界**：仅写入确认清单内明示的文件与字段（含 `package.json` 无损字段补缺与 `expectedNonDepFp`/`expectedProjectHeaderFp` 非依赖摘要保护）；既有文件与配置遵循按项补缺与冲突保护，若遇冲突、隐式无声明 `npm` 脚本或 `[tool.poetry]`/`[tool.pdm]` 暂停/阻断由人工裁决；父级 workspace 绝不覆盖篡改；空仓无测试时不捏造 dummy 测试用例获取绿灯；
    - 此步骤确保后续依赖安装、scripts 脚本及静态类型检查在可调用核验与基线阶段拥有完备合法的配置环境。
 2. **执行已批准的批量依赖安装 (Approved Batch Installation, F01)**：
    - 若用户确认了推荐工具，在目标项目执行已批准的单次批量安装命令（引用已采纳配方单一事实源：Python 为 `uv add --dev ...`；TS 为 `pnpm add -D ...`；部分采纳仅安装确认批准项）；
@@ -384,7 +384,7 @@ description: >-
      * **既有 Hook 首行缺陷探测与修复**：探测阶段检查受管原生 `.githooks/pre-commit` 的首行及 BOM/CRLF；缺少解释器、CRLF 或首行损坏必须单独列为待确认修复，即使 `fp` 未变也不得按 NO-OP 跳过。**写前检查** `.githooks` 父目录及文件不为符号链接/Junction，真实路径须位于目标 Git 根内，否则暂停、不得写盘或触发 Hook。已有合法解释器（如 `#!/bin/bash`、`#!/usr/bin/env bash`）必须原样保留，仅需 CRLF→LF 时不得换解释器，且文件任何位置的 CR 行尾都要一并转为 LF（静态检查器对 `existing` 模式同样拒绝 shebang 之后的 CR 字节）；BOM 必须经用户确认后安全移除，不得移至 shebang 后。无法安全修复则 `PAUSE`，块外修复不得修改受管块内 `fp`；
      * 若处于全拒绝分支且无任何已有门禁：**零创建 Hook 文件，绝对不执行 `git config core.hooksPath`**；
      * 若处于未变重跑（NO-OP）：**完全不写盘**（首行缺陷修复场景除外，见上条）；
-     * 第 5.1–5.4 步的清单补缺、安装与核验尚未迁入管线；若第 5.1 步修改了 `package.json` 或第 5.2–5.3 步得出 `install-failed`，须按实测结果重新运行 `scan`、`plan`、`render` 并经用户确认新 `planFp` 后再 `execute`；执行器绑定目标仓、`planFp`、包内源、既有命令与目标基线，不以语义等价替代逐字命令。
+     * 第 5.1–5.4 步的清单补缺、批量安装、可调用核验与只读基线现已由 `setup_helper.mjs` 的条件计划（`conditional`）一并编排：第 4 步 `render --plan` 同时展示声明式动作、候选包列表、失败归因约定与条件分支；整体确认一次 `planFp` 后，由 `execute` 在内存按实测结果将 `wired:preset:recommended` 或 `install-failed:preset:install-error` 物化写入 Hook（既有 `existing` 槽绝不降级），并在末尾携带 `--execution` 交 `verify` 校验终态与执行记录，无需再手工拼接 spec；
      * 确认后由 `setup_helper.mjs` 按解析槽位合并既有命令与配方补槽（不覆盖既有命令），将 `wired` / `missing` / `install-failed` / `n/a` 原样写入 Hook 令提交时 fail-closed，`execute` 仅在写前阻断未批准、被篡改、越界或漂移的计划；混合与无配方既有 Hook 均保留既有命令。
    - `CODING_STANDARDS.md`（若未暂停）；
    - `RELEASE.md`（若未暂停）：
@@ -432,7 +432,7 @@ description: >-
    - 依赖文件仅在 $S_{\text{curr}} == S_{\text{agent}}$ 时直接写回 $S_{\text{pre}}$ 原始字节文件；
    - `core.hooksPath` 仅在当前值等于代理写入值时执行防覆盖恢复。
 
-**最终产物检查（已迁入管线）**：最后一次正文或元数据修改后，运行 `node <lazypack-setup目录>/scripts/setup_helper.mjs verify --cwd <目标仓根> --plan <plan.json> --baseline <本轮原始基线JSON> --out <result.json>`。`plan.json` 与基线必须是 `execute` 用过的那两份（工具核对基线的原始快照与计划的写前目标一致，不接受事后另取的快照），结果文件放目标仓外且不得覆盖计划或基线。若 `execute` 未收到外部 `--baseline`，其成功结果会返回并保留内部生成的 `baselinePath`，后续 `verify` 必须使用该路径。两阶段安装必须分别保留并核验 `layer0` 与 `resident` 的**两份 plan/baseline**，完成报告合并两份结果；只验其中一份不算完成。任一结果退出码非零（`outcome: blocked`）则本轮未完成，按对应结果文件的 `checks[].failures` 与 `actions[]` 列明原因并暂停；不得只修好 Hook 指纹就宣称所有产物有效。结果文件（`lazypack-result/1`）里的 `outcome`、`checks`、`actions`、`slots` 是第 6 步完成报告的数据来源：`ran: false` 的项如实写「未运行」及原因，不得写成通过；`partial` 表示存在适用的运行时核验但未验证，不适用的 Hook 运行时检查不妨碍纪律产物得到 `done` 或 unchanged 重跑得到 `noop`。该检查确认受管 header、变量展开、正文指纹、原始块外字节及本轮预期写入状态；除带 `--hook-run authorized` 且通过前置安全复核外不执行项目命令。NO-OP 需通过同一检查，不能只比较 input/fp。字段定义见 [references/setup-pipeline.md §8](references/setup-pipeline.md#8-验证结果文件lazypack-result1)。
+**最终产物检查（已迁入管线）**：最后一次正文或元数据修改后，运行 `node <lazypack-setup目录>/scripts/setup_helper.mjs verify --cwd <目标仓根> --plan <plan.json> --baseline <本轮原始基线JSON> [--execution <execution.json>] --out <result.json>`。`plan.json`、基线与执行记录必须是 `execute` 用过或产出的那几份（工具核对基线原始快照、执行记录 `resolvedSlots`/执行结果/退化状态一致性以及清单非依赖摘要 `expectedNonDepFp`/`expectedProjectHeaderFp`，不接受事后另取快照或篡改结果），结果文件放目标仓外（且不能是目录等非普通文件）并不得覆盖计划、基线（含内部保留基线）或执行记录（含内部保留执行记录）。若 `execute` 未收到外部 `--baseline` 或 `--execution-out`，其成功结果会返回并保留内部生成的 `baselinePath` 与 `executionPath`，后续 `verify` 必须使用（带 `--hook-run authorized` 时若缺失或未通过前置安装/可调用核验均以 `blocking: true` 记 `RUNTIME_PREREQUISITE_FAILED` 并阻断实跑）。两阶段安装必须分别保留并核验 `layer0` 与 `resident` 的**两份 plan/baseline**，完成报告合并两份结果；只验其中一份不算完成。任一结果退出码非零（`outcome: blocked`）则本轮未完成，按对应结果文件的 `checks[].failures` 与 `actions[]` 列明原因并暂停；不得只修好 Hook 指纹就宣称所有产物有效。结果文件（`lazypack-result/1`）里的 `outcome`、`checks`、`actions`、`slots`（含 `baseline`）与 `provision` 是第 6 步完成报告的数据来源：`ran: false` 的项如实写「未运行」及原因，不得写成通过；`partial` 表示存在适用的运行时核验但未验证，不适用的 Hook 运行时检查不妨碍纪律产物得到 `done` 或 unchanged 重跑得到 `noop`。该检查确认受管 header、变量展开、正文指纹、原始块外字节、Step 5.1–5.4 执行记录及本轮预期写入状态；除带 `--hook-run authorized` 且通过前置安全复核外不执行项目命令。NO-OP 需通过同一检查，不能只比较 input/fp。字段定义见 [references/setup-pipeline.md §8](references/setup-pipeline.md#8-验证结果文件lazypack-result1)。
 
 ---
 

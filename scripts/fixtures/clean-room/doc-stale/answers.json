@@ -32,32 +32,8 @@
     }
   },
   "assumed": {
-    "_note": "这一段不是第 3 步的回答。它替代真实装配中由探测、安装和 AI 撰写得到的结果；测试没有执行这些环节，直接采用这里的值。",
+    "_note": "这一段不是第 3 步的回答，也不再包含已退场的 slot_results / resident_pointers 占位：第 5 步第 1–4 项（manifest、依赖安装、可调用核验与基线校验）及四行固定指针均已迁入 setup_helper.mjs 管线真实产出；这里仅保留常驻入口文件名与仓库可见性（供第 3.A 步构造留存可见性策略）。",
     "resident_entry": "AGENTS.md",
-    "repo_visibility": "public-repo",
-    "slot_results": {
-      "_note": "假定第 5 步的依赖安装、可调用核验和基线校验全部成功。测试不安装任何依赖。命令取自配方卡的门禁命令表。",
-      "format": {
-        "state": "wired",
-        "command": "pnpm run format"
-      },
-      "lint": {
-        "state": "wired",
-        "command": "pnpm run lint"
-      },
-      "test": {
-        "state": "wired",
-        "command": "pnpm run test"
-      },
-      "type": {
-        "state": "wired",
-        "command": "pnpm run type"
-      }
-    },
-    "resident_pointers": {
-      "_note": "包内只规定了角色指针行的文字（SKILL.md 第 4 步）。编码标准和发版两行没有规定文字，真实装配中由 AI 撰写；这里是测试用的替身文字。登记册没有确定性入口，测试不写它，所以登记册指针行整行省略。",
-      "standards": "- **编码标准**：查阅 [CODING_STANDARDS.md](CODING_STANDARDS.md)。",
-      "release": "- **发版纪律**：查阅 [RELEASE.md](RELEASE.md)。"
-    }
+    "repo_visibility": "public-repo"
   }
 }

@@ -1,21 +1,19 @@
 /**
  * scripts/test_clean_room_install.mjs
  *
- * 净室安装测试（#109）。只把 skills/lazypack-setup/ 拷到系统临时目录，
+ * 净室安装测试（#109，#113 迁移第 5 项）。只把 skills/lazypack-setup/ 拷到系统临时目录，
  * 再把夹具仓库拷到旁边，用拷出的那份 skill 里现有的确定性入口完成装配，
  * 然后断言产物。全程不调用本仓库里 skill 目录以外的任何脚本。
  *
  * 装配由夹具旁的预置回答文件 answers.json 驱动：
  *   - step3_answers 对应 SKILL.md 第 3 步会向用户提的问题；
- *   - assumed 替代真实装配中由探测、安装和 AI 撰写得到的结果。
+ *   - assumed 仅保留常驻入口文件名与仓库可见性（供构造第 3.A 步策略）；
+ *     原 assumed.slot_results 已退场，第 5 步第 1–4 项（manifest、依赖安装、可调用核验与基线校验）
+ *     现由 setup_helper.mjs 的 plan → render → execute → verify 管线搭配跨平台离线桩命令驱动。
  *
- * skill 里没有确定性入口的环节，由本文件「胶水」一节的函数代做。
- * 哪些环节是胶水、哪些完全没有覆盖，逐条列在
+ * 哪些环节走包内确定性入口、哪些由测试胶水或离线桩代做、哪些未覆盖，逐条列在
  * docs/agents/clean-room-install.md。本测试同时核对那张表：每一行的步骤
  * 编号都出自 SKILL.md，SKILL.md 的每个步骤编号也都在表里。
- *
- * 第 5 步第 8 项（core.hooksPath 先读后写、POSIX 可执行位）由 setup_helper.mjs 的计划动作执行；
- * 末尾的最终产物检查调用 setup_helper.mjs verify，断言它写出的验证结果文件。
  *
  * 用法: node scripts/test_clean_room_install.mjs
  * 由 scripts/run_tests.mjs 汇总运行；.github/workflows/tests.yml 在
@@ -107,8 +105,8 @@ function makeWorkspace(t, fixtureName) {
 }
 
 /** 运行一个子进程，返回退出码与输出。expect 给出时，退出码不在其中即抛错并带上输出。 */
-function run(command, args, { cwd, expect } = {}) {
-  const child = spawnSync(command, args, { cwd, encoding: 'utf8', timeout: 60000, windowsHide: true });
+function run(command, args, { cwd, expect, env = undefined } = {}) {
+  const child = spawnSync(command, args, { cwd, env, encoding: 'utf8', timeout: 60000, windowsHide: true });
   if (child.error) {
     throw new Error(`无法运行 ${command} ${args.join(' ')}：${child.error.message}`);
   }
@@ -184,26 +182,10 @@ function buildRetention(workspace) {
   return { dimensions, mode, paths, retentionSrc, visibility };
 }
 
-/** 读取所采纳的配方卡，返回身份、来源摘要和四槽的状态与命令。 */
-function buildPreset(workspace) {
-  const { step3_answers: answers, assumed } = workspace.answers;
-  const chosen = answers['3.B.preset'];
-  const card = readSkillText(workspace, 'presets', `${chosen.id}.md`);
-  const id = /^id: (\S+)\s*$/m.exec(card)?.[1];
-  const version = /^version: (\S+)\s*$/m.exec(card)?.[1];
-  assert.equal(id, chosen.id, '配方卡 frontmatter 的 id 应与回答文件选的配方一致');
-  assert.ok(version, '配方卡 frontmatter 应带 version');
-  const slots = {};
-  for (const slot of SLOTS) {
-    assert.equal(chosen.slots[slot], 'accept', `净室测试只支持四槽全采纳的夹具，${slot} 不是 accept`);
-    const { state, command } = assumed.slot_results[slot];
-    assert.ok(
-      card.includes(`\`${command}\``),
-      `回答文件假定的 ${slot} 命令「${command}」应逐字出现在配方卡 ${chosen.id}.md 里`
-    );
-    slots[slot] = { state, command, provenance: `${state}:preset:recommended` };
-  }
-  return { id, version, presetSrc: digest16(Buffer.from(normalizeText(card), 'utf8')), slots };
+/** 读取配方 *.unit.json 的四槽推荐命令（不假设或手抄，源自包内单一事实源）。 */
+function presetUnitCommands(workspace, presetId) {
+  const unit = JSON.parse(readSkillText(workspace, 'presets', `${presetId}.unit.json`));
+  return Object.fromEntries(unit.provides.map((slot, index) => [slot, unit.verify[index].command]));
 }
 
 /** 严格校验依赖产物的托管状态（references/managed-blocks.md §1.1 & §3.1.2）。 */
@@ -237,20 +219,172 @@ function sampleArtifactState(repo, rel, expectedBlock) {
   return 'managed';
 }
 
+/**
+ * 构造零外网跨平台离线工具桩（pnpm / uv，Linux/macOS POSIX 可执行脚本 + Windows .cmd 包装）。
+ * 记录每次 { bin, argv, cwd }，按配置模拟安装（含部分写入失败）、--version 可调用核验与只读基线结果。
+ */
+function makeToolStubs(stubDir, config = {}) {
+  fs.mkdirSync(stubDir, { recursive: true });
+  const cfgPath = path.join(stubDir, 'config.json');
+  const callsPath = path.join(stubDir, 'calls.jsonl');
+  fs.writeFileSync(cfgPath, `${JSON.stringify(config, null, 2)}\n`, 'utf8');
+  fs.writeFileSync(callsPath, '', 'utf8');
+
+  const runnerPath = path.join(stubDir, 'stub-runner.mjs');
+  const runnerCode = `import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const bin = process.argv[2];
+const argv = process.argv.slice(3);
+const cwd = fs.realpathSync.native(process.cwd());
+const dir = path.dirname(fileURLToPath(import.meta.url));
+const cfg = JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8'));
+fs.appendFileSync(path.join(dir, 'calls.jsonl'), JSON.stringify({ bin, argv, cwd }) + '\\n', 'utf8');
+
+function splitPkgSpec(spec) {
+  const idx = spec.lastIndexOf('@');
+  if (idx <= 0) return [spec, '*'];
+  return [spec.slice(0, idx), spec.slice(idx + 1)];
+}
+
+if (bin === 'pnpm' && argv[0] === 'add') {
+  if (cfg.failInstall) {
+    if (cfg.partialWrite !== false) {
+      fs.writeFileSync(path.join(cwd, 'pnpm-lock.yaml'), 'lockfileVersion: "9.0"\\n# partial\\n', 'utf8');
+    }
+    console.error(cfg.installError || 'ERR_PNPM_OFFLINE: simulated offline registry failure');
+    process.exit(cfg.installExitCode ?? 1);
+  }
+  const pkgPath = path.join(cwd, 'package.json');
+  if (fs.existsSync(pkgPath)) {
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+    pkg.devDependencies = pkg.devDependencies || {};
+    for (const arg of argv.slice(1)) {
+      if (arg.startsWith('-')) continue;
+      const [name, ver] = splitPkgSpec(arg);
+      pkg.devDependencies[name] = ver;
+    }
+    fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\\n', 'utf8');
+  }
+  fs.writeFileSync(path.join(cwd, 'pnpm-lock.yaml'), 'lockfileVersion: "9.0"\\n', 'utf8');
+  fs.mkdirSync(path.join(cwd, 'node_modules'), { recursive: true });
+  fs.writeFileSync(path.join(cwd, 'node_modules', '.pnpm-stub'), 'ok\\n', 'utf8');
+  process.exit(0);
+}
+
+if (bin === 'uv' && argv[0] === 'add') {
+  if (cfg.failInstall) {
+    if (cfg.partialWrite !== false) {
+      fs.writeFileSync(path.join(cwd, 'uv.lock'), '# partial uv.lock\\n', 'utf8');
+    }
+    console.error(cfg.installError || 'error: simulated offline uv index failure');
+    process.exit(cfg.installExitCode ?? 1);
+  }
+  const pyPath = path.join(cwd, 'pyproject.toml');
+  if (fs.existsSync(pyPath)) {
+    let text = fs.readFileSync(pyPath, 'utf8');
+    const deps = argv.slice(1).filter((a) => !a.startsWith('-'));
+    if (!text.includes('[dependency-groups]')) {
+      text += '\\n[dependency-groups]\\ndev = ' + JSON.stringify(deps) + '\\n';
+      fs.writeFileSync(pyPath, text, 'utf8');
+    }
+  }
+  fs.writeFileSync(path.join(cwd, 'uv.lock'), 'version = 1\\n', 'utf8');
+  fs.mkdirSync(path.join(cwd, '.venv'), { recursive: true });
+  fs.writeFileSync(path.join(cwd, '.venv', '.uv-stub'), 'ok\\n', 'utf8');
+  process.exit(0);
+}
+
+if (bin === 'pnpm' && argv[0] === 'exec' && argv[2] === '--version') {
+  const tool = argv[1];
+  if ((cfg.failCallableTools || []).includes(tool)) {
+    console.error('ERR_TOOL_UNAVAILABLE: ' + tool);
+    process.exit(1);
+  }
+  console.log(tool + ' 0.0.0-stub');
+  process.exit(0);
+}
+
+if (bin === 'uv' && argv[0] === 'run' && argv[1] === '--no-sync' && argv[3] === '--version') {
+  const tool = argv[2];
+  if ((cfg.failCallableTools || []).includes(tool)) {
+    console.error('error: Failed to spawn: ' + tool);
+    process.exit(1);
+  }
+  console.log(tool + ' 0.0.0-stub');
+  process.exit(0);
+}
+
+if (bin === 'pnpm' && argv[0] === 'run') {
+  const slot = argv[1];
+  if (slot === 'test' && cfg.vitestNoTests) {
+    console.log('No test files found, exiting with code 1');
+    process.exit(1);
+  }
+  if ((cfg.failBaselineSlots || []).includes(slot)) {
+    console.error('baseline check failed for ' + slot);
+    process.exit(1);
+  }
+  console.log('pnpm run ' + slot + ': ok');
+  process.exit(0);
+}
+
+if (bin === 'uv' && argv[0] === 'run' && argv[1] === '--no-sync') {
+  const tool = argv[2];
+  if (tool === 'pytest' && cfg.pytestExit5) {
+    console.log('collected 0 items');
+    process.exit(5);
+  }
+  if ((cfg.failBaselineSlots || []).includes(tool)) {
+    console.error('uv baseline failed for ' + tool);
+    process.exit(1);
+  }
+  console.log('uv run --no-sync ' + tool + ': ok');
+  process.exit(0);
+}
+
+console.error('unexpected stub invocation: ' + bin + ' ' + JSON.stringify(argv));
+process.exit(2);
+`;
+  fs.writeFileSync(runnerPath, runnerCode, 'utf8');
+
+  for (const bin of ['pnpm', 'uv']) {
+    const cmdContent = `@echo off\r\n"${process.execPath}" "${runnerPath}" "${bin}" %*\r\n`;
+    fs.writeFileSync(path.join(stubDir, `${bin}.cmd`), cmdContent, 'utf8');
+    const shContent = `#!/bin/sh\nexec "${process.execPath}" "${runnerPath}" "${bin}" "$@"\n`;
+    const shPath = path.join(stubDir, bin);
+    fs.writeFileSync(shPath, shContent, 'utf8');
+    if (!IS_WINDOWS) fs.chmodSync(shPath, 0o755);
+  }
+
+  const env = { ...process.env };
+  const currentPath = env.PATH ?? env.Path ?? '';
+  const nextPath = `${stubDir}${path.delimiter}${currentPath}`;
+  env.PATH = nextPath;
+  if (Object.hasOwn(env, 'Path')) env.Path = nextPath;
+  return { dir: stubDir, callsPath, env };
+}
+
+function readStubCalls(stubDir) {
+  const raw = fs.readFileSync(path.join(stubDir, 'calls.jsonl'), 'utf8').trim();
+  if (!raw) return [];
+  return raw.split(/\r?\n/).map((line) => JSON.parse(line));
+}
+
 // ---------------------------------------------------------------------------
-// 装配：先做第 1 步的包检查，再按 SKILL.md 第 5 步的顺序走一遍；只记录结果，不做断言
+// 装配：先做第 1 步的包检查，再按 SKILL.md 第 5 步由 setup_helper 管线驱动执行
 // ---------------------------------------------------------------------------
 
 /**
  * 对工作区里的目标仓执行一遍装配。pass 用作 artifacts 子目录名，
- * 每一遍都重新取基线（基线文件不允许覆盖）。
- * 返回各步的结果；快照、写入、留存段落渲染或 CHANGELOG 初始化意外失败时抛错。
+ * 每一遍都重新取基线与执行记录（不允许覆盖）。
  * 包检查没通过时在写任何文件之前返回，record.stoppedAt 为 'package-check'。
  */
-function install(workspace, pass, { recipes = undefined } = {}) {
-  const { assumed } = workspace.answers;
+function install(workspace, pass, { recipes = undefined, installPolicy = 'run', testBaseline = 'run', stubConfig = {} } = {}) {
+  const { assumed, step3_answers: step3 } = workspace.answers;
   const residentEntry = assumed.resident_entry;
-  const record = { writes: {}, seeds: {}, activation: {}, stoppedAt: null };
+  const record = { manifest: {}, writes: {}, seeds: {}, activation: {}, provision: null, execution: null, stubCalls: [], stoppedAt: null };
 
   // 第 1 步里唯一的确定性入口：包完整性检查，在 skill 目录里运行。
   // SKILL.md 规定退出码非 0 时立即停止、不写入任何文件，这里照做。
@@ -275,7 +409,15 @@ function install(workspace, pass, { recipes = undefined } = {}) {
     baseline
   ]);
 
-  const preset = buildPreset(workspace);
+  const chosen = step3['3.B.preset'];
+  const preset = {
+    mode: 'declarative',
+    id: chosen.id,
+    newProject: false,
+    installPolicy,
+    testBaseline,
+    slots: chosen.slots
+  };
   const retention = buildRetention(workspace);
   const pipelineAnswers = {
     schema: 'lazypack-answers/1',
@@ -291,24 +433,34 @@ function install(workspace, pass, { recipes = undefined } = {}) {
     rulings: []
   };
   const factsFile = path.join(artifacts, 'facts.json');
+  const readbackFile = path.join(artifacts, 'readback.json');
   runSkillScript(workspace, 'setup_helper.mjs', ['scan', '--cwd', workspace.repo, '--out', factsFile], { cwd: workspace.repo, expect: [0] });
+  runSkillScript(workspace, 'setup_helper.mjs', ['readback', '--cwd', workspace.repo, '--out', readbackFile], { cwd: workspace.repo, expect: [0] });
   const answersFile = writeArtifact(artifacts, 'answers.json', pipelineAnswers);
   const planFile = path.join(artifacts, 'setup-plan.json');
   runSkillScript(workspace, 'setup_helper.mjs', [
-    'plan', '--cwd', workspace.repo, '--facts', factsFile, '--answers', answersFile, '--out', planFile
+    'plan', '--cwd', workspace.repo, '--facts', factsFile, '--readback', readbackFile, '--answers', answersFile, '--out', planFile
   ], { cwd: workspace.repo, expect: [0] });
   const setupPlan = JSON.parse(fs.readFileSync(planFile, 'utf8'));
   record.render = runSkillScript(workspace, 'setup_helper.mjs', ['render', '--plan', planFile], { cwd: workspace.repo, expect: [0] });
   record.plan = setupPlan;
 
+  const stubs = makeToolStubs(path.join(artifacts, 'stubs'), stubConfig);
+  const execFile = path.join(artifacts, 'execution.json');
   const execution = runSkillScript(workspace, 'setup_helper.mjs', [
-    'execute', '--cwd', workspace.repo, '--plan', planFile, '--approved-fp', setupPlan.planFp, '--baseline', baseline
-  ], { cwd: workspace.repo, expect: [0] });
+    'execute', '--cwd', workspace.repo, '--plan', planFile, '--approved-fp', setupPlan.planFp, '--baseline', baseline, '--execution-out', execFile
+  ], { cwd: workspace.repo, env: stubs.env, expect: [0] });
   const executionResult = lastJsonLine(execution.stdout);
   assert.ok(executionResult, 'setup_helper execute 应输出 JSON 结果');
   assert.equal(executionResult.status, 'applied', 'setup_helper execute 状态应为 applied');
+  assert.ok(fs.existsSync(execFile), 'execute --execution-out 应写出执行记录文件');
+  record.execution = JSON.parse(fs.readFileSync(execFile, 'utf8'));
+  record.provision = executionResult.provision ?? null;
+  record.stubCalls = readStubCalls(stubs.dir);
+
   for (const action of executionResult.actions) {
-    if (action.action === 'managed-block-write') record.writes[action.path] = action.status;
+    if (action.action === 'manifest-init' || action.action === 'manifest-patch') record.manifest[action.path] = action.status;
+    else if (action.action === 'managed-block-write') record.writes[action.path] = action.status;
     else if (action.action === 'seed-copy-if-absent' || action.action === 'directory-create-if-absent') record.seeds[action.path] = action.action === 'seed-copy-if-absent' && action.status === 'created' ? 'copied' : action.status;
     // SKILL.md 第 6 步与 changelog-tool.md 约定用 exists-kept 表示既有 CHANGELOG 原位保留
     else if (action.action === 'changelog-init-if-absent') record.changelogInit = action.status === 'created' ? 'created' : 'exists-kept';
@@ -319,11 +471,10 @@ function install(workspace, pass, { recipes = undefined } = {}) {
     RESIDENT_DEPENDENCIES.map((item) => [item.path, sampleArtifactState(workspace.repo, item.path, item.block)])
   );
 
-  // 第 5 步第 8 项与末尾的最终产物检查：生效配置与可执行位已由 execute 按计划动作完成（先读后写），
-  // 这里只调用包内 verify 入口收口三项核验，并保留它写出的验证结果文件供断言。
+  // 第 5 步第 8 项与末尾的最终产物检查：生效配置、可执行位与 Step 5.1–5.4 执行记录由 verify 联合收口。
   const resultFile = path.join(artifacts, 'result.json');
   record.verify = runSkillScript(workspace, 'setup_helper.mjs', [
-    'verify', '--cwd', workspace.repo, '--plan', planFile, '--baseline', baseline, '--out', resultFile
+    'verify', '--cwd', workspace.repo, '--plan', planFile, '--baseline', baseline, '--execution', execFile, '--out', resultFile
   ], { cwd: workspace.repo });
   record.result = fs.existsSync(resultFile) ? JSON.parse(fs.readFileSync(resultFile, 'utf8')) : null;
   record.managedPaths = managedPaths;
@@ -417,7 +568,7 @@ for (const fixtureName of ['ts-new', 'py-new', 'mixed-language', 'doc-stale']) {
     const residentEntry = assumed.resident_entry;
     const residentBefore = fs.readFileSync(path.join(workspace.fixtureRepo, residentEntry));
 
-    const first = install(workspace, 'pass-1');
+    const first = install(workspace, 'pass-1', { stubConfig: fixtureName === 'py-new' ? { pytestExit5: true } : {} });
 
     assert.equal(
       first.packageCheck.status,
@@ -451,26 +602,74 @@ for (const fixtureName of ['ts-new', 'py-new', 'mixed-language', 'doc-stale']) {
 
     assert.match(first.render.stdout, new RegExp(`计划指纹：${first.plan.planFp}`), '首遍 render 应输出确认清单');
 
-    // Hook 里的槽位状态、命令和出处行：既有扫描槽保留既有命令与出处，空槽由配方补齐。
+    // 第 5 步第 1–4 项实跑证据：manifest 补齐、单次批量依赖安装、逐项可调用核验与只读基线结果。
+    const presetId = answers['3.B.preset'].id;
+    const unitCommands = presetUnitCommands(workspace, presetId);
+    const installCall = first.stubCalls.filter((call) => (call.bin === 'pnpm' || call.bin === 'uv') && call.argv[0] === 'add');
+    assert.equal(installCall.length, 1, `${fixtureName} 首遍应恰有 1 次去重批量安装调用`);
+    if (presetId === 'ts-biome-vitest') {
+      assert.equal(first.manifest['package.json'], 'patched', `${fixtureName} 应补齐 package.json`);
+      assert.equal(first.manifest['pnpm-workspace.yaml'], 'created', `${fixtureName} 应创建单包防护 pnpm-workspace.yaml`);
+      const pkgAfter = JSON.parse(fs.readFileSync(path.join(workspace.repo, 'package.json'), 'utf8'));
+      const pkgBefore = JSON.parse(fs.readFileSync(path.join(workspace.fixtureRepo, 'package.json'), 'utf8'));
+      assert.equal(pkgAfter.name, pkgBefore.name, 'package.json 既有字段应保留');
+      assert.equal(
+        fs.readFileSync(path.join(workspace.repo, 'pnpm-workspace.yaml'), 'utf8'),
+        'verifyDepsBeforeRun: error\n'
+      );
+      if (fixtureName === 'mixed-language') {
+        assert.deepEqual(installCall[0].argv, ['add', '-D', '@biomejs/biome@2.5.12']);
+        assert.deepEqual(pkgAfter.scripts.lint, pkgBefore.scripts.lint, 'mixed-language 既有 scripts.lint 应保留');
+        assert.equal(pkgAfter.scripts.format, 'biome format src');
+      } else {
+        assert.equal(first.manifest['tsconfig.json'], 'preserved', `${fixtureName} 既有 tsconfig.json 应原位保留`);
+        assert.ok(installCall[0].argv.includes('@types/node@^24.0.0'), 'Windows/POSIX 下 @types/node@^24.0.0 的 ^ 必须原样传达');
+        assert.equal(installCall[0].argv.length, 7);
+      }
+    } else {
+      assert.equal(first.manifest['pyproject.toml'], 'preserved', 'py-new 既有 pyproject.toml 应原位保留');
+      assert.deepEqual(installCall[0].argv, ['add', '--dev', 'ruff', 'ty', 'pytest']);
+    }
+
+    const callableCalls = presetId === 'ts-biome-vitest'
+      ? first.stubCalls.filter((call) => call.bin === 'pnpm' && call.argv[0] === 'exec' && call.argv[2] === '--version').map((call) => call.argv[1])
+      : first.stubCalls.filter((call) => call.bin === 'uv' && call.argv[0] === 'run' && call.argv[1] === '--no-sync' && call.argv[3] === '--version').map((call) => call.argv[2]);
+    const expectedCallable = presetId === 'python-uv-ruff'
+      ? ['ruff', 'ty', 'pytest']
+      : fixtureName === 'mixed-language'
+        ? ['biome']
+        : ['biome', 'tsc', 'vitest'];
+    assert.deepEqual(callableCalls, expectedCallable, `${fixtureName} 应按去重工具顺序完成可调用核验`);
+
+    const baselineCalls = presetId === 'ts-biome-vitest'
+      ? first.stubCalls.filter((call) => call.bin === 'pnpm' && call.argv[0] === 'run').map((call) => call.argv[1])
+      : first.stubCalls.filter((call) => call.bin === 'uv' && call.argv[0] === 'run' && call.argv[1] === '--no-sync' && call.argv[3] !== '--version').map((call) => call.argv.slice(2).join(' '));
+    const expectedBaseline = presetId === 'python-uv-ruff'
+      ? ['ruff format --check', 'ruff check --no-fix', 'ty check', 'pytest']
+      : fixtureName === 'mixed-language'
+        ? ['format']
+        : ['format', 'lint', 'type', 'test'];
+    assert.deepEqual(baselineCalls, expectedBaseline, `${fixtureName} 应按已采纳槽位完成只读基线检查`);
+
+    // Hook 里的槽位状态、命令和出处行：既有扫描槽保留既有命令与出处，空槽由管线 Step 5.1–5.4 真实产出。
     const hookText = hookBytes.toString('utf8');
     const expectedSlots = fixtureName === 'mixed-language'
       ? {
-          format: { state: 'wired', command: 'pnpm run format', provenance: 'wired:preset:recommended' },
+          format: { state: 'wired', command: unitCommands.format, provenance: 'wired:preset:recommended' },
           lint: { state: 'wired', command: 'pnpm run lint', provenance: 'wired:existing:pre-existing' },
           test: { state: 'wired', command: 'pnpm test', provenance: 'wired:existing:pre-existing' },
           type: { state: 'wired', command: 'pnpm run type', provenance: 'wired:existing:pre-existing' }
         }
       : Object.fromEntries(SLOTS.map((slot) => [slot, {
-          state: assumed.slot_results[slot].state,
-          command: assumed.slot_results[slot].command,
-          provenance: `${assumed.slot_results[slot].state}:preset:recommended`
+          state: 'wired',
+          command: unitCommands[slot],
+          provenance: 'wired:preset:recommended'
         }]));
     for (const slot of SLOTS) {
       const { state, command } = expectedSlots[slot];
       assert.ok(hookText.includes(`${slot.toUpperCase()}_STATUS='${state}'\n`), `${slot} 槽位状态应写进 Hook`);
       assert.ok(hookText.includes(`${slot.toUpperCase()}_CMD='${command}'\n`), `${slot} 槽位命令应写进 Hook`);
     }
-    const presetId = answers['3.B.preset'].id;
     const presetVersion = /^version: (\S+)\s*$/m.exec(readSkillText(workspace, 'presets', `${presetId}.md`))?.[1];
     assert.ok(presetVersion, '配方卡应带 version');
     const provenanceLine =
@@ -479,8 +678,13 @@ for (const fixtureName of ['ts-new', 'py-new', 'mixed-language', 'doc-stale']) {
     assert.deepEqual(
       hookText.split('\n').filter((line) => line.startsWith('# lazypack:preset')),
       [provenanceLine],
-      'Hook 应恰有一行出处行，且四个槽位的出处都与解析后的槽计划一致'
+      'Hook 应恰有一行出处行，且四个槽位的出处都与管线真实核验后的槽状态一致'
     );
+    if (fixtureName === 'py-new') {
+      const testSlot = first.result.slots.find((slot) => slot.slot === 'test');
+      assert.equal(testSlot.state, 'wired', 'pytest 退出码 5 只反映尚无测试，不把槽位标成未接线');
+      assert.equal(testSlot.baseline.status, 'failed (no tests collected)');
+    }
 
     if (fixtureName === 'mixed-language') {
       assert.ok(fs.existsSync(path.join(workspace.repo, 'pyproject.toml')), '混合语言夹具应保留 Python 清单');
@@ -559,11 +763,12 @@ for (const fixtureName of ['ts-new', 'py-new', 'mixed-language', 'doc-stale']) {
     assert.equal(first.changelogInit, 'created');
     assert.ok(fs.statSync(path.join(workspace.repo, 'CHANGELOG.md')).size > 0, 'CHANGELOG.md 应非空');
 
-    // 原样重跑：render 输出空串（零确认），每份已写入托管产物都是 noop，种子不覆盖，
-    // 生效动作记 already-set（先读后写，不碰 .git/config）；工作树与 .git/config 的字节、修改时间都不变。
+    // 原样重跑：render 输出空串（零确认），不触发安装/核验外部命令调用，每份已写入托管产物都是 noop，
+    // 种子不覆盖，生效动作记 already-set（先读后写，不碰 .git/config）；工作树与 .git/config 的字节、修改时间都不变。
     const treeBefore = describeTree(workspace.repo);
-    const second = install(workspace, 'pass-2');
+    const second = install(workspace, 'pass-2', { stubConfig: { failInstall: true, failCallableTools: ['biome', 'tsc', 'vitest', 'ruff', 'ty', 'pytest'] } });
     assert.equal(second.render.stdout, '', '未变更重跑 render 应输出空串（零确认）');
+    assert.deepEqual(second.stubCalls, [], '重跑不应再调用依赖安装、可调用核验或基线命令');
     assert.deepEqual(
       second.writes,
       Object.fromEntries(Object.keys(first.writes).map((rel) => [rel, 'noop']))
@@ -687,10 +892,85 @@ test('ts-new 启用 execution-playbooks：净室全管线装配 17 项资产、�
   const treeBefore = describeTree(wsWith.repo);
   const second = install(wsWith, 'pass-2', { recipes: ['execution-playbooks'] });
   assert.equal(second.render.stdout, '');
+  assert.deepEqual(second.stubCalls, []);
   for (const entry of unit.files) {
     assert.equal(second.seeds[entry.target], 'preserved', `${entry.target} 在净室二遍应为 preserved`);
   }
   assert.ok(Object.values(second.seeds).every((action) => action === 'preserved'));
   assertVerified(second, 'noop', 'existing', /触发条件不满足/, { extraCheckIds: ['playbooks-static'] });
   assert.deepEqual(describeTree(wsWith.repo), treeBefore);
+});
+
+test('no-install 显式分支：工具已预装时跳过安装并判 wired（partial）；缺失工具时标 install-failed 且 verify 退出 1（blocked）', (t) => {
+  const wsWired = makeWorkspace(t, 'ts-new');
+  const wiredRun = install(wsWired, 'pass-1', { installPolicy: 'no-install' });
+  assert.equal(wiredRun.provision.install.status, 'skipped');
+  assert.equal(wiredRun.provision.install.attempts, 0);
+  assert.equal(
+    wiredRun.stubCalls.some((c) => c.bin === 'pnpm' && c.argv[0] === 'add'),
+    false,
+    'no-install 分支不得调用 pnpm add'
+  );
+  assertVerified(wiredRun, 'partial', 'new', /未实跑/);
+
+  const wsMissing = makeWorkspace(t, 'ts-new');
+  const blockedRun = install(wsMissing, 'pass-1', {
+    installPolicy: 'no-install',
+    stubConfig: { failCallableTools: ['biome', 'tsc', 'vitest'] }
+  });
+  assert.equal(blockedRun.provision.install.status, 'skipped');
+  assert.equal(blockedRun.verify.status, 1);
+  assert.equal(blockedRun.result.outcome, 'blocked');
+  for (const slot of SLOTS) {
+    const slotRec = blockedRun.result.slots.find((s) => s.slot === slot);
+    assert.equal(slotRec.state, 'install-failed');
+    assert.equal(slotRec.command, '');
+    assert.equal(slotRec.provenance, 'install-failed:preset:install-error');
+    assert.equal(slotRec.baseline.status, 'not-run');
+  }
+});
+
+test('mixed-language 安装失败：最多重试一次后记 failed 且如实列部分写入残留，既有三槽保持不变', (t) => {
+  const ws = makeWorkspace(t, 'mixed-language');
+  const failed = install(ws, 'pass-1', {
+    stubConfig: { failInstall: true, partialWrite: true }
+  });
+  assert.equal(failed.stoppedAt, null);
+  assert.equal(failed.provision.install.status, 'failed');
+  assert.equal(failed.provision.install.attempts, 2, '重试次数上限为 1（共 2 次尝试）');
+  assert.equal(failed.provision.install.rollbackClaim, false);
+  assert.equal(failed.provision.install.partialWritePossible, true);
+  assert.ok(failed.provision.install.residualFiles.includes('pnpm-lock.yaml'), '部分写入残留应如实列出 pnpm-lock.yaml');
+
+  assert.equal(failed.verify.status, 1, '安装失败后 verify 退出 1');
+  assert.equal(failed.result.outcome, 'blocked');
+  const hookText = fs.readFileSync(path.join(ws.repo, '.githooks', 'pre-commit'), 'utf8');
+  assert.ok(hookText.includes("FORMAT_STATUS='install-failed'\n"));
+  assert.ok(hookText.includes("FORMAT_CMD=''\n"));
+  assert.ok(hookText.includes("LINT_STATUS='wired'\n"));
+  assert.ok(hookText.includes("TEST_STATUS='wired'\n"));
+  assert.ok(hookText.includes("TYPE_STATUS='wired'\n"));
+  assert.ok(
+    hookText.includes('format=install-failed:preset:install-error lint=wired:existing:pre-existing test=wired:existing:pre-existing type=wired:existing:pre-existing'),
+    'Hook 出处行应将失败接入槽记 install-failed:preset:install-error，并保留既有三槽 wired:existing:pre-existing'
+  );
+  assert.equal(failed.result.checks.find((c) => c.id === 'managed-blocks').status, 'passed');
+  assert.equal(failed.result.checks.find((c) => c.id === 'hook-static').status, 'passed');
+
+  // 失败恢复闭环（Droid #4）：以健康桩重跑完整 scan -> readback -> plan --readback -> render -> execute -> verify，确认自动恢复为 wired
+  const recovered = install(ws, 'pass-2', { stubConfig: {} });
+  assert.equal(recovered.stoppedAt, null);
+  assert.equal(recovered.provision.install.status, 'installed');
+  assert.equal(recovered.provision.install.attempts, 1);
+  assert.equal(recovered.provision.callable.biome.ok, true);
+  assertVerified(recovered, 'partial', 'existing', /未实跑/);
+  const recoveredFormat = recovered.result.slots.find((s) => s.slot === 'format');
+  assert.equal(recoveredFormat.state, 'wired');
+  assert.equal(recoveredFormat.provenance, 'wired:preset:recommended');
+  const recoveredHook = fs.readFileSync(path.join(ws.repo, '.githooks', 'pre-commit'), 'utf8');
+  assert.ok(recoveredHook.includes("FORMAT_STATUS='wired'\n"));
+  assert.ok(
+    recoveredHook.includes('format=wired:preset:recommended lint=wired:existing:pre-existing test=wired:existing:pre-existing type=wired:existing:pre-existing'),
+    '恢复重跑后 Hook 应将失败槽位升级为 wired:preset:recommended'
+  );
 });
