@@ -100,7 +100,7 @@
 | [../scripts/calculate_crap.mjs](../scripts/calculate_crap.mjs) | 本仓执行辅助 | current | CRAP 计算器 CLI（#42）：读覆盖率与圈复杂度报告，输出文本摘要与 JSON，默认阈值 6，支持 TypeScript 与 Python |
 | [../scripts/test_calculate_crap.mjs](../scripts/test_calculate_crap.mjs) | 本仓执行辅助 | current | CRAP 计算器的测试，临时夹具加子进程运行；经 tests.yml 在 PR 与 main 上运行 |
 | [../scripts/test_skill_package.mjs](../scripts/test_skill_package.mjs) | 本仓执行辅助 | current | #108 包检查的回归测试：单独拷出 skill 目录仍通过，清单漂移、断链、源路径缺失、含 CR 等情形失败；经 tests.yml 运行 |
-| [../scripts/test_clean_room_install.mjs](../scripts/test_clean_room_install.mjs) | 本仓执行辅助 | current | #109/#113 净室全链路测试：离线桩跑 preflight 至 report/restore（含 5.1–5.9 与全量 scan）；三系统 CI 运行 |
+| [../scripts/test_clean_room_install.mjs](../scripts/test_clean_room_install.mjs) | 本仓执行辅助 | current | #109/#113 净室全链路测试：离线桩跑 preflight 至 report/restore（含 5.1–5.4、5.5 部分、5.6、5.8 静态、5.9 与全量 scan）；三系统 CI 运行 |
 | [../scripts/test_unit_contracts.mjs](../scripts/test_unit_contracts.mjs) | 本仓执行辅助 | current | #111 单元契约的回归测试：删任一必填字段、引用缺失、版本不符、覆盖缺口、矩阵过期等情形都失败；经 tests.yml 运行 |
 | [../skills/lazypack-setup/assets/mutation/scripts/mutation-baseline.mjs](../skills/lazypack-setup/assets/mutation/scripts/mutation-baseline.mjs) | setup 派发工具 | current | 变异分数基线 CLI（夜跑闭环 M1）：init 冻结、check 比较、update 只涨不跌，读写基线文件。零 npm 依赖 |
 | [../scripts/test_mutation_baseline.mjs](../scripts/test_mutation_baseline.mjs) | 本仓执行辅助 | current | 变异基线工具的测试，临时夹具加子进程运行；经 tests.yml 在 PR 与 main 上运行 |

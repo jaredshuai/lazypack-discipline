@@ -345,7 +345,8 @@ function readStubCalls(stubDir) {
 /**
  * 对工作区里的目标仓执行一遍装配。pass 用作 artifacts 子目录名，
  * 每一遍都重新取基线与执行记录（不允许覆盖）。
- * 包检查没通过时在写任何文件之前返回，record.stoppedAt 为 'package-check'。
+ * 包检查没通过时在写任何文件之前返回，record.stoppedAt 为 'package-check'；
+ * 随后运行 preflight 并断言通过（preflight 阻断分支由 test_setup_helper_preflight_scan.mjs 覆盖）。
  */
 function install(
   workspace,
@@ -1075,6 +1076,16 @@ test('ts-new 第 5.9 步会话内三态恢复：干净回滚与残留如实报�
   const pkgBefore = fs.readFileSync(path.join(wsClean.fixtureRepo, 'package.json'));
   install(wsClean, 'pass-1', { rollbackOut: rollbackClean });
   assert.ok(fs.existsSync(rollbackClean), 'execute --rollback-out 应写出 rollback.json');
+  for (const createdRel of [
+    'pnpm-lock.yaml',
+    'node_modules',
+    'CODING_STANDARDS.md',
+    'RELEASE.md',
+    'docs/agents/roles.md',
+    '.githooks/pre-commit'
+  ]) {
+    assert.ok(fs.existsSync(path.join(wsClean.repo, createdRel)), `restore 前应确认本轮已创建 ${createdRel}`);
+  }
 
   const restoreCleanOut = path.join(wsClean.artifacts, 'restore-clean.json');
   const restoreCleanRun = runSkillScript(
@@ -1099,8 +1110,9 @@ test('ts-new 第 5.9 步会话内三态恢复：干净回滚与残留如实报�
   assert.equal(fs.existsSync(path.join(wsClean.repo, 'node_modules')), true, '依赖缓存目录 node_modules 应保留不被暴力删除');
   assert.ok(fs.readFileSync(path.join(wsClean.repo, 'AGENTS.md')).equals(agentsBefore), 'restore 应原字节还原 AGENTS.md');
   assert.ok(fs.readFileSync(path.join(wsClean.repo, 'package.json')).equals(pkgBefore), 'restore 应原字节还原 package.json');
-  assert.equal(fs.existsSync(path.join(wsClean.repo, 'CODING_STANDARDS.md')), false);
-  assert.equal(fs.existsSync(path.join(wsClean.repo, '.githooks')), false);
+  for (const removedRel of ['CODING_STANDARDS.md', 'RELEASE.md', 'docs/agents/roles.md', '.githooks/pre-commit', '.githooks']) {
+    assert.equal(fs.existsSync(path.join(wsClean.repo, removedRel)), false, `restore 应删除本轮新建产物 ${removedRel}`);
+  }
 
   // 场景 B：写后人工修改受管产物触发三态冲突保护，退出 1 且保留人工修改并进入 report
   const wsConflict = makeWorkspace(t, 'ts-new');

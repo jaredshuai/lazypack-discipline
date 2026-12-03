@@ -9,6 +9,14 @@
 
 ## 每轮记录
 
+### 2026-12-03 PR #147 Qoder CN 复审五条文档与测试断言收口
+
+- 检查范围：P1–P5、P8–P11 全部 9 条；逐条核对 `qodercn-review` 对 `458baba` 的 5 条文档与测试断言建议，审校 `docs/ARTIFACTS-log.md`、`docs/agents/clean-room-install.md`、`docs/ARTIFACTS.md`、`scripts/test_clean_room_install.mjs` 与 `scripts/test_setup_helper.mjs`，确认 `skills/lazypack-setup/` 源码及 `DECISIONS.md` 零改动，本条不写任何仓外本地路径。
+- 依据版本：开工 `458baba`；收尾为本轮 `feat/setup-pipeline-final-slice` 工作区；声明文件 `docs/agents/doc-pairs.md`，检查器 `node scripts/check_doc_pairs.mjs`。
+- 处理结果：已同步；修正 `docs/ARTIFACTS-log.md` 上一 PR 评审条目标题，区分 Cubic 23 条（修 22 项、按规约答复保留 1 项）+ Qoder CN 6 项；将 `docs/agents/clean-room-install.md`「五类净室专项」对齐覆盖表扩正为六类（补入 `execution-playbooks`）并精准描述 `package_manifest` 停机点与 `preflight` 阻断分工；收紧 `docs/ARTIFACTS.md` `test_clean_room_install.mjs` 行覆盖范围说明；同步 `scripts/test_clean_room_install.mjs` `install()` 注释并在该测试与 `scripts/test_setup_helper.mjs` 第 5.9 步 `restore` 前先断言 `pnpm-lock.yaml` 与全量新建受管产物（含 `RELEASE.md`、`docs/agents/roles.md`、`.githooks/pre-commit`）已存在再断言删除。
+- 未覆盖范围：本地离线测试使用零外网跨平台工具桩与合成仓，Windows 本机跳过 POSIX 权限位与硬链专项并留待 Linux/macOS CI 验证；本轮未修改 `skills/lazypack-setup/` 包内任何文件，未新建 worktree、未使用 Docker、未改任何 `DECISIONS.md`。
+- 未决事项：待跑齐本地门禁、推送本轮收口提交并核对远端 CI 全绿后向协调者回报完成（关联 PR #147 / `#113`）。
+
 ### 2026-12-03 PR #147 Codex 复审两条 P2 修复收口（`setup_probe.mjs` 预检容错）
 
 - 检查范围：P1–P5、P8–P11 全部 9 条；核对 `chatgpt-codex-connector[bot]` 提出的 3 条 P2 意见（非 Git 仓阻断已于 `2e43a89` 修完，另两项涉及缺失 `skillRoot` 与不可读 `issue-tracker.md` 时 `preflight` 抛裸异常）及同类 `inspectResidentEntry` 读盘逻辑，确认 `docs/DECISIONS.md` 与 `skills/lazypack-setup/references/DECISIONS.md` 零改动，本条不写任何仓外本地路径。
@@ -17,7 +25,7 @@
 - 未覆盖范围：`chmod 0o000` 不可读回归仅在 POSIX 非 root 下运行，Windows 本机仅执行缺失 `skillRoot` 回归并在远端 Linux/macOS CI 补齐 POSIX 场景；离线测试不连接远端；未新建 worktree、未使用 Docker、未改任何 `DECISIONS.md`。
 - 未决事项：待刷新清单、完成本地全部门禁并推送本轮修复后，核销 5 条已修评审线程并跟踪新 HEAD 上远端三平台 CI 全绿即可合并（关联 PR #147 / `#113`）。
 
-### 2026-12-03 PR #147 首轮 CI 与两路评审（Cubic 22 项 + Qoder CN 6 项）修复收口
+### 2026-12-03 PR #147 首轮 CI 与两路评审（Cubic 23 条（修 22 项 / 按规约保留 1 项）+ Qoder CN 6 项）修复收口
 
 - 检查范围：P1–P5、P8–P11 全部 9 条；逐条核对 Ubuntu/macOS 首轮 CI 失败、`cubic-dev-ai` 23 条建议与 `qodercn-review` 6 条意见，审校 `setup_probe.mjs`、`setup_register.mjs`、`setup_restore_report.mjs`、`setup_helper.mjs`、`references/setup-pipeline.md`、`docs/agents/clean-room-install.md`、`docs/ARTIFACTS.md`、`MANIFEST.json` 及四份测试套件，确认 `docs/DECISIONS.md` 与 `skills/lazypack-setup/references/DECISIONS.md` 零改动，本条不写任何仓外本地路径。
 - 依据版本：开工 `d141ff5`；收尾为本轮 `feat/setup-pipeline-final-slice` 工作区；声明文件 `docs/agents/doc-pairs.md`，检查器 `node scripts/check_doc_pairs.mjs`。

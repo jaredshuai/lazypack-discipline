@@ -3887,6 +3887,17 @@ test('端到端综合冒烟：preflight → scan --items all → normalize-answe
   assert.ok(reportMd.includes('artifacts-register'));
   assert.ok(reportMd.includes('rollbackClaim=false'));
 
+  const smokeCreatedPaths = [
+    'docs/ARTIFACTS.md',
+    'CODING_STANDARDS.md',
+    'RELEASE.md',
+    'docs/agents/roles.md',
+    '.githooks/pre-commit'
+  ];
+  for (const relPath of smokeCreatedPaths) {
+    assert.ok(fs.existsSync(path.join(ws.repo, relPath)), `restore 前应存在本轮新建产物 ${relPath}`);
+  }
+
   const restoreFile = path.join(ws.out, 'restore.json');
   helper(ws, ['restore', '--cwd', ws.repo, '--rollback', rollbackFile, '--out', restoreFile], { expect: EXIT.OK });
   const restoreRes = readJson(restoreFile);
@@ -3897,8 +3908,9 @@ test('端到端综合冒烟：preflight → scan --items all → normalize-answe
   const hooksCheck = spawnSync('git', ['-C', ws.repo, 'config', '--local', '--get-all', 'core.hooksPath'], { encoding: 'utf8', windowsHide: true });
   assert.equal(hooksCheck.status, 1);
   assert.equal(fs.readFileSync(path.join(ws.repo, 'AGENTS.md'), 'utf8'), agentsOriginal);
-  assert.equal(fs.existsSync(path.join(ws.repo, 'docs', 'ARTIFACTS.md')), false);
-  assert.equal(fs.existsSync(path.join(ws.repo, 'CODING_STANDARDS.md')), false);
+  for (const relPath of smokeCreatedPaths) {
+    assert.equal(fs.existsSync(path.join(ws.repo, relPath)), false, `restore 后应删除本轮新建产物 ${relPath}`);
+  }
 
   const reportJsonFile = path.join(ws.out, 'report-final.json');
   helper(
