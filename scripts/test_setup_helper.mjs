@@ -2844,7 +2844,9 @@ if ((bin === 'pnpm' && (argv[0] === 'add' || argv[0] === 'install')) || (bin ===
     const nmBin = path.join(cwd, 'node_modules', '.bin');
     fs.mkdirSync(nmBin, { recursive: true });
     for (const tool of ['biome', 'tsc', 'vitest']) {
-      fs.writeFileSync(path.join(nmBin, tool), '#!/bin/sh\\n', 'utf8');
+      const toolPath = path.join(nmBin, tool);
+      fs.writeFileSync(toolPath, '#!/bin/sh\\n', 'utf8');
+      if (process.platform !== 'win32') fs.chmodSync(toolPath, 0o755);
       fs.writeFileSync(path.join(nmBin, tool + '.cmd'), '@echo off\\r\\n', 'utf8');
     }
   } else if (bin === 'uv') {
@@ -2853,7 +2855,9 @@ if ((bin === 'pnpm' && (argv[0] === 'add' || argv[0] === 'install')) || (bin ===
     fs.mkdirSync(venvBin, { recursive: true });
     for (const tool of ['ruff', 'ty', 'pytest']) {
       const ext = process.platform === 'win32' ? '.exe' : '';
-      fs.writeFileSync(path.join(venvBin, tool + ext), '', 'utf8');
+      const toolPath = path.join(venvBin, tool + ext);
+      fs.writeFileSync(toolPath, '', 'utf8');
+      if (process.platform !== 'win32') fs.chmodSync(toolPath, 0o755);
     }
   }
   process.exit(0);
@@ -3257,19 +3261,24 @@ test('Step 5.1–5.4 安全防线：计划动作篡改、越序、伪造 executi
   assert.match(badVer2.result.stderr, /EXECUTION_DRIFT_BLOCKED/);
 });
 
-function populateReadyEnv(repo, presetId, tools) {
+function populateReadyEnv(repo, presetId, tools, { executable = true } = {}) {
+  const mode = executable ? 0o755 : 0o644;
   if (presetId === 'ts-biome-vitest') {
     const binDir = path.join(repo, 'node_modules', '.bin');
     fs.mkdirSync(binDir, { recursive: true });
     for (const tool of tools) {
-      fs.writeFileSync(path.join(binDir, tool), '#!/bin/sh\n', 'utf8');
+      const toolPath = path.join(binDir, tool);
+      fs.writeFileSync(toolPath, '#!/bin/sh\n', 'utf8');
+      if (!IS_WINDOWS) fs.chmodSync(toolPath, mode);
       if (IS_WINDOWS) fs.writeFileSync(path.join(binDir, `${tool}.cmd`), '@echo off\r\n', 'utf8');
     }
   } else {
     const binDir = path.join(repo, '.venv', IS_WINDOWS ? 'Scripts' : 'bin');
     fs.mkdirSync(binDir, { recursive: true });
     for (const tool of tools) {
-      fs.writeFileSync(path.join(binDir, IS_WINDOWS ? `${tool}.exe` : tool), '', 'utf8');
+      const toolPath = path.join(binDir, IS_WINDOWS ? `${tool}.exe` : tool);
+      fs.writeFileSync(toolPath, '', 'utf8');
+      if (!IS_WINDOWS) fs.chmodSync(toolPath, mode);
     }
   }
 }
@@ -3577,4 +3586,143 @@ test('RECIPES_DIR 符号链接或 Junction 越界出 SKILL_ROOT 时拒绝加载�
   fs.symlinkSync(outsideRecipes, recipesDir, IS_WINDOWS ? 'junction' : 'dir');
   const res = plan(ws, scan(ws, { withJudgments: false }).file, { expect: EXIT.UNSAFE });
   assert.match(res.result.stderr, /基目录真实路径越界|路径越界/);
+});
+
+test('isLocalPresetEnvReady 在非 Windows 平台校验可执行权限并保留 Windows 扩展名行为', async (t) => {
+  const ws = makeDeclarativeWorkspace(t, { pkg: { name: 'perm-check', packageManager: 'pnpm@12.3.4' }, preset: null });
+  const helperModule = await import(pathToFileURL(path.join(ws.skill, 'scripts', 'setup_helper.mjs')).href);
+  const { SLOTS, loadPresetDefinition, isLocalPresetEnvReady } = helperModule;
+  const tsDef = loadPresetDefinition('ts-biome-vitest');
+  const pyDef = loadPresetDefinition('python-uv-ruff');
+  const adoptedAll = [...SLOTS];
+
+  const nmBin = path.join(ws.repo, 'node_modules', '.bin');
+  fs.mkdirSync(nmBin, { recursive: true });
+  for (const tool of ['biome', 'tsc', 'vitest']) {
+    fs.writeFileSync(path.join(nmBin, tool), '#!/bin/sh\n', 'utf8');
+    fs.writeFileSync(path.join(nmBin, `${tool}.cmd`), '@echo off\r\n', 'utf8');
+  }
+  const pyBin = path.join(ws.repo, '.venv', 'bin');
+  const pyScripts = path.join(ws.repo, '.venv', 'Scripts');
+  fs.mkdirSync(pyBin, { recursive: true });
+  fs.mkdirSync(pyScripts, { recursive: true });
+  for (const tool of ['ruff', 'ty', 'pytest']) {
+    fs.writeFileSync(path.join(pyBin, tool), '', 'utf8');
+    fs.writeFileSync(path.join(pyScripts, `${tool}.exe`), '', 'utf8');
+  }
+
+  assert.equal(
+    isLocalPresetEnvReady(ws.repo, tsDef, adoptedAll, {
+      platform: 'linux',
+      checkExecutable: (targetPath) => {
+        if (path.basename(targetPath) === 'biome') {
+          const err = new Error('EACCES');
+          err.code = 'EACCES';
+          throw err;
+        }
+      }
+    }),
+    false,
+    '非 Windows 下 TS 工具缺少可执行位时必须返回 false'
+  );
+  assert.equal(
+    isLocalPresetEnvReady(ws.repo, pyDef, adoptedAll, {
+      platform: 'linux',
+      checkExecutable: (targetPath) => {
+        if (path.basename(targetPath) === 'pytest') {
+          const err = new Error('EACCES');
+          err.code = 'EACCES';
+          throw err;
+        }
+      }
+    }),
+    false,
+    '非 Windows 下 Python 工具缺少可执行位时必须返回 false'
+  );
+
+  const checkedTs = [];
+  const checkedPy = [];
+  assert.equal(
+    isLocalPresetEnvReady(ws.repo, tsDef, adoptedAll, {
+      platform: 'linux',
+      checkExecutable: (targetPath) => checkedTs.push(path.basename(targetPath))
+    }),
+    true
+  );
+  assert.deepEqual(checkedTs.sort(), ['biome', 'tsc', 'vitest']);
+  assert.equal(
+    isLocalPresetEnvReady(ws.repo, pyDef, adoptedAll, {
+      platform: 'linux',
+      checkExecutable: (targetPath) => checkedPy.push(path.basename(targetPath))
+    }),
+    true
+  );
+  assert.deepEqual(checkedPy.sort(), ['pytest', 'ruff', 'ty']);
+
+  assert.equal(
+    isLocalPresetEnvReady(ws.repo, tsDef, adoptedAll, {
+      platform: 'win32',
+      checkExecutable: () => {
+        throw new Error('Windows 不应触发 POSIX 可执行位校验');
+      }
+    }),
+    true
+  );
+  assert.equal(
+    isLocalPresetEnvReady(ws.repo, pyDef, adoptedAll, {
+      platform: 'win32',
+      checkExecutable: () => {
+        throw new Error('Windows 不应触发 POSIX 可执行位校验');
+      }
+    }),
+    true
+  );
+
+  fs.rmSync(path.join(nmBin, 'biome'));
+  fs.mkdirSync(path.join(nmBin, 'biome'));
+  assert.equal(
+    isLocalPresetEnvReady(ws.repo, tsDef, adoptedAll, {
+      platform: 'linux',
+      checkExecutable: () => {}
+    }),
+    false,
+    '候选路径为目录而非普通文件时即使放行可执行检测也不得判定就绪'
+  );
+});
+
+test('POSIX 下 node_modules/.bin 与 .venv/bin 工具缺少可执行位时仍触发 dep-install', { skip: IS_WINDOWS ? 'Windows 无 POSIX 可执行位' : false }, (t) => {
+  const tsWs = makeDeclarativeWorkspace(t, {
+    pkg: {
+      name: 'ts-non-exec',
+      packageManager: 'pnpm@12.3.4',
+      devDependencies: { '@biomejs/biome': '^2.5.0', typescript: '^6.0.0', '@types/node': '^24.0.0', vitest: '^5.0.0', vite: '^8.0.0' }
+    },
+    preset: { mode: 'declarative', id: 'ts-biome-vitest', newProject: false, installPolicy: 'run', testBaseline: 'run', slots: ALL_ACCEPT }
+  });
+  populateReadyEnv(tsWs.repo, 'ts-biome-vitest', ['biome', 'tsc', 'vitest'], { executable: false });
+  const tsBadPlan = planNamed(tsWs, scan(tsWs, { withJudgments: false }).file, 'ts-non-exec.json');
+  const tsDep = tsBadPlan.plan.actions.find((a) => a.action === 'dep-install');
+  assert.ok(tsDep, 'TS 工具仅 0o644 时不得省略 dep-install');
+  assert.equal(tsDep.command, 'pnpm install');
+  for (const tool of ['biome', 'tsc', 'vitest']) {
+    fs.chmodSync(path.join(tsWs.repo, 'node_modules', '.bin', tool), 0o755);
+  }
+  const tsOkPlan = planNamed(tsWs, scan(tsWs, { withJudgments: false }).file, 'ts-exec.json');
+  assert.equal(tsOkPlan.plan.actions.some((a) => a.action === 'dep-install'), false);
+
+  const pyWs = makeDeclarativeWorkspace(t, {
+    pkg: null,
+    pyproject: '[project]\nname = "py-non-exec"\ndependencies = ["ruff>=0.8"]\n\n[dependency-groups]\ndev = ["ty>=0.0.1", "pytest>=8.0"]\n',
+    preset: { mode: 'declarative', id: 'python-uv-ruff', newProject: false, installPolicy: 'run', testBaseline: 'run', slots: ALL_ACCEPT }
+  });
+  populateReadyEnv(pyWs.repo, 'python-uv-ruff', ['ruff', 'ty', 'pytest'], { executable: false });
+  const pyBadPlan = planNamed(pyWs, scan(pyWs, { withJudgments: false }).file, 'py-non-exec.json');
+  const pyDep = pyBadPlan.plan.actions.find((a) => a.action === 'dep-install');
+  assert.ok(pyDep, 'Python 工具仅 0o644 时不得省略 dep-install');
+  assert.equal(pyDep.command, 'uv sync');
+  for (const tool of ['ruff', 'ty', 'pytest']) {
+    fs.chmodSync(path.join(pyWs.repo, '.venv', 'bin', tool), 0o755);
+  }
+  const pyOkPlan = planNamed(pyWs, scan(pyWs, { withJudgments: false }).file, 'py-exec.json');
+  assert.equal(pyOkPlan.plan.actions.some((a) => a.action === 'dep-install'), false);
 });

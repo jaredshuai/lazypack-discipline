@@ -1551,9 +1551,26 @@ function declaredPresetPackages(repoRoot, presetId) {
   return declared;
 }
 
-function isLocalPresetEnvReady(repoRoot, presetDef, adoptedSlots) {
+export function isLocalExecutableCandidate(
+  repoRoot,
+  candAbs,
+  { platform = process.platform, checkExecutable = (targetPath) => fs.accessSync(targetPath, fs.constants.X_OK) } = {}
+) {
+  try {
+    const realCand = fs.realpathSync(candAbs);
+    if (!isInside(repoRoot, realCand) || !fs.statSync(realCand).isFile()) return false;
+    if (platform !== 'win32') checkExecutable(realCand);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function isLocalPresetEnvReady(repoRoot, presetDef, adoptedSlots, options = {}) {
   const tools = dedupPresetCallableTools(presetDef, adoptedSlots).map((item) => item.tool);
   if (tools.length === 0) return true;
+  const targetPlatform = options.platform ?? process.platform;
+  const candidateOptions = { ...options, platform: targetPlatform };
   const envDirName = presetDef.id === 'ts-biome-vitest' ? 'node_modules' : '.venv';
   const envDirAbs = path.join(repoRoot, envDirName);
   const envStat = lstatOrNull(envDirAbs, envDirName);
@@ -1578,18 +1595,14 @@ function isLocalPresetEnvReady(repoRoot, presetDef, adoptedSlots) {
     }
     if (!isInside(realEnvDir, realBinDir)) return false;
     for (const tool of tools) {
-      const candidates = process.platform === 'win32'
+      const candidates = targetPlatform === 'win32'
         ? [`${tool}.cmd`, `${tool}.exe`, tool]
         : [tool];
       const found = candidates.some((name) => {
         const candAbs = path.join(realBinDir, name);
         const st = lstatOrNull(candAbs, `${envDirName}/.bin/${name}`);
         if (!st) return false;
-        try {
-          return isInside(repoRoot, fs.realpathSync(candAbs)) && fs.statSync(candAbs).isFile();
-        } catch {
-          return false;
-        }
+        return isLocalExecutableCandidate(repoRoot, candAbs, candidateOptions);
       });
       if (!found) return false;
     }
@@ -1597,18 +1610,14 @@ function isLocalPresetEnvReady(repoRoot, presetDef, adoptedSlots) {
   }
 
   for (const tool of tools) {
-    const relCandidates = process.platform === 'win32'
+    const relCandidates = targetPlatform === 'win32'
       ? [`Scripts/${tool}.exe`, `Scripts/${tool}.cmd`, `Scripts/${tool}`, `bin/${tool}`]
       : [`bin/${tool}`];
     const found = relCandidates.some((rel) => {
       const candAbs = path.join(realEnvDir, ...rel.split('/'));
       const st = lstatOrNull(candAbs, `${envDirName}/${rel}`);
       if (!st) return false;
-      try {
-        return isInside(repoRoot, fs.realpathSync(candAbs)) && fs.statSync(candAbs).isFile();
-      } catch {
-        return false;
-      }
+      return isLocalExecutableCandidate(repoRoot, candAbs, candidateOptions);
     });
     if (!found) return false;
   }

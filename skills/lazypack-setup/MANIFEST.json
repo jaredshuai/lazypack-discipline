@@ -383,7 +383,7 @@
     },
     {
       "path": "scripts/setup_helper.mjs",
-      "sha256": "3976aa6495449e53e1fe9302bdabb83eba325581c03ed63197373fc629b49ece"
+      "sha256": "7fd34ef937a3c335ebbfd9b926222203ccb0ff0445d0a27c229745049be65060"
     },
     {
       "path": "scripts/unit_contracts.mjs",

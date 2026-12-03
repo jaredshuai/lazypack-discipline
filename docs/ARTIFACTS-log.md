@@ -9,6 +9,14 @@
 
 ## 每轮记录
 
+### 2026-12-03 PR #146 Cubic 增量复审 P2 修复（非 Windows 工具可执行位校验）
+
+- 检查范围：P1–P5、P8–P11 全部 9 条；针对 Cubic 增量复审对 `8b34cf9` 的唯一剩余 P2（`isLocalPresetEnvReady` 未校验非 Windows 工具可执行权限）复核 `setup_helper.mjs`、`test_setup_helper.mjs` 与 `MANIFEST.json`，确认 `docs/DECISIONS.md` 与 `skills/lazypack-setup/references/DECISIONS.md` 零改动，本条不写任何仓外本地路径。
+- 依据版本：开工 `8b34cf9`；收尾为本轮 `feat/setup-pipeline-install-baseline` 工作区；声明文件 `docs/agents/doc-pairs.md`，检查器 `node scripts/check_doc_pairs.mjs`。
+- 处理结果：已同步；在 `skills/lazypack-setup/scripts/setup_helper.mjs` 抽离并导出 `isLocalExecutableCandidate`（先核对真实路径落于 `repoRoot` 内且 `isFile()`，非 Windows 平台再通过 `fs.accessSync(..., fs.constants.X_OK)` 验证可执行权限，Windows 保留 `.cmd`/`.exe` 检查），并同步导出 `isLocalPresetEnvReady`；在 `scripts/test_setup_helper.mjs` 为 `makeOfflineStubs` 与 `populateReadyEnv` 的 POSIX 桩文件补齐 `0o755` 赋权，新增跨平台单元测试与 POSIX `0o644` vs `0o755` 端到端回归，并重新生成 `skills/lazypack-setup/MANIFEST.json`。
+- 未覆盖范围：本地离线测试使用跨平台桩与可注入可执行位探测，Windows 本机跳过 4 项 POSIX 权限/硬链接用例（含本轮新增 POSIX `0o644` 实跑回归），真实 Linux/macOS POSIX 权限位端到端执行由远端三平台 CI 覆盖；`Step 5.6`/`5.9` 与第 6 步尚未迁入管线；未新建 worktree、未使用 Docker。
+- 未决事项：本地全部门禁实跑通过，仅留待推送后的远端三平台 CI 与 Cubic 增量复审确认（关联 PR #146）。
+
 ### 2026-12-03 PR #146 Cubic 二轮复审四项修复收口
 
 - 检查范围：P1–P5、P8–P11 全部 9 条；逐条核对 Cubic 对 `37d3952` 的 1 条 P1（`RECIPES_DIR` 含边界校验）、1 条 P2（已声明包无本地环境时不得静默跳过安装）与 2 条 P3（拆分混合用例、`ARTIFACTS-log.md` 未决措辞），确认 `docs/DECISIONS.md` 与 `skills/lazypack-setup/references/DECISIONS.md` 零改动，本条不写任何仓外本地路径。
