@@ -387,7 +387,7 @@
     },
     {
       "path": "scripts/setup_probe.mjs",
-      "sha256": "e8bc7d3f72006966bee6c91b92245bb3c7452f3b3c05ebc9ad6aac4aec9dd994"
+      "sha256": "96d734856678aab0e8fd2754d6690b692926910c8f3fcf17f647fec27adc4fa2"
     },
     {
       "path": "scripts/setup_register.mjs",

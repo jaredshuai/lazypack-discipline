@@ -478,7 +478,20 @@ export function checkIssueTrackerSubstantive(repoRoot) {
       hasBodyOutsideHeadings: false
     };
   }
-  const text = normalizeTemplateText(fs.readFileSync(target.abs, 'utf8'));
+  let text;
+  try {
+    text = normalizeTemplateText(fs.readFileSync(target.abs, 'utf8'));
+  } catch (err) {
+    return {
+      ok: false,
+      path: rel,
+      exists: true,
+      isRegularFile: true,
+      nonEmpty: true,
+      hasBodyOutsideHeadings: false,
+      unsafeReason: `无法读取 ${rel}：${err instanceof Error ? err.message : String(err)}`
+    };
+  }
   const annotated = annotateMarkdownFences(text);
   let bodyLines = 0;
   for (let i = 0; i < annotated.length; i += 1) {
@@ -516,7 +529,12 @@ const ISSUE_TRACKER_REF_RE = /(?:^|[\s(`"\[<，。；：:、])(?:\.\/)?docs\/age
 const DOMAIN_MD_REF_RE = /(?:^|[\s(`"\[<，。；：:、])(?:\.\/)?docs\/agents\/domain\.md(?:#[^\s)>`"\]]*)?(?=$|[\s)`"\]>,.;:，。；：、])/;
 
 function probeResidentCandidate(repoRoot, rel) {
-  const rawStat = lstatOrNull(path.join(repoRoot, rel), rel);
+  let rawStat;
+  try {
+    rawStat = lstatOrNull(path.join(repoRoot, rel), rel);
+  } catch (err) {
+    return { exists: true, ok: false, unsafeReason: err instanceof Error ? err.message : String(err), abs: null };
+  }
   if (!rawStat) return { exists: false, ok: false, unsafeReason: null, abs: null };
   try {
     const target = resolveSafeRepoTarget(repoRoot, rel, { expectedKind: 'file' });
@@ -567,7 +585,23 @@ export function inspectResidentEntry(repoRoot) {
     };
   }
 
-  const text = normalizeTemplateText(fs.readFileSync(chosen.abs, 'utf8'));
+  let text;
+  try {
+    text = normalizeTemplateText(fs.readFileSync(chosen.abs, 'utf8'));
+  } catch (err) {
+    return {
+      ok: false,
+      selected,
+      claudeExists: claude.exists,
+      agentsExists: agents.exists,
+      bothPresent,
+      hasAgentSkillsHeading: false,
+      linksIssueTrackerInScope: false,
+      linksIssueTrackerOutsideScope: false,
+      linksDomainMdInScope: false,
+      unsafeReason: `无法读取 ${selected}：${err instanceof Error ? err.message : String(err)}`
+    };
+  }
   const annotated = annotateMarkdownFences(text);
   let headingIdx = -1;
   for (let i = 0; i < annotated.length; i += 1) {
@@ -899,19 +933,35 @@ export function scanRepoBoundaries(repoRoot) {
 // ---------------------------------------------------------------------------
 
 function inspectFixedLayerSnapshot(skillRoot) {
-  const realSkillRoot = fs.realpathSync(skillRoot);
+  let realSkillRoot;
+  try {
+    realSkillRoot = fs.realpathSync(skillRoot);
+  } catch (err) {
+    return {
+      ok: false,
+      path: 'references/DECISIONS.md',
+      version: null,
+      frontmatterVersion: null,
+      sha256: null,
+      detail: `无法读取 skill 目录或固定层快照：${err instanceof Error ? err.message : String(err)}`
+    };
+  }
   const readSafe = (rel) => {
-    const parts = rel.split('/');
-    let cur = realSkillRoot;
-    for (let i = 0; i < parts.length; i += 1) {
-      cur = path.join(cur, parts[i]);
-      const st = lstatOrNull(cur, rel);
-      if (!st || st.isSymbolicLink()) return null;
-      if (i < parts.length - 1 ? !st.isDirectory() : !st.isFile()) return null;
+    try {
+      const parts = rel.split('/');
+      let cur = realSkillRoot;
+      for (let i = 0; i < parts.length; i += 1) {
+        cur = path.join(cur, parts[i]);
+        const st = lstatOrNull(cur, rel);
+        if (!st || st.isSymbolicLink()) return null;
+        if (i < parts.length - 1 ? !st.isDirectory() : !st.isFile()) return null;
+      }
+      const real = fs.realpathSync(cur);
+      if (!isInside(realSkillRoot, real)) return null;
+      return fs.readFileSync(real);
+    } catch {
+      return null;
     }
-    const real = fs.realpathSync(cur);
-    if (!isInside(realSkillRoot, real)) return null;
-    return fs.readFileSync(real);
   };
 
   const decBuf = readSafe('references/DECISIONS.md');

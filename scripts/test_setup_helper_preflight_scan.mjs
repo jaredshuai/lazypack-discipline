@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SKILL_SRC = path.join(REPO_ROOT, 'skills', 'lazypack-setup');
@@ -507,6 +507,49 @@ test('preflight full 模式拒收非 Git 目录与损坏 .git/index；scan 如�
   const hookMgr = scanEnv.facts.find((f) => f.id === 'hooks:manager').value;
   assert.equal(hookMgr.coreHooksPathEffective, null);
   assert.equal(hookMgr.coreHooksPathLocal, null);
+});
+
+test('preflight：缺失 skillRoot 与不可读 issue-tracker/常驻入口均返回结构化失败而非崩溃', async (t) => {
+  const ws = makeWorkspace(t);
+  const { runPreflight } = await import(pathToFileURL(path.join(ws.skill, 'scripts', 'setup_probe.mjs')).href);
+  const missingSkill = path.join(ws.root, 'missing-skill-dir');
+  const pf = runPreflight({ cwd: ws.repo, scope: 'full', skillRoot: missingSkill });
+  assert.equal(pf.schema, 'lazypack-preflight/1');
+  assert.equal(pf.ok, false);
+  assert.equal(pf.checks.packageIntegrity.ok, false);
+  assert.equal(pf.checks.fixedLayerSnapshot.ok, false);
+  assert.ok(pf.blockingReasons.some((r) => r.includes('PACKAGE_INTEGRITY_FAILED')));
+  assert.ok(pf.blockingReasons.some((r) => r.includes('FIXED_LAYER_INVALID')));
+
+  if (!IS_WINDOWS && typeof process.getuid === 'function' && process.getuid() !== 0) {
+    const trackerAbs = path.join(ws.repo, 'docs', 'agents', 'issue-tracker.md');
+    fs.chmodSync(trackerAbs, 0o000);
+    try {
+      const pfOut1 = path.join(ws.out, 'pf-unreadable-tracker.json');
+      runHelper(ws, ['preflight', '--cwd', ws.repo, '--out', pfOut1], { expect: EXIT.ERROR });
+      const res1 = JSON.parse(fs.readFileSync(pfOut1, 'utf8'));
+      assert.equal(res1.schema, 'lazypack-preflight/1');
+      assert.equal(res1.ok, false);
+      assert.equal(res1.checks.issueTracker.ok, false);
+      assert.ok(res1.blockingReasons.some((r) => r.includes('PREFLIGHT_ISSUE_TRACKER_UNSAFE')));
+    } finally {
+      if (fs.existsSync(trackerAbs)) fs.chmodSync(trackerAbs, 0o644);
+    }
+
+    const agentsAbs = path.join(ws.repo, 'AGENTS.md');
+    fs.chmodSync(agentsAbs, 0o000);
+    try {
+      const pfOut2 = path.join(ws.out, 'pf-unreadable-agents.json');
+      runHelper(ws, ['preflight', '--cwd', ws.repo, '--out', pfOut2], { expect: EXIT.ERROR });
+      const res2 = JSON.parse(fs.readFileSync(pfOut2, 'utf8'));
+      assert.equal(res2.schema, 'lazypack-preflight/1');
+      assert.equal(res2.ok, false);
+      assert.equal(res2.checks.residentEntry.ok, false);
+      assert.ok(res2.blockingReasons.some((r) => r.includes('PREFLIGHT_RESIDENT_UNSAFE')));
+    } finally {
+      if (fs.existsSync(agentsAbs)) fs.chmodSync(agentsAbs, 0o644);
+    }
+  }
 });
 
 test('scan --items 4：package.json 为 symlink 退出 1', (t) => {

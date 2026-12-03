@@ -9,6 +9,14 @@
 
 ## 每轮记录
 
+### 2026-12-03 PR #147 Codex 复审两条 P2 修复收口（`setup_probe.mjs` 预检容错）
+
+- 检查范围：P1–P5、P8–P11 全部 9 条；核对 `chatgpt-codex-connector[bot]` 提出的 3 条 P2 意见（非 Git 仓阻断已于 `2e43a89` 修完，另两项涉及缺失 `skillRoot` 与不可读 `issue-tracker.md` 时 `preflight` 抛裸异常）及同类 `inspectResidentEntry` 读盘逻辑，确认 `docs/DECISIONS.md` 与 `skills/lazypack-setup/references/DECISIONS.md` 零改动，本条不写任何仓外本地路径。
+- 依据版本：开工 `2e43a89`；收尾为本轮 `feat/setup-pipeline-final-slice` 工作区；声明文件 `docs/agents/doc-pairs.md`，检查器 `node scripts/check_doc_pairs.mjs`。
+- 处理结果：已同步；`skills/lazypack-setup/scripts/setup_probe.mjs` 在 `inspectFixedLayerSnapshot`、`checkIssueTrackerSubstantive`、`probeResidentCandidate` 与 `inspectResidentEntry` 均加入 `try/catch` 保护，确保缺少/损坏 `skillRoot` 或不可读 `docs/agents/issue-tracker.md`/`AGENTS.md` 时结构化返回 `lazypack-preflight/1` 阻断报告与退出码 1；在 `scripts/test_setup_helper_preflight_scan.mjs` 补齐缺失 `skillRoot`（全平台）与 `0o000` 不可读文件（POSIX 非 root）回归，并重新生成 `skills/lazypack-setup/MANIFEST.json`。
+- 未覆盖范围：`chmod 0o000` 不可读回归仅在 POSIX 非 root 下运行，Windows 本机仅执行缺失 `skillRoot` 回归并在远端 Linux/macOS CI 补齐 POSIX 场景；离线测试不连接远端；未新建 worktree、未使用 Docker、未改任何 `DECISIONS.md`。
+- 未决事项：待刷新清单、完成本地全部门禁并推送本轮修复后，核销 5 条已修评审线程并跟踪新 HEAD 上远端三平台 CI 全绿即可合并（关联 PR #147 / `#113`）。
+
 ### 2026-12-03 PR #147 首轮 CI 与两路评审（Cubic 22 项 + Qoder CN 6 项）修复收口
 
 - 检查范围：P1–P5、P8–P11 全部 9 条；逐条核对 Ubuntu/macOS 首轮 CI 失败、`cubic-dev-ai` 23 条建议与 `qodercn-review` 6 条意见，审校 `setup_probe.mjs`、`setup_register.mjs`、`setup_restore_report.mjs`、`setup_helper.mjs`、`references/setup-pipeline.md`、`docs/agents/clean-room-install.md`、`docs/ARTIFACTS.md`、`MANIFEST.json` 及四份测试套件，确认 `docs/DECISIONS.md` 与 `skills/lazypack-setup/references/DECISIONS.md` 零改动，本条不写任何仓外本地路径。
