@@ -282,10 +282,62 @@ export function writeAtomicFileBuffer(dest, dataBuf, { mode = 0o600 } = {}) {
   }
 }
 
+/**
+ * 原子独占新建目标文件（绝不覆盖已存在文件；用于无基线新建路径防 TOCTOU 并发覆盖）。
+ * 先写入同目录独占临时文件，再通过硬链接发布（不覆写既有 dest）；不支持硬链接时退回 O_EXCL。
+ */
+export function writeExclusiveNewFileBuffer(dest, dataBuf, { mode = 0o644 } = {}) {
+  const dir = path.dirname(dest);
+  const tmp = path.join(dir, `.tmp-excl-${process.pid}-${crypto.randomBytes(6).toString('hex')}`);
+  let tmpCreated = false;
+  try {
+    const fd = fs.openSync(tmp, 'wx', mode);
+    tmpCreated = true;
+    try {
+      if (process.platform !== 'win32') fs.fchmodSync(fd, mode);
+      fs.writeFileSync(fd, dataBuf);
+    } finally {
+      fs.closeSync(fd);
+    }
+    try {
+      fs.linkSync(tmp, dest);
+      return;
+    } catch (err) {
+      if (!['EXDEV', 'EPERM', 'ENOSYS', 'ENOTSUP'].includes(err?.code)) {
+        throw err;
+      }
+    }
+  } finally {
+    if (tmpCreated) {
+      try { fs.unlinkSync(tmp); } catch { /* 清理临时硬链接或孤儿文件 */ }
+    }
+  }
+
+  let destFd;
+  let destCreated = false;
+  let committed = false;
+  try {
+    destFd = fs.openSync(dest, 'wx', mode);
+    destCreated = true;
+    if (process.platform !== 'win32') fs.fchmodSync(destFd, mode);
+    fs.writeFileSync(destFd, dataBuf);
+    committed = true;
+  } finally {
+    if (destFd !== undefined) {
+      try { fs.closeSync(destFd); } catch { /* ignore */ }
+    }
+    if (destCreated && !committed) {
+      try { fs.unlinkSync(dest); } catch { /* 清理半成品文件 */ }
+    }
+  }
+}
+
 export function sanitizedToolEnv() {
   const env = { ...process.env };
-  for (const key of GIT_OVERRIDE_ENV) {
-    delete env[key];
+  for (const key of Object.keys(env)) {
+    if (/^GIT_/i.test(key)) {
+      delete env[key];
+    }
   }
   return env;
 }
@@ -427,16 +479,20 @@ export function checkIssueTrackerSubstantive(repoRoot) {
     };
   }
   const text = normalizeTemplateText(fs.readFileSync(target.abs, 'utf8'));
-  const stripped = stripHtmlComments(text);
-  const lines = stripped.split('\n');
+  const annotated = annotateMarkdownFences(text);
   let bodyLines = 0;
-  for (let i = 0; i < lines.length; i += 1) {
-    if (/^ {0,3}(?:`{3,}|~{3,})/.test(lines[i])) continue;
-    const trimmed = lines[i].trim();
+  for (let i = 0; i < annotated.length; i += 1) {
+    const entry = annotated[i];
+    if (entry.insideFence) continue;
+    const trimmed = entry.visible.trim();
     if (!trimmed) continue;
     if (/^#{1,6}(?:\s|$)/.test(trimmed)) continue;
     if (/^(?:(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})$/.test(trimmed)) continue;
-    if (i + 1 < lines.length && /^(?:=+|-+)[ \t]*$/.test(lines[i + 1].trim())) {
+    if (
+      i + 1 < annotated.length &&
+      !annotated[i + 1].insideFence &&
+      /^(?:=+|-+)[ \t]*$/.test(annotated[i + 1].visible.trim())
+    ) {
       i += 1; // 跳过 Setext 标题文本行及其下划线
       continue;
     }
@@ -603,6 +659,8 @@ export function probeGitWorkspace(repoRoot) {
       superproject: null,
       dirty: false,
       dirtyTargetPaths: [],
+      statusOk: false,
+      statusError: null,
       gitAvailable: topProc.error === null
     };
   }
@@ -616,7 +674,11 @@ export function probeGitWorkspace(repoRoot) {
   const isSubmoduleOrNested = Boolean(superproject || !isWorktreeRoot);
 
   const statusProc = runReadOnlyGit(repoRoot, ['status', '--porcelain=v1', '-z']);
-  const dirtyPaths = statusProc.exit === 0 ? parsePorcelainZPaths(statusProc.stdout) : [];
+  const statusOk = !statusProc.error && statusProc.exit === 0;
+  const statusError = statusOk
+    ? null
+    : (statusProc.error ?? (statusProc.stderr.trim() || `git status 退出码 ${statusProc.exit}`));
+  const dirtyPaths = statusOk ? parsePorcelainZPaths(statusProc.stdout) : [];
   const managedSet = new Set(MANAGED_AND_SEED_PATHS);
   const dirtyTargetPaths = dirtyPaths.filter((p) => managedSet.has(p));
 
@@ -627,8 +689,10 @@ export function probeGitWorkspace(repoRoot) {
     gitDirKind,
     isSubmoduleOrNested,
     superproject,
-    dirty: dirtyPaths.length > 0,
+    dirty: statusOk ? dirtyPaths.length > 0 : null,
     dirtyTargetPaths,
+    statusOk,
+    statusError,
     gitAvailable: true
   };
 }
@@ -966,8 +1030,9 @@ export function runPreflight({ cwd, scope = 'full', skillRoot }) {
   const gitProbe = probeGitWorkspace(realRoot);
   const boundaries = scanRepoBoundaries(realRoot);
   const gitSubdirBlock = gitProbe.isGitRepo && !gitProbe.isWorktreeRoot;
+  const gitOk = gitProbe.isGitRepo && gitProbe.isWorktreeRoot && gitProbe.statusOk;
   const git = {
-    ok: !gitSubdirBlock && (scope === 'docs-only' ? gitProbe.isGitRepo : true),
+    ok: gitOk,
     ...gitProbe,
     nestedGitRoots: boundaries.nestedGitRoots,
     submodulePaths: boundaries.submodulePaths,
@@ -977,16 +1042,23 @@ export function runPreflight({ cwd, scope = 'full', skillRoot }) {
     blockingReasons.push(
       `GIT_SUBDIR_NOT_WORKTREE_ROOT: --cwd 落在父 Git 仓库子目录（实际工作树根为 ${gitProbe.toplevel}），拒绝操作父仓根目录与配置`
     );
-  }
-  if (scope === 'docs-only' && !gitProbe.isGitRepo) {
-    blockingReasons.push('DOCS_ONLY_NOT_GIT_REPO: --scope docs-only 需要目标目录为 Git 仓库根');
+  } else if (!gitProbe.isGitRepo) {
+    blockingReasons.push(
+      scope === 'docs-only'
+        ? 'DOCS_ONLY_NOT_GIT_REPO: --scope docs-only 需要目标目录为 Git 仓库根'
+        : 'PREFLIGHT_NOT_GIT_REPO: 目标目录不是 Git 仓库根（请先初始化独立 Git 仓库后再运行 /lazypack-setup）'
+    );
+  } else if (!gitProbe.statusOk) {
+    blockingReasons.push(
+      `GIT_STATUS_FAILED: 无法读取 Git 工作区状态（${gitProbe.statusError ?? '未知错误'}）`
+    );
   }
 
   const issueTracker = checkIssueTrackerSubstantive(realRoot);
   const residentEntry = inspectResidentEntry(realRoot);
   const hasDocsDir = boundaries.docsDirsPresent.length > 0;
   const docsOnlyReady = {
-    ok: gitProbe.isGitRepo && gitProbe.isWorktreeRoot && hasDocsDir,
+    ok: gitOk && hasDocsDir,
     applicable: scope === 'docs-only',
     hasDocsDir,
     docsDirsPresent: boundaries.docsDirsPresent
@@ -1022,8 +1094,8 @@ export function runPreflight({ cwd, scope = 'full', skillRoot }) {
   }
 
   const ok = scope === 'full'
-    ? directory.ok && packageIntegrity.ok && fixedLayerSnapshot.ok && !gitSubdirBlock && issueTracker.ok && residentEntry.ok
-    : directory.ok && packageIntegrity.ok && fixedLayerSnapshot.ok && docsOnlyReady.ok;
+    ? directory.ok && packageIntegrity.ok && fixedLayerSnapshot.ok && gitOk && issueTracker.ok && residentEntry.ok
+    : directory.ok && packageIntegrity.ok && fixedLayerSnapshot.ok && gitOk && docsOnlyReady.ok;
 
   let relayHint = null;
   if (scope === 'full' && (!issueTracker.ok || !residentEntry.ok)) {
@@ -1561,6 +1633,8 @@ export function scanRepoProbes(repoRoot, { scope = 'full', items = null, scanExi
         isWorktreeRoot: gitProbe.isWorktreeRoot,
         gitDirKind: gitProbe.gitDirKind,
         isSubmoduleOrNested: gitProbe.isSubmoduleOrNested,
+        statusOk: gitProbe.statusOk,
+        ...(gitProbe.statusError ? { statusError: gitProbe.statusError } : {}),
         dirty: gitProbe.dirty,
         dirtyTargetPaths: gitProbe.dirtyTargetPaths
       },

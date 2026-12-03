@@ -7,7 +7,7 @@
 | 项 | 阶段 | 说明 |
 |---|---|---|
 | 第 1 步：前置双检 | `preflight` | 校验目标目录存在/可写、独立 Git worktree 根与嵌套/越界防线、随包 `package_manifest.mjs check` 与固定层快照、`issue-tracker.md` 非空及常驻入口 `## Agent skills` 作用域，支持 `--scope docs-only` 快速入口，并产出待 AI 语义核验项 `aiChecksRequired` |
-| 第 2 步第 1–10 项：全量只读探测与读回 | `scan`、`readback`、`plan` | `scan` 默认保持 `covers: [4]` 兼容；传 `--scope docs-only` 或 `--items all`/`1,2,...` 时全量探测 1–10 项机器事实（固定 `source: "machine"`）。`readback` 只读读回 `.githooks/pre-commit`；AI 仅补充 `judgments`（`source: "ai"`），不得改写 `facts`/`machineFp` |
+| 第 2 步第 1–10 项：全量只读探测与读回 | `scan`、`readback`、`plan` | `scan` 默认保持 `covers: [4]` 兼容；传 `--scope docs-only` 时始终扫描文档子集 `[1,2,7,8,10]`（即使同时传 `--items all`）；在 `--scope full`（默认）下传 `--items all` 探测 1–10 项全量机器事实（`source: "machine"`），传 `--items 1,2,...` 按指定项号探测。`readback` 只读读回 `.githooks/pre-commit`；AI 仅补充 `judgments`（`source: "ai"`），不得改写 `facts`/`machineFp` |
 | 第 3 步 3.A–3.D：回答校验与条件归一 | `normalize-answers` | 将 `step3_answers` 或半结构化 `lazypack-answers/1` 校验并归一为规范回答：多选/自由文本解析与冲突保底 `pending`、`decisions-only` vs `暂不配置`、`raw_qa` 仓外别名 `bound`/`unbound` 与仓内 6 项守门、`repo-visibility` 默认 `public-repo`、全拒绝 `hookManager=none`、`3.C` 冲突、`3.D` 开关、`origin: "preset"` 预置提示与重跑零提问标记 |
 | 第 5 步第 1–4 项：清单、批量安装、可调用核验与基线 | `plan`、`render`、`execute`、`verify` | 声明式 `answers.setup.preset` 派生最小新仓初始化与按项补缺、单次去重批量安装（最多重试 1 次且不宣称自动完全回滚）、逐项 `--version` 可调用核验与只读基线检查，并由条件分支物化 Hook |
 | 第 5 步第 5–7 项：托管块、登记册与常驻入口 | `plan`、`render`、`execute`、`verify` | 组装托管块 spec（含条件物化）与缺省种子动作；第 5.6 步 `artifacts-register-write` 覆盖 `docs/ARTIFACTS.md` 零写入门禁、整文件保护、写前重读防并发、受管区+Section 3 内存合并（示例注释前插入、保留 BOM/混合换行/旧表头/人工行）、单次原子写与 `artifacts-register` 核验；同轮自动排在常驻入口前以生成 4/4 指针 |
@@ -32,7 +32,7 @@ node scripts/setup_helper.mjs report --result <result.json> [--result <result2.j
 
 - 只用 Node 标准库。路径相对 skill 目录；各子命令的协作模块位于 `scripts/setup_probe.mjs`、`scripts/setup_register.mjs`、`scripts/setup_restore_report.mjs`。
 - `--cwd` 对 `preflight`、`scan`、`readback`、`normalize-answers`、`plan`、`execute`、`verify`、`restore` 必填（不带退出 2）；`report` 至少需要一个 `--result <result.json>`（支持可重复 `--result` 合并两阶段结果）；无子命令退出 2；`--help` 退出 0。
-- 中间产物（`preflight.json`、`facts.json`、`readback.json`、`answers.json`、`setup-plan.json`、`baseline.json`、`execution.json`、`rollback.json`、`result.json`、`restore.json`、`report.md`）都必须放在**目标仓之外**的系统临时目录下（先取真实路径再用）。运行目录由 AI 在运行前建好，`--out`、`--execution-out` 或 `--rollback-out` 父目录不存在、位于符号链接下、落在目标仓内、或与该命令任一输入文件相同时均退出 3，不写入。`restore` 的 `--rollback` 同样拒绝仓内或经符号链接路径（退出 3）。
+- 中间产物（`preflight.json`、`facts.json`、`readback.json`、`answers.json`、`setup-plan.json`、`baseline.json`、`execution.json`、`rollback.json`、`result.json`、`restore.json`、`report.md`）都必须放在**目标仓之外**的系统临时目录下（先取真实路径再用）。运行目录由 AI 在运行前建好；`--out`、`--execution-out` 或 `--rollback-out` 会先解析父目录真实路径，若父目录不存在、目标路径本身是符号链接/非普通文件/存在多个硬链接、解析后落在目标仓内、或与该命令任一输入文件相同时均退出 3，不写入。输入产物 `--baseline`、`--execution` 与 `restore --rollback` 另逐级校验，路径落在目标仓内或经过符号链接/Junction 时均拒绝读取（退出 3）。
 - 运行成功后由 AI 清理临时目录；`execute` 中途失败时保留临时证据目录并尽量写入 `rollback.json`，错误信息会输出 `已完成动作`、`恢复证据目录` 与 `回滚快照` 路径。
 
 退出码：
@@ -67,7 +67,7 @@ node scripts/setup_helper.mjs report --result <result.json> [--result <result2.j
 |---|---|
 | `schema` | 固定为 `lazypack-facts/1` |
 | `scope` | `full` 或 `docs-only` |
-| `covers` | 本次探测的 `SKILL.md` 第 2 步项号：默认无 `--items` 的 `scan` 输出 `[4]`；`--scope docs-only` 输出 `[1,2,7,8,10]`；`--items all` 输出 `[1,2,3,4,5,6,7,8,9,10]`；`readback` 输出 `[7]` |
+| `covers` | 本次探测的 `SKILL.md` 第 2 步项号：默认无 `--items` 的 `scan` 输出 `[4]`；`--scope docs-only` 始终输出 `[1,2,7,8,10]`；`--scope full --items all` 输出 `[1,2,3,4,5,6,7,8,9,10]`；`readback` 输出 `[7]` |
 | `facts` | 工具查到的事实，按 `id` 的码点升序；每项固定 `source: "machine"` |
 | `judgments` | AI 的判断。`scan` 输出空数组，由 AI 追加（固定 `source: "ai"`） |
 | `machineFp` | `facts` 段的摘要，不含 `judgments` |

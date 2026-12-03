@@ -112,7 +112,7 @@ node scripts/run_tests.mjs test_clean_room_install
 | 5（最终产物检查） | 最终核验与验证结果文件 | 入口 | `setup_helper.mjs verify --baseline` 委托 `managed_blocks.mjs verify`（用 `execute` 用过的写前基线）及 `artifacts-register` 核验并写出 `lazypack-result/1`。这一条在 `SKILL.md` 里没有编号 |
 | 6 | 诚实完成报告 | 入口 | 全部夹具均调用 `setup_helper.mjs report` 渲染 Markdown 报告，断言「回答来自预置文件」、未省略 `hook-runtime`、`py-new` exit=5、`doc-stale` 受保护原样、`install-failed` 与 `rollbackClaim=false` 及联合 `--restore` 报告；报告外 AI 补充解释不在净室实跑 |
 
-## 没有确定性入口的环节
+## 测试辅助与仍由 AI 承担的环节
 
 经过 #114/#128/#113 迁移及收官切片后，第 1 步（`preflight`）、第 2 步第 1–10 项（`scan`/`readback`）、第 3 步（`normalize-answers`）、第 4 步草案清单（`render`）、第 5 步第 1–9 项（含第 5.6 步 `artifacts-register-write` 与第 5.9 步 `restore`）、末尾最终产物检查（`verify`）与第 6 步完成报告渲染（`report`）**全部可判定部分现已具备包内确定性入口**（`setup_helper.mjs` 及其同包模块）。原由测试胶水手算留存策略的 `buildRetention` 已随本轮彻底退场。
 

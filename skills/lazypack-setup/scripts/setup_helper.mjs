@@ -100,7 +100,9 @@ import {
   capturePreStateSnapshot,
   recordAgentPostState,
   restoreFromSnapshot,
-  renderHonestyReport
+  renderHonestyReport,
+  sampleAgentWriteState,
+  collectParentRelDirs
 } from './setup_restore_report.mjs';
 
 export {
@@ -3665,7 +3667,12 @@ const hasExecBits = (mode) => (mode & 0o111) === 0o111;
 const describeHooksPath = (value) => (value === null ? '未设置' : `「${value}」`);
 
 function runGit(repoRoot, args, { timeout = GIT_TIMEOUT_MS } = {}) {
-  const proc = spawnSync('git', ['-C', repoRoot, ...args], { encoding: 'utf8', timeout, windowsHide: true });
+  const proc = spawnSync('git', ['-C', repoRoot, ...args], {
+    env: sanitizedToolEnv(),
+    encoding: 'utf8',
+    timeout,
+    windowsHide: true
+  });
   const timedOut = proc.error?.code === 'ETIMEDOUT';
   return {
     exit: proc.error ? null : proc.status,
@@ -3883,6 +3890,7 @@ function actionAlreadyApplied(repoRoot, action, baselineEntry = null, { conditio
   if (isArtifactsRegisterAction(action)) {
     const resolvedCommands = execution?.resolvedSlots ? buildCommandsFromSlots(execution.resolvedSlots) : null;
     return artifactsRegisterAlreadyApplied(repoRoot, action, {
+      baselineEntry,
       resolvedCommands,
       sampleArtifactStateFn: sampleArtifactState
     });
@@ -4825,8 +4833,18 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null, execut
   };
   let succeeded = false;
   let rollbackSnapshot = null;
+  const agentWrites = new Map();
+  const agentCreatedDirs = new Set();
+  let hooksSetWritten = false;
+  const markAgentFileWritten = (relPath) => {
+    agentWrites.set(relPath, sampleAgentWriteState(repoRoot, relPath));
+    for (const dirRel of collectParentRelDirs(relPath)) {
+      agentCreatedDirs.add(dirRel);
+    }
+  };
   try {
     rollbackSnapshot = capturePreStateSnapshot({ repoRoot, plan });
+    const snapshotKnownFiles = new Set((rollbackSnapshot.files ?? []).map((f) => f.path));
     if (managedPaths.length > 0 && !activeBaseline) {
       const filesJson = path.join(tempRoot, 'files.json');
       const tempBaseline = path.join(tempRoot, 'baseline.json');
@@ -4838,7 +4856,11 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null, execut
 
     for (const action of actions) {
       if (MANIFEST_ACTIONS.has(action.action)) {
-        results.push(executeManifestAction(repoRoot, action, plan.targetBaseline[action.path]));
+        const mRes = executeManifestAction(repoRoot, action, plan.targetBaseline[action.path]);
+        results.push(mRes);
+        if (mRes.status !== 'preserved' && mRes.status !== 'noop') {
+          markAgentFileWritten(action.path);
+        }
       } else if (action.action === 'dep-install') {
         if (action.policy === 'no-install' || action.effect === 'skip') {
           installState = {
@@ -4871,6 +4893,11 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null, execut
           const ok = Boolean(lastProc && !lastProc.timedOut && !lastProc.spawnError && lastProc.exit === 0);
           const diff = diffDepArtifacts(repoRoot, beforeSnap);
           const residualFiles = diff.files;
+          for (const rel of residualFiles) {
+            if (snapshotKnownFiles.has(rel)) {
+              agentWrites.set(rel, sampleAgentWriteState(repoRoot, rel));
+            }
+          }
           const residualScanIncomplete = !ok && diff.incomplete;
           const detail = lastProc
             ? (lastProc.stderr || lastProc.stdout || lastProc.spawnError || (lastProc.timedOut ? `超时（${TOOL_TIMEOUT_MS} ms）` : '')).trim().slice(-2000)
@@ -5007,7 +5034,9 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null, execut
         const output = executeCommand(repoRoot, [managed, 'write', '--cwd', repoRoot, '--baseline', activeBaseline, '--spec', spec]);
         let parsed;
         try { parsed = JSON.parse(output); } catch { parsed = { status: 'written' }; }
-        results.push({ path: action.path, action: action.action, status: parsed.status ?? 'written' });
+        const writtenStatus = parsed.status ?? 'written';
+        if (writtenStatus !== 'noop') markAgentFileWritten(action.path);
+        results.push({ path: action.path, action: action.action, status: writtenStatus });
       } else if (isArtifactsRegisterAction(action)) {
         const curSlots = ensureResolvedSlots();
         const resolvedCommands = curSlots ? buildCommandsFromSlots(curSlots) : null;
@@ -5015,6 +5044,7 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null, execut
           resolvedCommands,
           sampleArtifactStateFn: sampleArtifactState
         });
+        if (regRes.status !== 'noop') markAgentFileWritten(action.path);
         results.push({
           path: action.path,
           action: action.action,
@@ -5042,6 +5072,7 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null, execut
             }
             throw err;
           }
+          markAgentFileWritten(action.path);
           results.push({ path: action.path, action: action.action, status: 'created' });
         }
       } else if (action.action === 'directory-create-if-absent') {
@@ -5054,6 +5085,10 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null, execut
           throw new CliError(EXIT.ERROR, `TARGET_BASELINE_DRIFT_BLOCKED: 目录目标在执行期间意外出现：${action.path}`);
         } else {
           fs.mkdirSync(abs, { recursive: true });
+          agentCreatedDirs.add(action.path);
+          for (const dirRel of collectParentRelDirs(action.path)) {
+            agentCreatedDirs.add(dirRel);
+          }
           results.push({ path: action.path, action: action.action, status: 'created' });
         }
       } else if (action.action === 'changelog-init-if-absent') {
@@ -5078,6 +5113,7 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null, execut
           if (child.status === 0 && parsed?.status === 'created') {
             const after = resolveSafeRepoTarget(repoRoot, action.path, { expectedKind: 'file' });
             if (!after.stat) throw new CliError(EXIT.ERROR, 'CHANGELOG 初始化报告 created 但文件不存在');
+            markAgentFileWritten(action.path);
             results.push({ path: action.path, action: action.action, status: 'created' });
           } else if (child.status === 1 && parsed?.status === 'exists-kept') {
             throw new CliError(EXIT.ERROR, `TARGET_CONCURRENT_WRITE_BLOCKED: CHANGELOG 在初始化前被并发创建：${action.path}`);
@@ -5098,6 +5134,7 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null, execut
           if (written.error || written.exit !== 0) {
             throw new CliError(EXIT.ERROR, `写入本地 ${action.key} 失败：${written.error ?? `git 退出码 ${written.exit}`} ${written.stderr.trim()}`.trim());
           }
+          hooksSetWritten = true;
           const directValues = runGit(repoRoot, ['config', '--local', '--no-includes', '--null', '--get-all', action.key]);
           const after = readEffectiveHooksPath(repoRoot).value;
           if (directValues.error || directValues.exit !== 0 || directValues.stdout !== `${action.value}\0` || after !== action.value) {
@@ -5127,6 +5164,7 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null, execut
             throw new CliError(EXIT.ERROR, `TARGET_BASELINE_DRIFT_BLOCKED: ${action.path} 的权限自出计划后变了（批准 ${expectedCurrent}，现在 ${liveText}），不 chmod`);
           }
           fs.chmodSync(abs, live | 0o111);
+          markAgentFileWritten(action.path);
           const after = fs.lstatSync(abs).mode & 0o777;
           if (!hasExecBits(after) || octal3(after) !== action.mode) {
             throw new CliError(EXIT.ERROR, `chmod 后 ${action.path} 的权限位是 ${octal3(after)}，与计划的 ${action.mode} 不一致`);
@@ -5140,10 +5178,22 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null, execut
     let rollbackExtra = '';
     if (rollbackSnapshot) {
       try {
-        const partialRollback = recordAgentPostState(rollbackSnapshot, { repoRoot, results, installState });
+        const partialRollback = recordAgentPostState(rollbackSnapshot, {
+          repoRoot,
+          results,
+          installState,
+          agentWrites,
+          agentCreatedDirs,
+          hooksWriteState: { writtenValue: hooksSetWritten ? '.githooks' : null }
+        });
         const rollbackTemp = path.join(tempRoot, 'rollback.json');
         writeRollbackOutputFile(rollbackTemp, partialRollback);
-        rollbackExtra = `\n回滚快照：${rollbackTemp}`;
+        if (activeRollbackOut) {
+          writeRollbackOutputFile(activeRollbackOut, partialRollback);
+          rollbackExtra = `\n回滚快照：${activeRollbackOut}\n内部回滚副本：${rollbackTemp}`;
+        } else {
+          rollbackExtra = `\n回滚快照：${rollbackTemp}`;
+        }
       } catch {
         rollbackExtra = '';
       }
@@ -5184,7 +5234,14 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null, execut
     actions: results
   };
   if (activeRollbackOut && rollbackSnapshot) {
-    const finalRollback = recordAgentPostState(rollbackSnapshot, { repoRoot, results, installState });
+    const finalRollback = recordAgentPostState(rollbackSnapshot, {
+      repoRoot,
+      results,
+      installState,
+      agentWrites,
+      agentCreatedDirs,
+      hooksWriteState: { writtenValue: hooksSetWritten ? '.githooks' : null }
+    });
     writeRollbackOutputFile(activeRollbackOut, finalRollback);
     executionPayload.rollbackPath = activeRollbackOut;
   }

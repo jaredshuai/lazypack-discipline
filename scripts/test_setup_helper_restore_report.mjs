@@ -12,12 +12,35 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SKILL_SRC = path.join(REPO_ROOT, 'skills', 'lazypack-setup');
 const IS_WINDOWS = process.platform === 'win32';
 const EXIT = { OK: 0, ERROR: 1, USAGE: 2, UNSAFE: 3, STALE: 4 };
+
+function worktreeSnapshot(repo) {
+  const out = {};
+  const walk = (dir) => {
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (dir === repo && ent.name === '.git') continue;
+      const abs = path.join(dir, ent.name);
+      const rel = path.relative(repo, abs).split(path.sep).join('/');
+      if (ent.isSymbolicLink()) {
+        out[rel] = `symlink:${fs.readlinkSync(abs)}`;
+      } else if (ent.isDirectory()) {
+        out[`${rel}/`] = 'dir';
+        walk(abs);
+      } else {
+        const st = fs.statSync(abs);
+        const mode = IS_WINDOWS ? 'win' : (st.mode & 0o777).toString(8).padStart(3, '0');
+        out[rel] = `${crypto.createHash('sha256').update(fs.readFileSync(abs)).digest('hex')}:${mode}`;
+      }
+    }
+  };
+  walk(repo);
+  return out;
+}
 
 function makeWorkspace(t, { initGit = true } = {}) {
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'lazypack-rest-rep-')));
@@ -173,15 +196,21 @@ test('第 5.9 步 restore：精确删除新建文件/空目录、还原旧字节
   assert.equal(execRes.rollbackPath, rollbackFile);
   assert.ok(fs.existsSync(rollbackFile));
 
-  // dry-run 不改动任何文件或 Git 配置
-  const hookAfterExec = fs.readFileSync(path.join(ws.repo, '.githooks', 'pre-commit'));
+  // dry-run 不改动任何工作树文件、权限或 Git 配置
+  const worktreeBeforeDry = worktreeSnapshot(ws.repo);
+  const gitConfigBeforeDry = fs.readFileSync(path.join(ws.repo, '.git', 'config'));
+  const hooksBeforeDry = spawnSync('git', ['-C', ws.repo, 'config', '--local', '--get-all', 'core.hooksPath'], { encoding: 'utf8', windowsHide: true });
   const dryOut = path.join(ws.out, 'restore-dry.json');
   runHelper(ws, ['restore', '--cwd', ws.repo, '--rollback', rollbackFile, '--dry-run', '--out', dryOut], { expect: EXIT.OK });
   const dryRes = JSON.parse(fs.readFileSync(dryOut, 'utf8'));
   assert.equal(dryRes.dryRun, true);
   assert.equal(dryRes.completeRollbackClaim, false);
   assert.equal(dryRes.outcome, 'restored-clean');
-  assert.ok(fs.readFileSync(path.join(ws.repo, '.githooks', 'pre-commit')).equals(hookAfterExec), '--dry-run 绝不能删除磁盘文件');
+  assert.deepEqual(worktreeSnapshot(ws.repo), worktreeBeforeDry, '--dry-run 绝不能改写、删改任何工作树文件或权限位');
+  assert.ok(fs.readFileSync(path.join(ws.repo, '.git', 'config')).equals(gitConfigBeforeDry), '--dry-run 绝不能修改 .git/config');
+  const hooksAfterDry = spawnSync('git', ['-C', ws.repo, 'config', '--local', '--get-all', 'core.hooksPath'], { encoding: 'utf8', windowsHide: true });
+  assert.equal(hooksAfterDry.status, hooksBeforeDry.status);
+  assert.equal(hooksAfterDry.stdout, hooksBeforeDry.stdout);
 
   // 真实恢复
   const restOut = path.join(ws.out, 'restore.json');
@@ -207,6 +236,13 @@ test('第 5.9 步 restore：精确删除新建文件/空目录、还原旧字节
 
   const hooksCfg = spawnSync('git', ['-C', ws.repo, 'config', '--local', '--get-all', 'core.hooksPath'], { encoding: 'utf8', windowsHide: true });
   assert.equal(hooksCfg.status, 1, 'core.hooksPath 仅等于代理写入值时应撤销恢复为未设置');
+
+  // 重复执行同一快照：幂等返回 restored-clean 且 gitHooksPath 为 already-restored
+  const secondOut = path.join(ws.out, 'restore-second.json');
+  runHelper(ws, ['restore', '--cwd', ws.repo, '--rollback', rollbackFile, '--out', secondOut], { expect: EXIT.OK });
+  const secondRes = JSON.parse(fs.readFileSync(secondOut, 'utf8'));
+  assert.equal(secondRes.outcome, 'restored-clean');
+  assert.equal(secondRes.gitHooksPath.status, 'already-restored');
 });
 
 test('第 5.9 步 restore：外部手改/core.hooksPath 变更/多值路由均触发 conflict-preserved，非空目录与依赖残留不暴力删除', (t) => {
@@ -278,7 +314,7 @@ test('第 5.9 步 restore：外部手改/core.hooksPath 变更/多值路由均�
   runHelper(ws, ['restore', '--cwd', ws.repo, '--rollback', rollbackFile, '--out', rollbackFile], { expect: EXIT.UNSAFE });
 });
 
-test('第 5.9 步：execute 中途失败在证据目录写出 rollback.json，且支持 POSIX 硬链与跨仓拒恢复防线', (t) => {
+test('第 5.9 步：execute 中途失败在证据目录写出 rollback.json，且支持 POSIX 硬链与跨仓拒恢复防线', async (t) => {
   const ws = makeWorkspace(t);
   const wsOther = makeWorkspace(t);
   fs.writeFileSync(path.join(ws.repo, 'package.json'), JSON.stringify({ name: 'fail-mid', packageManager: 'pnpm@12.3.4' }, null, 2), 'utf8');
@@ -335,19 +371,40 @@ test('第 5.9 步：execute 中途失败在证据目录写出 rollback.json，�
   runHelper(ws, ['plan', '--cwd', ws.repo, '--facts', factsFile, '--answers', hookAnsFile, '--out', hookPlanFile], { expect: EXIT.OK });
   const hookPlan = JSON.parse(fs.readFileSync(hookPlanFile, 'utf8'));
 
-  // 制造 .git/config.lock 阻塞最后一步 git-config-set
+  // 制造 .git/config.lock 阻塞最后一步 git-config-set，并验证 --rollback-out 请求路径在中途失败时同样写出快照
   const gitConfigLock = path.join(ws.repo, '.git', 'config.lock');
   fs.writeFileSync(gitConfigLock, 'locked\n', 'utf8');
-  const failExec = runHelper(ws, ['execute', '--cwd', ws.repo, '--plan', hookPlanFile, '--approved-fp', hookPlan.planFp], { expect: EXIT.ERROR });
+  const requestedMidRollback = path.join(ws.out, 'requested-mid-rollback.json');
+  const failExec = runHelper(
+    ws,
+    ['execute', '--cwd', ws.repo, '--plan', hookPlanFile, '--approved-fp', hookPlan.planFp, '--rollback-out', requestedMidRollback],
+    { expect: EXIT.ERROR }
+  );
   fs.unlinkSync(gitConfigLock);
-  assert.match(failExec.stderr, /回滚快照：(.+rollback\.json)/);
-  const rbMatch = /回滚快照：(.+rollback\.json)/.exec(failExec.stderr);
+  assert.ok(fs.existsSync(requestedMidRollback), 'execute 中途失败时必须写出用户请求的 --rollback-out');
+  assert.match(failExec.stderr, /回滚快照：/);
   const evidenceMatch = /恢复证据目录：([^\r\n]+)/.exec(failExec.stderr);
-  assert.ok(rbMatch && fs.existsSync(rbMatch[1].trim()));
-  const midRollbackPath = rbMatch[1].trim();
+  const internalRbMatch = /内部回滚副本：([^\r\n]+)/.exec(failExec.stderr);
+  assert.ok(internalRbMatch && fs.existsSync(internalRbMatch[1].trim()));
+  const midRollbackPath = requestedMidRollback;
   if (evidenceMatch) t.after(() => fs.rmSync(evidenceMatch[1].trim(), { recursive: true, force: true }));
 
   assert.ok(fs.existsSync(path.join(ws.repo, 'CODING_STANDARDS.md')), '失败前写入的文件确实在盘上');
+
+  // 验证未写入 git-config-set 时即使外部在失败期间设置了 core.hooksPath=.githooks，也不误删
+  const midSnapObj = JSON.parse(fs.readFileSync(midRollbackPath, 'utf8'));
+  assert.equal(midSnapObj.gitHooksPath.agentWrittenValue, null, 'git-config-set 未写入成功绝不可认领 .githooks');
+
+  // POSIX 下新建文件仅修改权限位时触发 conflict-preserved 不误删（先 dryRun 不动盘面，再改回 0o644 还原）
+  if (!IS_WINDOWS) {
+    const newCsPath = path.join(ws.repo, 'CODING_STANDARDS.md');
+    const origMode = fs.statSync(newCsPath).mode & 0o777;
+    fs.chmodSync(newCsPath, 0o755);
+    const modeConflictOut = path.join(ws.out, 'restore-mode-conflict.json');
+    runHelper(ws, ['restore', '--cwd', ws.repo, '--rollback', midRollbackPath, '--dry-run', '--out', modeConflictOut], { expect: EXIT.ERROR });
+    assert.equal(JSON.parse(fs.readFileSync(modeConflictOut, 'utf8')).files.find((f) => f.path === 'CODING_STANDARDS.md').status, 'conflict-preserved');
+    fs.chmodSync(newCsPath, origMode);
+  }
 
   // 跨仓恢复拒绝
   runHelper(ws, ['restore', '--cwd', wsOther.repo, '--rollback', midRollbackPath], { expect: EXIT.ERROR });
@@ -357,7 +414,42 @@ test('第 5.9 步：execute 中途失败在证据目录写出 rollback.json，�
   assert.equal(fs.existsSync(path.join(ws.repo, 'CODING_STANDARDS.md')), false);
   assert.equal(fs.existsSync(path.join(ws.repo, '.githooks', 'pre-commit')), false);
 
-  // POSIX 多硬链接拒恢复保护
+  // POSIX 多硬链接拒恢复保护 & recordAgentPostState 未归属外部并发修改隔离保护
+  const restoreMod = await import(pathToFileURL(path.join(ws.skill, 'scripts', 'setup_restore_report.mjs')).href);
+  {
+    const extWs = makeWorkspace(t);
+    fs.writeFileSync(path.join(extWs.repo, 'README.md'), 'before\n', 'utf8');
+    const dummyPlan = {
+      planFp: 'f'.repeat(64),
+      actions: [
+        { action: 'managed-block-write', path: 'CODING_STANDARDS.md' },
+        { action: 'seed-copy-if-absent', path: 'CHANGELOG.md' },
+        { action: 'directory-create-if-absent', path: 'docs/interviews' }
+      ]
+    };
+    const preSnap = restoreMod.capturePreStateSnapshot({ repoRoot: extWs.repo, plan: dummyPlan });
+    // 模拟：agentWrites 为空（还没写任何文件就中止），此时外部进程改坏了 CODING_STANDARDS.md、建了 docs/interviews、设了 core.hooksPath=.githooks
+    fs.writeFileSync(path.join(extWs.repo, 'CODING_STANDARDS.md'), 'external-created\n', 'utf8');
+    fs.mkdirSync(path.join(extWs.repo, 'docs', 'interviews'), { recursive: true });
+    spawnSync('git', ['-C', extWs.repo, 'config', '--local', 'core.hooksPath', '.githooks'], { encoding: 'utf8', windowsHide: true });
+    const postSnap = restoreMod.recordAgentPostState(preSnap, {
+      repoRoot: extWs.repo,
+      results: [],
+      agentWrites: new Map(),
+      agentCreatedDirs: new Set(),
+      hooksWriteState: { writtenValue: null }
+    });
+    assert.equal(postSnap.gitHooksPath.agentWrittenValue, null);
+    assert.deepEqual(postSnap.createdDirectories, []);
+    const conflictOut = restoreMod.restoreFromSnapshot({ cwd: extWs.repo, snapshot: postSnap });
+    assert.equal(conflictOut.outcome, 'partial-conflict');
+    assert.equal(conflictOut.files.find((f) => f.path === 'CODING_STANDARDS.md').status, 'conflict-preserved');
+    assert.equal(fs.readFileSync(path.join(extWs.repo, 'CODING_STANDARDS.md'), 'utf8'), 'external-created\n', '未归属变更绝不能在恢复时被删除');
+    assert.equal(conflictOut.gitHooksPath.status, 'not-modified');
+    const extHooks = spawnSync('git', ['-C', extWs.repo, 'config', '--local', '--get-all', 'core.hooksPath'], { encoding: 'utf8', windowsHide: true });
+    assert.equal(extHooks.stdout.trim(), '.githooks', '未由代理写入的 core.hooksPath 绝不能被恢复删除');
+  }
+
   if (!IS_WINDOWS) {
     const rbSnap = JSON.parse(fs.readFileSync(midRollbackPath, 'utf8'));
     const entry = rbSnap.files.find((f) => f.path === 'CODING_STANDARDS.md');
@@ -409,8 +501,8 @@ test('第 6 步 report：preset 提示、四态 outcome、ran=false 不省略、
     ],
     slots: [
       { slot: 'format', state: 'install-failed', command: '', provenance: 'install-failed:preset:install-error', baseline: { status: 'not-run', ran: false, exit: null, reason: 'dep-install 失败' }, runtime: { ran: false, reached: null, lines: [] } },
-      { slot: 'test', state: 'wired', command: 'uv run --no-sync pytest', provenance: 'wired:existing:pre-existing', baseline: { status: 'failed (no tests collected)', ran: true, exit: 5 }, runtime: { ran: true, reached: true, lines: ['[lazypack] test check failed!'] } },
-      { slot: 'type', state: 'wired', command: 'pnpm test', provenance: 'wired:preset:recommended', baseline: { status: 'failed (ExitCode 1: no test files found)', summaryTag: 'not-ready', ran: true, exit: 1 }, runtime: { ran: false, reached: null, lines: [] } }
+      { slot: 'type', state: 'wired', command: 'uv run --no-sync ty check', provenance: 'wired:preset:recommended', baseline: { status: 'passed', ran: true, exit: 0 }, runtime: { ran: false, reached: null, lines: [] } },
+      { slot: 'test', state: 'wired', command: 'uv run --no-sync pytest', provenance: 'wired:existing:pre-existing', baseline: { status: 'failed (no tests collected)', ran: true, exit: 5 }, runtime: { ran: true, reached: true, lines: ['[lazypack] test check failed!'] } }
     ],
     provision: {
       install: {
@@ -446,7 +538,9 @@ test('第 6 步 report：preset 提示、四态 outcome、ran=false 不省略、
     actions: [
       { action: 'managed-block-write', path: 'AGENTS.md', effect: 'append', status: 'applied', ok: true }
     ],
-    slots: [],
+    slots: [
+      { slot: 'test', state: 'wired', command: 'pnpm test', provenance: 'wired:preset:recommended', baseline: { status: 'failed (ExitCode 1: no test files found)', summaryTag: 'not-ready', ran: true, exit: 1 }, runtime: { ran: false, reached: null, lines: [] } }
+    ],
     checks: [
       { id: 'managed-blocks', command: 'node managed_blocks.mjs verify', expectExit: 0, exit: 0, ran: true, timedOut: false, status: 'passed', failures: [] },
       { id: 'hook-static', command: 'node verify_hook_install.mjs', expectExit: 0, exit: null, ran: false, timedOut: false, status: 'not-run', reason: '无原生 Hook 写入，不适用' },
@@ -464,12 +558,13 @@ test('第 6 步 report：preset 提示、四态 outcome、ran=false 不省略、
   assert.match(md, /rollbackClaim=false/);
   assert.match(md, /pnpm-lock\.yaml/);
   assert.match(md, /正常收集且无用例（exit=5）/);
-  assert.match(md, /\[not-ready\]/);
+  assert.match(md, /\| `type` \| `wired` \| `uv run --no-sync ty check`/);
+  assert.match(md, /\| `test` \| `wired` \| `pnpm test` \| `wired:preset:recommended` \| .*\[not-ready\]/);
   assert.match(md, /未运行 \(not-run\)/);
   assert.match(md, /Git 调用已验证，但门禁检查失败/);
   assert.match(md, /git config core\.hooksPath \.githooks/);
 
-  // 顺序无关：调换两份 --result 参数顺序产出相同 outcome 与 answersOrigin
+  // 顺序无关：调换两份 --result 参数顺序产出相同 outcome、answersOrigin 与全量合并后的 4 个 slots
   const jsonReversed = JSON.parse(runHelper(ws, [
     'report', '--result', resResident, '--result', resLayer0, '--format', 'json'
   ], { expect: EXIT.OK }).stdout);
@@ -477,6 +572,9 @@ test('第 6 步 report：preset 提示、四态 outcome、ran=false 不省略、
   assert.equal(jsonReversed.outcome, 'blocked');
   assert.equal(jsonReversed.answersOrigin, 'preset');
   assert.equal(jsonReversed.presetSourceNotice, '回答来自预置文件');
+  assert.equal(jsonReversed.slots.length, 4);
+  assert.ok(jsonReversed.slots.some((s) => s.slot === 'test' && s.command === 'uv run --no-sync pytest'));
+  assert.ok(jsonReversed.slots.some((s) => s.slot === 'test' && s.command === 'pnpm test'));
 
   // 无 preset 与无 Hook（全拒绝 noop）表述验证
   const resNoop = writeJson(ws.out, 'result-noop.json', {

@@ -41,24 +41,123 @@ const FILE_SNAPSHOT_ACTIONS = new Set([
   'changelog-init-if-absent',
   'chmod-exec'
 ]);
+const WRITE_STATUSES = new Set([
+  'applied',
+  'created',
+  'create',
+  'patched',
+  'replace',
+  'replaced',
+  'update',
+  'updated',
+  'written',
+  'set',
+  'installed'
+]);
 const HOOKS_PATH_KEY = 'core.hooksPath';
 const GIT_TIMEOUT_MS = 8_000;
 
 const octal3 = (mode) => (mode & 0o777).toString(8).padStart(3, '0');
 
-function sha256FileStream(abs) {
+function sha256FdStream(fd) {
   const hash = crypto.createHash('sha256');
+  const buf = Buffer.allocUnsafe(65536);
+  let read = 0;
+  while ((read = fs.readSync(fd, buf, 0, buf.length, null)) > 0) {
+    hash.update(buf.subarray(0, read));
+  }
+  return hash.digest('hex');
+}
+
+function sha256FileStream(abs) {
   const fd = fs.openSync(abs, 'r');
   try {
-    const buf = Buffer.allocUnsafe(65536);
-    let read = 0;
-    while ((read = fs.readSync(fd, buf, 0, buf.length, null)) > 0) {
-      hash.update(buf.subarray(0, read));
-    }
-    return hash.digest('hex');
+    return sha256FdStream(fd);
   } finally {
     fs.closeSync(fd);
   }
+}
+
+export function sampleAgentWriteState(repoRoot, relPath) {
+  try {
+    const t = resolveSafeRepoTarget(repoRoot, relPath, { expectedKind: 'file' });
+    if (!t.stat) {
+      return { exists: false, sha256: null, mode: null, readError: null };
+    }
+    const sha = t.stat.size > MAX_SNAPSHOT_BYTES ? sha256FileStream(t.abs) : sha256Hex(fs.readFileSync(t.abs));
+    return {
+      exists: true,
+      sha256: sha,
+      mode: octal3(t.stat.mode),
+      readError: null
+    };
+  } catch (err) {
+    return {
+      exists: false,
+      sha256: null,
+      mode: null,
+      readError: err instanceof Error ? err.message : String(err)
+    };
+  }
+}
+
+/**
+ * 紧邻 unlink/rename 前重新通过无跟踪 fd 打开并校验盘面是否仍严格等于 $S_{agent}$。
+ * Node 标准库缺少内核 compare-and-unlink/rename 原语，通过临时文件前置与系统调用前复核将竞争窗口压到最低。
+ */
+function openAndVerifyAgentState(repoRoot, entry, expectedStat = null) {
+  let verifiedTarget;
+  try {
+    verifiedTarget = resolveSafeRepoTarget(repoRoot, entry.path, { expectedKind: 'file' });
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+  if (!verifiedTarget.stat || !verifiedTarget.stat.isFile() || verifiedTarget.stat.nlink !== 1) {
+    return { ok: false, reason: 'missing-or-multi-nlink' };
+  }
+  const flags = fs.constants.O_RDONLY | (process.platform !== 'win32' && fs.constants.O_NOFOLLOW ? fs.constants.O_NOFOLLOW : 0);
+  let fd;
+  try {
+    fd = fs.openSync(verifiedTarget.abs, flags);
+    const st = fs.fstatSync(fd);
+    if (!st.isFile() || st.nlink !== 1) {
+      return { ok: false, reason: `fstat-invalid(nlink=${st.nlink})` };
+    }
+    if (
+      expectedStat &&
+      (st.size !== expectedStat.size || st.mtimeMs !== expectedStat.mtimeMs || st.ino !== expectedStat.ino)
+    ) {
+      return { ok: false, reason: 'stat-changed' };
+    }
+    const sha = st.size > MAX_SNAPSHOT_BYTES ? sha256FdStream(fd) : sha256Hex(fs.readFileSync(fd));
+    const mode = octal3(st.mode);
+    if (sha !== entry.agentSha256) {
+      return { ok: false, reason: 'sha-mismatch' };
+    }
+    if (process.platform !== 'win32' && entry.agentMode && mode !== entry.agentMode) {
+      return { ok: false, reason: 'mode-mismatch' };
+    }
+    return { ok: true, abs: verifiedTarget.abs, stat: st, mode };
+  } catch (err) {
+    return { ok: false, reason: err?.code ?? (err instanceof Error ? err.message : String(err)) };
+  } finally {
+    if (fd !== undefined) {
+      try { fs.closeSync(fd); } catch { /* ignore */ }
+    }
+  }
+}
+
+function stageAtomicReplacementTmp(dest, preBuf, targetMode) {
+  const dir = path.dirname(dest);
+  const tmp = path.join(dir, `.tmp-restore-${process.pid}-${crypto.randomBytes(6).toString('hex')}`);
+  const fd = fs.openSync(tmp, 'wx', targetMode);
+  try {
+    if (process.platform !== 'win32') fs.fchmodSync(fd, targetMode);
+    fs.writeFileSync(fd, preBuf);
+  } finally {
+    fs.closeSync(fd);
+  }
+  return tmp;
 }
 
 function parseNullList(stdout) {
@@ -85,7 +184,7 @@ function runWriteGit(repoRoot, args) {
   };
 }
 
-function collectParentRelDirs(relPath) {
+export function collectParentRelDirs(relPath) {
   const parts = relPath.split('/');
   const out = [];
   for (let i = 1; i < parts.length; i += 1) {
@@ -252,42 +351,97 @@ export function capturePreStateSnapshot({ repoRoot, plan }) {
 
 /**
  * 在 execute 完成或中途失败后采集真实的 $S_{agent}$ 磁盘终态。
+ * 仅将本轮动作/依赖安装显式写过的文件与新建目录归属为代理修改；未归属动作的磁盘变化一律标为 externalConflictDuringExec，禁止在恢复时覆写。
  */
-export function recordAgentPostState(snapshot, { repoRoot, results = [], installState = null } = {}) {
-  for (const entry of snapshot.files) {
-    let stat = null;
-    let abs = null;
-    try {
-      const t = resolveSafeRepoTarget(repoRoot, entry.path, { expectedKind: 'file' });
-      stat = t.stat;
-      abs = t.abs;
-    } catch (err) {
-      entry.agentExists = false;
-      entry.agentSha256 = null;
-      entry.agentMode = null;
-      entry.agentReadError = err instanceof Error ? err.message : String(err);
-      entry.touched = entry.preExists !== false;
-      continue;
+export function recordAgentPostState(
+  snapshot,
+  {
+    repoRoot,
+    results = [],
+    installState = null,
+    agentWrites = null,
+    agentCreatedDirs = null,
+    hooksWriteState = null
+  } = {}
+) {
+  const ownedMap = agentWrites instanceof Map ? agentWrites : null;
+  const fallbackOwnedPaths = new Set();
+  if (!ownedMap) {
+    for (const r of results) {
+      if (typeof r?.path === 'string' && WRITE_STATUSES.has(r.status) && r.action !== 'git-config-set') {
+        fallbackOwnedPaths.add(r.path);
+      }
     }
-    if (!stat) {
-      entry.agentExists = false;
-      entry.agentSha256 = null;
-      entry.agentMode = null;
-    } else {
-      entry.agentExists = true;
-      entry.agentSha256 = stat.size > MAX_SNAPSHOT_BYTES ? sha256FileStream(abs) : sha256Hex(fs.readFileSync(abs));
-      entry.agentMode = octal3(stat.mode);
+    if (installState?.policy === 'run' && Array.isArray(installState.residualFiles)) {
+      for (const rel of installState.residualFiles) fallbackOwnedPaths.add(rel);
     }
-    entry.touched = (
-      entry.agentExists !== entry.preExists ||
-      entry.agentSha256 !== entry.preSha256 ||
-      (process.platform !== 'win32' && entry.agentMode !== entry.preMode)
-    );
   }
 
+  for (const entry of snapshot.files) {
+    const live = sampleAgentWriteState(repoRoot, entry.path);
+    const ownedRec = ownedMap ? (ownedMap.get(entry.path) ?? null) : null;
+    const isOwned = ownedMap ? ownedMap.has(entry.path) : fallbackOwnedPaths.has(entry.path);
+
+    if (ownedRec) {
+      entry.agentExists = ownedRec.exists;
+      entry.agentSha256 = ownedRec.sha256;
+      entry.agentMode = ownedRec.mode;
+      if (ownedRec.readError) entry.agentReadError = ownedRec.readError;
+      entry.touched = (
+        entry.agentExists !== entry.preExists ||
+        entry.agentSha256 !== entry.preSha256 ||
+        (process.platform !== 'win32' && entry.agentMode !== entry.preMode)
+      );
+      const liveDivergedFromOwned =
+        Boolean(live.readError) ||
+        live.exists !== ownedRec.exists ||
+        live.sha256 !== ownedRec.sha256 ||
+        (process.platform !== 'win32' && ownedRec.mode && live.mode !== ownedRec.mode);
+      if (liveDivergedFromOwned) {
+        entry.externalConflictDuringExec = true;
+        entry.touched = true;
+      }
+      continue;
+    }
+
+    const liveDiffersFromPre =
+      Boolean(live.readError) ||
+      live.exists !== entry.preExists ||
+      live.sha256 !== entry.preSha256 ||
+      (process.platform !== 'win32' && live.mode !== entry.preMode);
+
+    if (isOwned) {
+      entry.agentExists = live.exists;
+      entry.agentSha256 = live.sha256;
+      entry.agentMode = live.mode;
+      if (live.readError) {
+        entry.agentReadError = live.readError;
+        entry.touched = entry.preExists !== false;
+      } else {
+        entry.touched = liveDiffersFromPre;
+      }
+      continue;
+    }
+
+    // 未在本轮任何已执行写动作中出现过的文件：若磁盘相对 S_pre 发生变化，绝不认领为代理修改
+    entry.agentExists = entry.preExists;
+    entry.agentSha256 = entry.preSha256;
+    entry.agentMode = entry.preMode;
+    if (liveDiffersFromPre) {
+      entry.touched = true;
+      entry.externalConflictDuringExec = true;
+      if (live.readError) entry.agentReadError = live.readError;
+    } else {
+      entry.touched = false;
+      entry.externalConflictDuringExec = false;
+    }
+  }
+
+  const ownedDirs = agentCreatedDirs instanceof Set ? agentCreatedDirs : null;
   const createdDirs = [];
   for (const dirEntry of snapshot.directories) {
     if (dirEntry.preExists) continue;
+    if (ownedDirs && !ownedDirs.has(dirEntry.path)) continue;
     try {
       const t = resolveSafeRepoTarget(repoRoot, dirEntry.path, { expectedKind: 'directory' });
       if (t.stat?.isDirectory()) {
@@ -302,19 +456,11 @@ export function recordAgentPostState(snapshot, { repoRoot, results = [], install
     (a, b) => b.split('/').length - a.split('/').length || compareCodePoints(a, b)
   );
 
-  const hooksSetRes = results.find((r) => r.action === 'git-config-set' && r.status === 'set');
-  if (hooksSetRes) {
-    snapshot.gitHooksPath.agentWrittenValue = '.githooks';
-  } else if (snapshot.gitHooksPath?.isGitRepo && snapshot.gitHooksPath?.isWorktreeRoot && snapshot.gitHooksPath.localValues.length === 0) {
-    // 兜底检查中途失败前是否恰好写入了 .githooks
-    try {
-      const liveLocal = readLocalHooksPathAll(repoRoot);
-      if (liveLocal.length === 1 && liveLocal[0] === '.githooks') {
-        snapshot.gitHooksPath.agentWrittenValue = '.githooks';
-      }
-    } catch {
-      // 只读查询异常不掩盖原有错误
-    }
+  if (hooksWriteState) {
+    snapshot.gitHooksPath.agentWrittenValue = hooksWriteState.writtenValue ?? null;
+  } else {
+    const hooksSetRes = results.find((r) => r.action === 'git-config-set' && r.status === 'set');
+    snapshot.gitHooksPath.agentWrittenValue = hooksSetRes ? '.githooks' : null;
   }
 
   snapshot.depInstallResiduals = Array.isArray(installState?.residualFiles) ? [...installState.residualFiles] : [];
@@ -359,6 +505,14 @@ export function restoreFromSnapshot({ cwd, snapshot, dryRun = false }) {
       continue;
     }
 
+    if (entry.externalConflictDuringExec) {
+      const detail = `${entry.path} 在执行期间发生非本轮代理写动作的外部变更或并发冲突，保留当前盘面不覆盖（external_concurrent_conflict）`;
+      filesResult.push({ path: entry.path, status: 'conflict-preserved', detail });
+      residualSet.add(entry.path);
+      manualHints.push(`执行期间存在外部并发变更，请人工核对后决定恢复方式：${entry.path}`);
+      continue;
+    }
+
     let target;
     try {
       target = resolveSafeRepoTarget(repoRoot, entry.path, { expectedKind: 'file' });
@@ -379,8 +533,8 @@ export function restoreFromSnapshot({ cwd, snapshot, dryRun = false }) {
     }
 
     const currExists = Boolean(target.stat);
-    const currBuf = currExists ? fs.readFileSync(target.abs) : null;
-    const currSha256 = currBuf ? sha256Hex(currBuf) : null;
+    const currBuf = currExists ? (target.stat.size > MAX_SNAPSHOT_BYTES ? null : fs.readFileSync(target.abs)) : null;
+    const currSha256 = currExists ? (currBuf ? sha256Hex(currBuf) : sha256FileStream(target.abs)) : null;
     const currMode = currExists ? octal3(target.stat.mode) : null;
 
     if (!entry.preExists && entry.agentExists) {
@@ -389,15 +543,24 @@ export function restoreFromSnapshot({ cwd, snapshot, dryRun = false }) {
         restoredOrDeletedFiles.add(entry.path);
         continue;
       }
-      if (currSha256 !== entry.agentSha256) {
-        const detail = `${entry.path} 自代理新建后已被外部或手工修改，保留当前内容（pre_rollback_collision）`;
+      const modeChangedAfterAgent = process.platform !== 'win32' && entry.agentMode && currMode !== entry.agentMode;
+      if (currSha256 !== entry.agentSha256 || modeChangedAfterAgent) {
+        const detail = `${entry.path} 自代理新建后已被外部或手工修改（内容或权限位变化），保留当前内容（pre_rollback_collision）`;
         filesResult.push({ path: entry.path, status: 'conflict-preserved', detail });
         residualSet.add(entry.path);
         manualHints.push(`新建文件已发生外部修改未删除，请人工确认后决定是否清理：rm ${entry.path}`);
         continue;
       }
       if (!dryRun) {
-        fs.unlinkSync(target.abs);
+        const verified = openAndVerifyAgentState(repoRoot, entry, target.stat);
+        if (!verified.ok) {
+          const detail = `${entry.path} 在删除前检测到并发修改（${verified.reason ?? verified.error ?? 'changed'}），保留当前内容（pre_rollback_collision）`;
+          filesResult.push({ path: entry.path, status: 'conflict-preserved', detail });
+          residualSet.add(entry.path);
+          manualHints.push(`新建文件在删除前发生并发修改未删除，请人工确认：${entry.path}`);
+          continue;
+        }
+        fs.unlinkSync(verified.abs);
       }
       deletedFiles.add(entry.path);
       restoredOrDeletedFiles.add(entry.path);
@@ -441,7 +604,24 @@ export function restoreFromSnapshot({ cwd, snapshot, dryRun = false }) {
         const targetMode = entry.preMode ? Number.parseInt(entry.preMode, 8) : 0o644;
         fs.mkdirSync(path.dirname(target.abs), { recursive: true });
         resolveSafeRepoTarget(repoRoot, entry.path, { expectedKind: 'file' });
-        writeAtomicFileBuffer(target.abs, preBuf, { mode: targetMode });
+        const stagedTmp = stageAtomicReplacementTmp(target.abs, preBuf, targetMode);
+        let replaced = false;
+        try {
+          const verified = openAndVerifyAgentState(repoRoot, entry, target.stat);
+          if (!verified.ok) {
+            const detail = `${entry.path} 在写回前检测到并发修改（${verified.reason ?? verified.error ?? 'changed'}），保留当前内容（pre_rollback_collision）`;
+            filesResult.push({ path: entry.path, status: 'conflict-preserved', detail });
+            residualSet.add(entry.path);
+            manualHints.push(`文件在恢复写回前发生并发修改未覆盖，请人工核对：${entry.path}`);
+            continue;
+          }
+          fs.renameSync(stagedTmp, verified.abs);
+          replaced = true;
+        } finally {
+          if (!replaced) {
+            try { fs.unlinkSync(stagedTmp); } catch { /* 清理未使用的暂存文件 */ }
+          }
+        }
         if (process.platform !== 'win32' && entry.preMode) {
           fs.chmodSync(target.abs, targetMode);
         }
@@ -520,8 +700,18 @@ export function restoreFromSnapshot({ cwd, snapshot, dryRun = false }) {
     } else {
       const currLocal = readLocalHooksPathAll(repoRoot);
       const currEffective = readEffectiveHooksPathOne(repoRoot);
+      const prevValues = snapshot.gitHooksPath.localValues ?? [];
+      const prevEffective = snapshot.gitHooksPath.effectiveValue ?? null;
+      const matchesPre = JSON.stringify(currLocal) === JSON.stringify(prevValues) && currEffective === prevEffective;
       const matchesAgent = currLocal.length === 1 && currLocal[0] === agentWritten && currEffective === agentWritten;
-      if (!matchesAgent) {
+      if (matchesPre && JSON.stringify(prevValues) !== JSON.stringify([agentWritten])) {
+        gitHooksPathResult = {
+          status: 'already-restored',
+          ...(dryRun ? { dryRun: true } : {}),
+          restoredTo: prevValues,
+          detail: `当前 ${HOOKS_PATH_KEY} 已与写前状态一致，无需重复恢复`
+        };
+      } else if (!matchesAgent) {
         gitHooksPathResult = {
           status: 'conflict-preserved',
           currentLocal: currLocal,
@@ -531,7 +721,6 @@ export function restoreFromSnapshot({ cwd, snapshot, dryRun = false }) {
         manualHints.push(`Git ${HOOKS_PATH_KEY} 已被修改或存在第三值路由，请人工检查：git config --local --get-all ${HOOKS_PATH_KEY}`);
       } else {
         if (!dryRun) {
-          const prevValues = snapshot.gitHooksPath.localValues ?? [];
           const unsetProc = runWriteGit(repoRoot, ['config', '--local', '--no-includes', '--unset-all', HOOKS_PATH_KEY]);
           if (unsetProc.error || unsetProc.exit !== 0) {
             throw new CliError(EXIT.ERROR, `回滚 unset ${HOOKS_PATH_KEY} 失败：${unsetProc.error ?? unsetProc.stderr.trim()}`);
@@ -729,7 +918,7 @@ export function buildHonestyReportModel({ results, plans = [], preflight = null,
   const planFps = results.map((r) => r.planFp);
   const actions = results.flatMap((r) => r.actions);
   const checks = results.flatMap((r) => r.checks.map((c) => ({ ...c, planFp: r.planFp })));
-  const slots = results.reduce((acc, r) => (r.slots.length > 0 ? r.slots : acc), []);
+  const slots = results.flatMap((r) => r.slots.map((s) => ({ ...s, planFp: r.planFp })));
   const provision = results.find((r) => Boolean(r.provision))?.provision ?? null;
   const paused = plans.flatMap((p) => (Array.isArray(p?.paused) ? p.paused : []));
   const aiItems = [...new Set(plans.flatMap((p) => (Array.isArray(p?.aiItems) ? p.aiItems : [])))];

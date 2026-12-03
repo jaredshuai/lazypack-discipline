@@ -9,6 +9,14 @@
 
 ## 每轮记录
 
+### 2026-12-03 PR #147 首轮 CI 与两路评审（Cubic 22 项 + Qoder CN 6 项）修复收口
+
+- 检查范围：P1–P5、P8–P11 全部 9 条；逐条核对 Ubuntu/macOS 首轮 CI 失败、`cubic-dev-ai` 23 条建议与 `qodercn-review` 6 条意见，审校 `setup_probe.mjs`、`setup_register.mjs`、`setup_restore_report.mjs`、`setup_helper.mjs`、`references/setup-pipeline.md`、`docs/agents/clean-room-install.md`、`docs/ARTIFACTS.md`、`MANIFEST.json` 及四份测试套件，确认 `docs/DECISIONS.md` 与 `skills/lazypack-setup/references/DECISIONS.md` 零改动，本条不写任何仓外本地路径。
+- 依据版本：开工 `d141ff5`；收尾为本轮 `feat/setup-pipeline-final-slice` 工作区；声明文件 `docs/agents/doc-pairs.md`，检查器 `node scripts/check_doc_pairs.mjs`。
+- 处理结果：已同步；`setup_probe.mjs` 改为剥离全部 `GIT_*` 环境变量（含 `GIT_CONFIG_*`）、`checkIssueTrackerSubstantive` 复用 `annotateMarkdownFences` 完整跳过代码块围栏、如实暴露 `git status` 错误、在 `full` 模式 `preflight` 强制要求独立 Git worktree 根并导出原子独占新建工具 `writeExclusiveNewFileBuffer`；`setup_register.mjs` 禁止 `external-url` 含凭据 userinfo、新建登记册使用 `writeExclusiveNewFileBuffer` 防 TOCTOU 覆盖并在更新前二次复核基线、幂等重放经 `inspectArtifactsRegisterEndState` 核验 `baselineEntry.existingSection3Keys`（Cubic `setup_register.mjs:369` 涉及的 `unbound` `raw_qa` 保留按 `verification.md`/`managed-blocks.md`/`retention-sections.md` 既有规约不动并作线程答复）；`setup_restore_report.mjs` 与 `setup_helper.mjs` 严格追踪本轮代理实际写入文件、新建目录与 `git-config-set` 成功写状态（撤除 `.githooks` 盲目读盘兜底），隔离未归属并发修改、补齐新建文件 POSIX 权限位碰撞检查与 `O_NOFOLLOW`/`fstat` 写删前复核、支持重复 `restore` 将 `core.hooksPath` 判为 `already-restored`、合并多结果 `slots`、并在中止异常时写出请求 `--rollback-out` 路径；同步更新 `setup-pipeline.md`、`clean-room-install.md`（章节改名）、`docs/ARTIFACTS.md`、各专项回归测试（含修复 Ubuntu/macOS `readonly-repo` `t.after` 清理 `ENOENT` 及 Windows symlink `EPERM` 容错）及重新生成 `MANIFEST.json`。
+- 未覆盖范围：本地离线测试使用零外网跨平台工具桩与合成仓，不连接远端 npm/PyPI 或 Git 托管平台（`chatgpt-codex-connector` 复审尚未返回新结果，`droid-review` 首轮达 40 轮上限出错终止）；Windows 本机跳过 POSIX 权限位与硬链接专项并留待 Linux/macOS CI 验证；内核级 compare-and-unlink/rename 原语由标准库最晚复核替代并持续保持 `completeRollbackClaim: false`；未新建 worktree、未使用 Docker、未改任何 `DECISIONS.md`。
+- 未决事项：待完成全部本地门禁实跑、推送新提交至 `feat/setup-pipeline-final-slice` 并回复解决保留线程后，持续跟踪远端三平台 CI 与新一轮自动评审直到全绿可合并（关联 PR #147 / `#113`）。
+
 ### 2026-12-03 Item #113 收官切片（preflight / scan 1–10 / normalize-answers / Step 5.6 / Step 5.9 / Step 6 report）
 
 - 检查范围：P1–P5、P8–P11 全部 9 条；人工核对 `setup_probe.mjs`、`setup_register.mjs`、`setup_restore_report.mjs`、`setup_helper.mjs`、`SKILL.md`、`references/setup-pipeline.md`、`docs/agents/clean-room-install.md`、`docs/ARTIFACTS.md`、`MANIFEST.json` 及 `test_setup_helper*.mjs` / `test_clean_room_install.mjs` 的一致性和契约边界，确认 `docs/DECISIONS.md` 与 `skills/lazypack-setup/references/DECISIONS.md` 零改动，本条不写任何仓外本地路径。

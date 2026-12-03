@@ -3758,6 +3758,7 @@ test('端到端综合冒烟：preflight → scan --items all → normalize-answe
   helper(ws, ['readback', '--cwd', ws.repo, '--out', readbackFile], { expect: EXIT.OK });
   const factsRes = readJson(factsFile);
   assert.deepEqual(factsRes.covers, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  assert.ok(factsRes.facts.length > 0, 'scan --items all 必须产出非空机器事实');
   assert.ok(factsRes.facts.every((f) => f.source === 'machine'));
 
   const rawAnswersFile = path.join(ws.out, 'raw-answers.json');

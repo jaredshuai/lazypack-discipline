@@ -231,15 +231,50 @@ test('normalize-answers：raw_qa 仓外别名 bound/unbound、唯一勾选项回
   ], { expect: EXIT.OK }).stdout);
   assert.equal(pagesNorm.answers.setup.retention.pending, true);
 
-  // .git 内部与 symlink 拒绝；合法私有仓目录通过并提示 git 历史
-  const dotGitRaw = writeJson(ws.out, 'raw-dotgit.json', {
-    schema: 'lazypack-answers/1', origin: 'interactive',
-    answers: { '3.A.retention': { selected: ['raw_qa'], rawQaStorage: '.git/raw-qa' } }
-  });
-  const dotGitNorm = JSON.parse(runHelper(ws, [
-    'normalize-answers', '--cwd', ws.repo, '--answers', dotGitRaw, '--facts', privFactsFile
+  // .git 内部、越界 ../ 与仓根 .、嵌套 .git 与 symlink 拒绝；合法私有仓目录通过并提示 git 历史
+  for (const badRawPath of ['.git/raw-qa', '../outside/raw-qa', '.']) {
+    const badRaw = writeJson(ws.out, `raw-bad-${badRawPath.replace(/[^a-z0-9]/gi, '_')}.json`, {
+      schema: 'lazypack-answers/1',
+      origin: 'interactive',
+      answers: { '3.A.retention': { selected: ['raw_qa'], rawQaStorage: badRawPath } }
+    });
+    const badNorm = JSON.parse(runHelper(ws, [
+      'normalize-answers', '--cwd', ws.repo, '--answers', badRaw, '--facts', privFactsFile
+    ], { expect: EXIT.OK }).stdout);
+    assert.equal(badNorm.answers.setup.retention.pending, true, `应拦截仓内非法路径 ${badRawPath}`);
+  }
+
+  fs.mkdirSync(path.join(ws.repo, 'nested-sub', '.git'), { recursive: true });
+  const nestedNorm = JSON.parse(runHelper(ws, [
+    'normalize-answers', '--cwd', ws.repo, '--answers', writeJson(ws.out, 'raw-nested.json', {
+      schema: 'lazypack-answers/1',
+      origin: 'interactive',
+      answers: { '3.A.retention': { selected: ['raw_qa'], rawQaStorage: 'nested-sub/raw-qa' } }
+    }), '--facts', privFactsFile
   ], { expect: EXIT.OK }).stdout);
-  assert.equal(dotGitNorm.answers.setup.retention.pending, true);
+  assert.equal(nestedNorm.answers.setup.retention.pending, true, '嵌套 git 仓库内部目录不可作为 raw_qa');
+
+  const outsideRawDir = path.join(ws.root, 'outside-raw-qa');
+  fs.mkdirSync(outsideRawDir, { recursive: true });
+  const linkPath = path.join(ws.repo, 'docs', 'raw-qa-link');
+  let dirLinkCreated = false;
+  try {
+    fs.symlinkSync(outsideRawDir, linkPath, IS_WINDOWS ? 'junction' : 'dir');
+    dirLinkCreated = true;
+  } catch (err) {
+    if (err?.code !== 'EPERM') throw err;
+  }
+  if (dirLinkCreated) {
+    const linkNorm = JSON.parse(runHelper(ws, [
+      'normalize-answers', '--cwd', ws.repo, '--answers', writeJson(ws.out, 'raw-symlink.json', {
+        schema: 'lazypack-answers/1',
+        origin: 'interactive',
+        answers: { '3.A.retention': { selected: ['raw_qa'], rawQaStorage: 'docs/raw-qa-link' } }
+      }), '--facts', privFactsFile
+    ], { expect: EXIT.OK }).stdout);
+    assert.equal(linkNorm.answers.setup.retention.pending, true, '符号链接或 Junction 路径不可作为 raw_qa');
+    fs.rmSync(linkPath, { recursive: true, force: true });
+  }
 
   const validPrivNorm = JSON.parse(runHelper(ws, [
     'normalize-answers', '--cwd', ws.repo, '--answers', inRepoRaw, '--facts', privFactsFile
@@ -462,8 +497,6 @@ test('第 5.6 步：既有 ARTIFACTS.md 更新/NO-OP 正交，逐字节保留 BO
 
   const tpl = fs.readFileSync(path.join(ws.skill, 'templates', 'ARTIFACTS.md'), 'utf8');
   // 构造含 BOM、区块前缀、既有受管块 + 混合换行（LF + CRLF）及手工 5 列表 + 人工注释的既有文件
-  const { spawnSync: sp } = await import('node:child_process');
-  assert.ok(sp);
   const { computeTemplateGen } = await import(pathToFileURL(path.join(ws.skill, 'scripts', 'setup_helper.mjs')).href);
   const renderedInit = renderArtifactsManagedBody({
     templateText: tpl,
@@ -658,7 +691,7 @@ test('第 5.6 步：paused/drift/broken 保护、三种 zeroWriteGate 零变化�
     assert.equal(sha256Hex(fs.readFileSync(path.join(ws.repo, 'docs', 'ARTIFACTS.md'))), healthySha, `zeroWriteGate=${gate} 下既有健康 ARTIFACTS.md 不应被改动`);
   }
 
-  // 4. 写前重读并发拦截：出计划后从外部改写 docs/ARTIFACTS.md，execute 必须阻断
+  // 4. 写前重读并发拦截：出计划后从外部改写 docs/ARTIFACTS.md，execute 必须阻断；且幂等重放删除既有人工行也必须阻断
   const concAns = structuredClone(ansBase);
   concAns.answers.setup.artifacts.section3Entries.push({
     key: 'docs/agents/issue-tracker.md', kind: 'local-file', zone: '工作与进度', status: 'current', maintainerTrigger: 'x', description: 'z'
@@ -667,35 +700,54 @@ test('第 5.6 步：paused/drift/broken 保护、三种 zeroWriteGate 零变化�
   const concPlanFile = path.join(ws.out, 'p-conc.json');
   runHelper(ws, ['plan', '--cwd', ws.repo, '--facts', factsPath, '--answers', concAnsFile, '--out', concPlanFile], { expect: EXIT.OK });
   const concPlan = JSON.parse(fs.readFileSync(concPlanFile, 'utf8'));
+  const concAction = concPlan.actions.find((a) => a.action === 'artifacts-register-write');
+  const beforeConcBytes = fs.readFileSync(path.join(ws.repo, 'docs', 'ARTIFACTS.md'));
   fs.appendFileSync(path.join(ws.repo, 'docs', 'ARTIFACTS.md'), '\n<!-- concurrent external edit -->\n', 'utf8');
   const concExec = runHelper(ws, ['execute', '--cwd', ws.repo, '--plan', concPlanFile, '--approved-fp', concPlan.planFp], { expect: EXIT.ERROR });
   assert.match(concExec.stderr, /TARGET_BASELINE_DRIFT_BLOCKED/);
+  // 还原后测试既有人工 Section 3 行被删时重放拦截
+  fs.writeFileSync(path.join(ws.repo, 'docs', 'ARTIFACTS.md'), beforeConcBytes);
+  runHelper(ws, ['execute', '--cwd', ws.repo, '--plan', concPlanFile, '--approved-fp', concPlan.planFp], { expect: EXIT.OK });
+  const afterApplyText = fs.readFileSync(path.join(ws.repo, 'docs', 'ARTIFACTS.md'), 'utf8');
+  fs.writeFileSync(
+    path.join(ws.repo, 'docs', 'ARTIFACTS.md'),
+    afterApplyText.replace('| [README.md](../README.md) | 现状与使用说明 | current | x | existing |\n', ''),
+    'utf8'
+  );
+  const replayDelOld = runHelper(ws, ['execute', '--cwd', ws.repo, '--plan', concPlanFile, '--approved-fp', concPlan.planFp], { expect: EXIT.ERROR });
+  assert.match(replayDelOld.stderr, /TARGET_BASELINE_DRIFT_BLOCKED/);
 
-  // Direct unit check on executeArtifactsRegisterAction concurrent creation guard
+  // Direct unit check on executeArtifactsRegisterAction & writeExclusiveNewFileBuffer concurrent creation guard
   assert.throws(() => {
     regMod.executeArtifactsRegisterAction(
       ws.repo,
-      concPlan.actions.find((a) => a.action === 'artifacts-register-write'),
+      concAction,
       { exists: false },
       { resolvedCommands: null, sampleArtifactStateFn: helperMod.sampleArtifactState }
     );
   }, /TARGET_CONCURRENT_WRITE_BLOCKED/);
+  const { writeExclusiveNewFileBuffer } = await import(pathToFileURL(path.join(ws.skill, 'scripts', 'setup_probe.mjs')).href);
+  const exclTarget = path.join(ws.out, 'excl-target.txt');
+  fs.writeFileSync(exclTarget, 'concurrent-winner\n', 'utf8');
+  assert.throws(() => writeExclusiveNewFileBuffer(exclTarget, Buffer.from('loser\n', 'utf8')), (err) => err?.code === 'EEXIST');
+  assert.equal(fs.readFileSync(exclTarget, 'utf8'), 'concurrent-winner\n');
 
-  // 5. 输入安防：0 字节文件、敏感凭据、缺失锚点、unbound 私有别名均拒绝
+  // 5. 输入安防：0 字节文件、敏感凭据、带凭据 external-url、缺失锚点、unbound 私有别名均拒绝
   fs.writeFileSync(path.join(ws.repo, 'empty.md'), '', 'utf8');
   fs.writeFileSync(path.join(ws.repo, '.env'), 'K=V\n', 'utf8');
-  for (const [label, badEntry, expectedRe] of [
-    ['0 字节', { key: 'empty.md', kind: 'local-file', zone: '来源材料', status: 'reference', maintainerTrigger: 'a', description: 'b' }, /SECTION3_EMPTY_FILE/],
-    ['敏感凭据', { key: '.env', kind: 'local-file', zone: '来源材料', status: 'reference', maintainerTrigger: 'a', description: 'b' }, /UNSAFE_SECTION3_ENTRY/],
-    ['缺失锚点', { key: 'README.md#不存在的标题', kind: 'local-section', zone: '现状与使用说明', status: 'current', maintainerTrigger: 'a', description: 'b' }, /SECTION3_MISSING_ANCHOR/],
-    ['未绑定别名', { key: 'vault:raw-qa', kind: 'private-binding', zone: '来源材料', status: 'reference', maintainerTrigger: 'a', description: 'b', sessionBound: false }, /UNBOUND_PRIVATE_BINDING/]
+  for (const [label, badEntry, expectedCode, expectedRe] of [
+    ['0 字节', { key: 'empty.md', kind: 'local-file', zone: '来源材料', status: 'reference', maintainerTrigger: 'a', description: 'b' }, EXIT.ERROR, /SECTION3_EMPTY_FILE/],
+    ['敏感凭据', { key: '.env', kind: 'local-file', zone: '来源材料', status: 'reference', maintainerTrigger: 'a', description: 'b' }, EXIT.UNSAFE, /UNSAFE_SECTION3_ENTRY/],
+    ['带凭据URL', { key: 'https://alice:supersecret@example.com/rfc', kind: 'external-url', zone: '来源材料', status: 'reference', maintainerTrigger: 'a', description: 'b' }, EXIT.UNSAFE, /UNSAFE_SECTION3_ENTRY/],
+    ['缺失锚点', { key: 'README.md#不存在的标题', kind: 'local-section', zone: '现状与使用说明', status: 'current', maintainerTrigger: 'a', description: 'b' }, EXIT.ERROR, /SECTION3_MISSING_ANCHOR/],
+    ['未绑定别名', { key: 'vault:raw-qa', kind: 'private-binding', zone: '来源材料', status: 'reference', maintainerTrigger: 'a', description: 'b', sessionBound: false }, EXIT.ERROR, /UNBOUND_PRIVATE_BINDING/]
   ]) {
     const badAns = structuredClone(ansBase);
     badAns.answers.setup.artifacts.section3Entries = [badEntry];
     const badAnsPath = writeJson(ws.out, `bad-${label}.json`, badAns);
-    const badRes = runHelper(ws, ['plan', '--cwd', ws.repo, '--facts', factsPath, '--answers', badAnsPath]);
-    assert.notEqual(badRes.status, 0, label);
+    const badRes = runHelper(ws, ['plan', '--cwd', ws.repo, '--facts', factsPath, '--answers', badAnsPath], { expect: expectedCode });
     assert.match(badRes.stderr, expectedRe, label);
+    assert.equal(badRes.stderr.includes('supersecret'), false, '凭据 URL 报错不得回显密码原文');
   }
 });
 

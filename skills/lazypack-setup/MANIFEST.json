@@ -343,7 +343,7 @@
     },
     {
       "path": "references/setup-pipeline.md",
-      "sha256": "79b96d994142472f466c5eaa2c951e3bb606be2e49ff06153e51d8010bf01b78"
+      "sha256": "cca52e47f54c8a2f0d556b6a80f567197ef499323285590d141c87415a4f511f"
     },
     {
       "path": "references/unit-matrix.md",
@@ -383,19 +383,19 @@
     },
     {
       "path": "scripts/setup_helper.mjs",
-      "sha256": "a1ade33ba9a34c2b28f3e4031810d708a913aeb26129a4b5c2f86f8df413a85f"
+      "sha256": "7fc3d2129222d442132bb2c144b38c46a65e26e75ee632977f5dc43587b43b53"
     },
     {
       "path": "scripts/setup_probe.mjs",
-      "sha256": "8931acd709082029d9e9117c011c605502af94fa70662e18f0591c23c64a192c"
+      "sha256": "e8bc7d3f72006966bee6c91b92245bb3c7452f3b3c05ebc9ad6aac4aec9dd994"
     },
     {
       "path": "scripts/setup_register.mjs",
-      "sha256": "d20f94516ca24033429151b508c37140245db374a49825dfaf8ca1f15dd98420"
+      "sha256": "04e203e3d4f327aaf2ce4ac74e8dae0f38121edbe6084b18231eb4491dce5bee"
     },
     {
       "path": "scripts/setup_restore_report.mjs",
-      "sha256": "4e02b25470b61933802d0952763108f735ea27b5b1ef8f07cb9107734a2ca8db"
+      "sha256": "1a48c93a3c8e3cdd11da33df16baf640074d9bdc2e7eb9d34f3f019ee80ce60c"
     },
     {
       "path": "scripts/unit_contracts.mjs",

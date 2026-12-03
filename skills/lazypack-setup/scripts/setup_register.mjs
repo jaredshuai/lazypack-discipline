@@ -27,6 +27,7 @@ import {
   shellPath,
   resolveSafeRepoTarget,
   writeAtomicFileBuffer,
+  writeExclusiveNewFileBuffer,
   runReadOnlyGit,
   checkIssueTrackerSubstantive,
   probeGitWorkspace,
@@ -888,6 +889,9 @@ function normalizeSection3Key(rawKey, kind = null) {
     if (url.protocol !== 'http:' && url.protocol !== 'https:') {
       throw new CliError(EXIT.ERROR, `Section 3 external-url 只允许 http/https：${trimmed}`);
     }
+    if (url.username !== '' || url.password !== '') {
+      throw new CliError(EXIT.UNSAFE, `UNSAFE_SECTION3_ENTRY: Section 3 external-url 禁止包含凭据或 userinfo：${url.origin}${url.pathname}`);
+    }
     return url.href;
   }
   if (kind === 'private-binding' || (SAFE_ALIAS_RE.test(trimmed) && !/^[A-Za-z]:/.test(trimmed))) {
@@ -1693,9 +1697,26 @@ export function executeArtifactsRegisterAction(repoRoot, action, baselineEntry, 
   }
 
   fs.mkdirSync(path.dirname(abs), { recursive: true });
-  resolveSafeRepoTarget(repoRoot, ARTIFACTS_PATH, { expectedKind: 'file' });
-  const writeMode = stat ? (stat.mode & 0o777) : 0o644;
-  writeAtomicFileBuffer(abs, merged.nextBuf, { mode: writeMode });
+  const preWrite = resolveSafeRepoTarget(repoRoot, ARTIFACTS_PATH, { expectedKind: 'file' });
+  const writeMode = preWrite.stat ? (preWrite.stat.mode & 0o777) : 0o644;
+  if (existingBuf === null) {
+    if (preWrite.stat) {
+      throw new CliError(EXIT.ERROR, `TARGET_CONCURRENT_WRITE_BLOCKED: ${ARTIFACTS_PATH} 在执行前意外出现，触发 PAUSE 零写入`);
+    }
+    try {
+      writeExclusiveNewFileBuffer(abs, merged.nextBuf, { mode: writeMode });
+    } catch (err) {
+      if (err?.code === 'EEXIST') {
+        throw new CliError(EXIT.ERROR, `TARGET_CONCURRENT_WRITE_BLOCKED: ${ARTIFACTS_PATH} 在写入瞬间被并发创建，拒绝覆盖`);
+      }
+      throw err;
+    }
+  } else {
+    if (!preWrite.stat || !preWrite.stat.isFile() || preWrite.stat.nlink !== 1 || sha256Hex(fs.readFileSync(abs)) !== baselineEntry.sha256) {
+      throw new CliError(EXIT.ERROR, `TARGET_BASELINE_DRIFT_BLOCKED: ${ARTIFACTS_PATH} 在写入期间被外部并发修改，触发 PAUSE 零写入`);
+    }
+    writeAtomicFileBuffer(abs, merged.nextBuf, { mode: writeMode });
+  }
 
   const readBack = fs.readFileSync(abs);
   if (!readBack.equals(merged.nextBuf)) {
@@ -1711,37 +1732,11 @@ export function executeArtifactsRegisterAction(repoRoot, action, baselineEntry, 
   };
 }
 
-export function artifactsRegisterAlreadyApplied(repoRoot, action, { resolvedCommands = null, sampleArtifactStateFn }) {
-  const { abs, stat } = resolveSafeRepoTarget(repoRoot, ARTIFACTS_PATH, { expectedKind: 'file' });
-  if (!stat || !stat.isFile()) return false;
-  const buf = fs.readFileSync(abs);
-  const scan = scanBlock(buf);
-  if (!scan.present || !scan.wellFormed) return false;
-  const header = parseStrictMarkers(scan.startLine.text, scan.endLine.text);
-  if (!header.ok || header.block !== ARTIFACTS_BLOCK || header.fp !== fp16(lfNormalize(scan.body))) return false;
-  if (RESERVED_TOKEN.test(scan.startLine.text) || RESERVED_TOKEN.test(scan.body.toString('utf8'))) return false;
-
-  const liveArtifacts = sampleLayer0DependencyState(repoRoot, sampleArtifactStateFn);
-  const liveCommands = resolvedCommands ?? action.commands;
-  const expected = renderArtifactsManagedBody({
-    templateText: action.template,
-    src: action.src,
-    gen: action.replacements.__GEN__,
-    commands: liveCommands,
-    artifacts: liveArtifacts
-  });
-  if (header.gen !== action.replacements.__GEN__ || header.input !== expected.inputDigest) return false;
-  if (!lfNormalize(scan.body).equals(lfNormalize(scanBlock(Buffer.from(expected.fullText, 'utf8')).body))) return false;
-
-  if (!action.section3BlockedReason && action.section3Entries.length > 0) {
-    const suffix = buf.subarray(scan.blockEnd).toString('utf8');
-    const analysis = analyzeSection3Tables(suffix);
-    for (const entry of action.section3Entries) {
-      const candidates = [entry.key, entry.key.replace(/\/+$/, '')];
-      if (!candidates.some((k) => analysis.existingKeys.has(k))) return false;
-    }
-  }
-  return true;
+export function artifactsRegisterAlreadyApplied(repoRoot, action, { baselineEntry = null, resolvedCommands = null, sampleArtifactStateFn }) {
+  return inspectArtifactsRegisterEndState(repoRoot, action, baselineEntry, {
+    resolvedCommands,
+    sampleArtifactStateFn
+  }).ok;
 }
 
 export function inspectArtifactsRegisterEndState(repoRoot, action, baselineEntry, { resolvedCommands = null, sampleArtifactStateFn }) {

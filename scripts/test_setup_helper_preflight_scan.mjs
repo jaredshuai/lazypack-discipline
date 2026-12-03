@@ -2,7 +2,7 @@
  * scripts/test_setup_helper_preflight_scan.mjs
  *
  * setup 管线前置双检（preflight）与第 2 步第 1–10 项全量只读探测（scan）的回归测试。
- * 将 skills/lazypack-setup 拷到系统临时目录运行，零写目标仓、零联网、零 Docker。
+ * 将 skills/lazypack-setup 拷到系统临时目录运行，零联网、零 Docker；preflight/scan 自身零修改目标仓，末尾另含一次完整执行闭环回归。
  */
 
 import assert from 'node:assert/strict';
@@ -154,12 +154,15 @@ test('preflight：缺目录、非目录、只读目录均退出 1 并照常写�
     const roDir = path.join(ws.root, 'readonly-repo');
     fs.mkdirSync(roDir, { recursive: true });
     fs.chmodSync(roDir, 0o555);
-    t.after(() => fs.chmodSync(roDir, 0o755));
-    const pfRo = path.join(ws.out, 'pf-ro.json');
-    runHelper(ws, ['preflight', '--cwd', roDir, '--out', pfRo], { expect: EXIT.ERROR });
-    const roObj = JSON.parse(fs.readFileSync(pfRo, 'utf8'));
-    assert.equal(roObj.checks.directory.writable, false);
-    assert.match(roObj.blockingReasons[0], /TARGET_NOT_WRITABLE/);
+    try {
+      const pfRo = path.join(ws.out, 'pf-ro.json');
+      runHelper(ws, ['preflight', '--cwd', roDir, '--out', pfRo], { expect: EXIT.ERROR });
+      const roObj = JSON.parse(fs.readFileSync(pfRo, 'utf8'));
+      assert.equal(roObj.checks.directory.writable, false);
+      assert.match(roObj.blockingReasons[0], /TARGET_NOT_WRITABLE/);
+    } finally {
+      if (fs.existsSync(roDir)) fs.chmodSync(roDir, 0o755);
+    }
   }
 });
 
@@ -172,11 +175,11 @@ test('preflight：issue-tracker 缺失/空模板/空围栏，及常驻入口注�
   assert.equal(p1.checks.issueTracker.ok, false);
   assert.match(p1.relayHint, /\/setup-matt-pocock-skills/);
 
-  // 2. 只有标题与空代码块围栏的空模板 tracker
+  // 2. 只有标题与代码块围栏（含围栏内部非空文本）及 HTML 注释的空模板 tracker
   const wsEmptyFence = makeWorkspace(t);
   fs.writeFileSync(
     path.join(wsEmptyFence.repo, 'docs', 'agents', 'issue-tracker.md'),
-    '# Issue Tracker\n\n```sh\n```\n\n<!-- placeholder -->\n',
+    '# Issue Tracker\n\n```sh\n# code example inside fence must not count as body\necho todo\n```\n\n<!-- placeholder -->\n',
     'utf8'
   );
   const r2 = runHelper(wsEmptyFence, ['preflight', '--cwd', wsEmptyFence.repo], { expect: EXIT.ERROR });
@@ -467,11 +470,58 @@ test('scan + plan：AI 篡改 facts 退出 1，伪造 machineFp 盘面漂移退�
   assert.match(reportText, /`partial`/);
 });
 
+test('preflight full 模式拒收非 Git 目录与损坏 .git/index；scan 如实暴露 git status 错误并剥离 GIT_* 注入环境变量', (t) => {
+  // 1. full 模式遇到非 Git 目录必须阻断
+  const wsNoGitFull = makeWorkspace(t, { initGit: false, initPrereqs: true });
+  const pfNoGit = JSON.parse(runHelper(wsNoGitFull, ['preflight', '--cwd', wsNoGitFull.repo], { expect: EXIT.ERROR }).stdout);
+  assert.equal(pfNoGit.ok, false);
+  assert.equal(pfNoGit.checks.git.ok, false);
+  assert.equal(pfNoGit.checks.git.isGitRepo, false);
+  assert.ok(pfNoGit.blockingReasons.some((r) => r.includes('PREFLIGHT_NOT_GIT_REPO')));
+
+  // 2. 损坏 .git/index 导致 git status 失败时，preflight 阻断且 scan 如实标出 statusOk=false / dirty=null
+  const wsCorrupt = makeWorkspace(t);
+  fs.writeFileSync(path.join(wsCorrupt.repo, '.git', 'index'), Buffer.from('CORRUPT_INDEX_DATA', 'utf8'));
+  const pfCorrupt = JSON.parse(runHelper(wsCorrupt, ['preflight', '--cwd', wsCorrupt.repo], { expect: EXIT.ERROR }).stdout);
+  assert.equal(pfCorrupt.ok, false);
+  assert.equal(pfCorrupt.checks.git.ok, false);
+  assert.equal(pfCorrupt.checks.git.statusOk, false);
+  assert.equal(pfCorrupt.checks.git.dirty, null);
+  assert.ok(pfCorrupt.blockingReasons.some((r) => r.includes('GIT_STATUS_FAILED')));
+
+  const scanCorrupt = JSON.parse(runHelper(wsCorrupt, ['scan', '--cwd', wsCorrupt.repo, '--items', '1'], { expect: EXIT.OK }).stdout);
+  const gitFact = scanCorrupt.facts.find((f) => f.id === 'git:workspace');
+  assert.equal(gitFact.value.statusOk, false);
+  assert.equal(gitFact.value.dirty, null);
+  assert.ok(typeof gitFact.value.statusError === 'string' && gitFact.value.statusError.length > 0);
+
+  // 3. 宿主注入 GIT_CONFIG_* 变量时 scan 必须剥离全部 GIT_*，不得误报告 core.hooksPath=.evil
+  const wsEnv = makeWorkspace(t);
+  const injectedEnv = {
+    ...process.env,
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: 'core.hooksPath',
+    GIT_CONFIG_VALUE_0: '.evil-hooks'
+  };
+  const scanEnv = JSON.parse(runHelper(wsEnv, ['scan', '--cwd', wsEnv.repo, '--items', '6'], { expect: EXIT.OK, env: injectedEnv }).stdout);
+  const hookMgr = scanEnv.facts.find((f) => f.id === 'hooks:manager').value;
+  assert.equal(hookMgr.coreHooksPathEffective, null);
+  assert.equal(hookMgr.coreHooksPathLocal, null);
+});
+
 test('scan --items 4：package.json 为 symlink 退出 1', (t) => {
   const ws = makeWorkspace(t);
   const ext = path.join(ws.root, 'ext.json');
   fs.writeFileSync(ext, '{"name":"x"}\n', 'utf8');
-  fs.symlinkSync(ext, path.join(ws.repo, 'package.json'), 'file');
+  try {
+    fs.symlinkSync(ext, path.join(ws.repo, 'package.json'), 'file');
+  } catch (err) {
+    if (err?.code === 'EPERM') {
+      t.skip(`当前环境无创建文件 symlink 权限（${err.code}）`);
+      return;
+    }
+    throw err;
+  }
   const res = runHelper(ws, ['scan', '--cwd', ws.repo, '--items', '4'], { expect: EXIT.ERROR });
   assert.match(res.stderr, /package\.json 不是普通文件/);
 });
