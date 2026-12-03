@@ -3,7 +3,7 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "f5f14adb221de1dbb4cf346625ff631b029ae2eb18fd097ebb082520f2099d52"
+      "sha256": "14c0556d3e942b43955e614a1accc1996805b7948a8f1ecee609e023d93b9c5e"
     },
     {
       "path": "assets/execution-playbooks/.agents/playbooks/autonomous-run.md",
@@ -343,7 +343,7 @@
     },
     {
       "path": "references/setup-pipeline.md",
-      "sha256": "8111dd53fee6593e2915ee860d14ace99e8a9e029382f0b9ccb1870fac23cb7c"
+      "sha256": "79b96d994142472f466c5eaa2c951e3bb606be2e49ff06153e51d8010bf01b78"
     },
     {
       "path": "references/unit-matrix.md",
@@ -383,7 +383,19 @@
     },
     {
       "path": "scripts/setup_helper.mjs",
-      "sha256": "7fd34ef937a3c335ebbfd9b926222203ccb0ff0445d0a27c229745049be65060"
+      "sha256": "a1ade33ba9a34c2b28f3e4031810d708a913aeb26129a4b5c2f86f8df413a85f"
+    },
+    {
+      "path": "scripts/setup_probe.mjs",
+      "sha256": "8931acd709082029d9e9117c011c605502af94fa70662e18f0591c23c64a192c"
+    },
+    {
+      "path": "scripts/setup_register.mjs",
+      "sha256": "d20f94516ca24033429151b508c37140245db374a49825dfaf8ca1f15dd98420"
+    },
+    {
+      "path": "scripts/setup_restore_report.mjs",
+      "sha256": "4e02b25470b61933802d0952763108f735ea27b5b1ef8f07cb9107734a2ca8db"
     },
     {
       "path": "scripts/unit_contracts.mjs",

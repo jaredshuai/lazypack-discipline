@@ -1,59 +1,75 @@
 # setup 管线：文件格式与入口用法
 
-本文说明 `scripts/setup_helper.mjs` 读写的文件格式，以及 AI 在 setup 流程里怎么调用它。格式是逐步迁入的：一次迁一个步骤，没迁到的步骤仍按 `SKILL.md` 的写法执行，新旧并存。本文只写已经落地的部分，没迁入的部分写「尚未迁入」。本文建立之后以它为准。
+本文说明 `scripts/setup_helper.mjs`（协作模块：[setup_probe.mjs](../scripts/setup_probe.mjs)、[setup_register.mjs](../scripts/setup_register.mjs)、[setup_restore_report.mjs](../scripts/setup_restore_report.mjs)）读写的文件格式，以及 AI 在 setup 流程里怎么调用它。第 1–6 步中全部可判定步骤现已迁入确定性管线，AI 仅保留语义理解、交互补问与外部解释职责；`doc_helper.mjs` 与 Phase 2 文档迁移计划仍并列独立。本文建立之后以它为准。
 
 ## 1. 已迁入的范围
 
 | 项 | 阶段 | 说明 |
 |---|---|---|
-| 第 2 步第 4 项：既有质量门禁命令 | `scan`、`plan` | 探测根 `package.json` 的全部脚本，把完整调用原样分给槽；不读 `definition` 拆命令 |
-| 第 2 步第 7 项：受管 Hook 出处读回 | `readback`、`plan --readback` | 只读读回 `.githooks/pre-commit` 的受管块与出处行，输出 `covers [7]` 的事实文件；`plan` 以 Hook 记录覆盖扫描命令 |
-| 第 5 步第 1–4 项：清单、批量安装、可调用核验与基线 | `plan`、`render`、`execute`、`verify` | 声明式 `answers.setup.preset` 派生最小新仓初始化与按项补缺、单次去重批量安装（失败最多重试 1 次且不宣称自动完全回滚）、逐项 `--version` 可调用核验与只读基线检查，并由条件分支物化 Hook |
-| 第 5 步第 5、7 项：托管块 spec 与常驻入口 | `plan`、`render`、`execute` | 从 `answers.answers.setup` 确定性组装托管块 spec（支持按 Step 5.2–5.3 结果物化）、固定指针和缺省种子动作；由计划指纹绑定并委托 `managed_blocks.mjs` 写入 |
-| 第 5 步第 8 项与末尾的最终产物检查：生效动作与验证结果 | `plan`、`execute`、`verify` | 原生 Hook 写入后，`git-config-set` 先读后写本地 `core.hooksPath`、POSIX `chmod-exec` 补执行位；`verify` 校验 Step 5.1–5.4 执行记录、委托 `managed_blocks.mjs verify` 与 `verify_hook_install.mjs` 收口核验并出验证结果文件，默认不实跑 Hook |
-
-事实文件与计划文件的 `covers` 写明了哪些类别已经归管线；第 5 步第 6、9 项与第 6 步的报告渲染仍由 `SKILL.md` 的散文负责（第 6 项 `docs/ARTIFACTS.md` 的 Section 3 登记走专用契约），`doc_helper.mjs` 与文档迁移计划并列不动。
-
-托管块 spec 的 `gen`、`input`、模板 `src`、留存基准 `retentionSrc`、出处行、shell 单引号转义、严格依赖状态采样和四行固定指针省略/保留均由包内入口派生；AI 不再手写这些值。Hook 槽位优先保留解析后的既有门禁命令，仅对空缺槽位采用配方回答；独立无标记纪律文档进入 `PAUSE` 跳过写入，不强制追加。
-
-「整体确认」在有待写变更时由 `render` 输出固定格式清单；无动作计划或无变更重跑输出空串实现零确认。`execute` 强绑定目标仓 `repoRoot` 与计划 `planFp`，在计划完整性、动作白名单、包内模板/种子源、既有命令事实或目标基线漂移时先阻断，不写目标仓；含条件分支或工具执行动作时同时写出/保留 `executionPath`（`lazypack-execution/1`）供 `verify --execution` 独立核对。
+| 第 1 步：前置双检 | `preflight` | 校验目标目录存在/可写、独立 Git worktree 根与嵌套/越界防线、随包 `package_manifest.mjs check` 与固定层快照、`issue-tracker.md` 非空及常驻入口 `## Agent skills` 作用域，支持 `--scope docs-only` 快速入口，并产出待 AI 语义核验项 `aiChecksRequired` |
+| 第 2 步第 1–10 项：全量只读探测与读回 | `scan`、`readback`、`plan` | `scan` 默认保持 `covers: [4]` 兼容；传 `--scope docs-only` 或 `--items all`/`1,2,...` 时全量探测 1–10 项机器事实（固定 `source: "machine"`）。`readback` 只读读回 `.githooks/pre-commit`；AI 仅补充 `judgments`（`source: "ai"`），不得改写 `facts`/`machineFp` |
+| 第 3 步 3.A–3.D：回答校验与条件归一 | `normalize-answers` | 将 `step3_answers` 或半结构化 `lazypack-answers/1` 校验并归一为规范回答：多选/自由文本解析与冲突保底 `pending`、`decisions-only` vs `暂不配置`、`raw_qa` 仓外别名 `bound`/`unbound` 与仓内 6 项守门、`repo-visibility` 默认 `public-repo`、全拒绝 `hookManager=none`、`3.C` 冲突、`3.D` 开关、`origin: "preset"` 预置提示与重跑零提问标记 |
+| 第 5 步第 1–4 项：清单、批量安装、可调用核验与基线 | `plan`、`render`、`execute`、`verify` | 声明式 `answers.setup.preset` 派生最小新仓初始化与按项补缺、单次去重批量安装（最多重试 1 次且不宣称自动完全回滚）、逐项 `--version` 可调用核验与只读基线检查，并由条件分支物化 Hook |
+| 第 5 步第 5–7 项：托管块、登记册与常驻入口 | `plan`、`render`、`execute`、`verify` | 组装托管块 spec（含条件物化）与缺省种子动作；第 5.6 步 `artifacts-register-write` 覆盖 `docs/ARTIFACTS.md` 零写入门禁、整文件保护、写前重读防并发、受管区+Section 3 内存合并（示例注释前插入、保留 BOM/混合换行/旧表头/人工行）、单次原子写与 `artifacts-register` 核验；同轮自动排在常驻入口前以生成 4/4 指针 |
+| 第 5 步第 8 项与最终核验 | `plan`、`execute`、`verify` | `git-config-set` 先读后写本地 `core.hooksPath`、POSIX `chmod-exec` 补执行位；`verify` 核验执行记录、托管块、Hook 静态验收、`artifacts-register` 与按需 `playbooks-static` 并出 `lazypack-result/1`，默认不实跑 Hook |
+| 第 5 步第 9 项：会话内三态恢复保护 | `execute --rollback-out`、`restore` | 写前冻结 $S_{\text{pre}}$ / 写后记录 $S_{\text{agent}}$，仅在 $S_{\text{curr}} == S_{\text{agent}}$ 时精准回退原字节或删新建文件/空目录、条件撤回代理写入的 `core.hooksPath`、遇外部手改或路由变更触发 `conflict-preserved`（退出 1）并如实报告 `residualPaths`，固定 `completeRollbackClaim: false` |
+| 第 6 步：诚实完成报告 | `report` | 由单/多份 `lazypack-result/1`（及可选计划/前置/回滚/恢复文件）确定性渲染 `blocked`/`partial`/`done`/`noop`、命令、期望与实际退出码、不省略 `ran: false`、`pytest` 退出 5 与 `not-ready` 区分、`install-failed` 告警、新克隆指引、预置提示及三态恢复清单；输出 Markdown 或 JSON |
 
 ## 2. 入口
 
 ```
-node scripts/setup_helper.mjs scan --cwd <目标仓> [--out <facts.json>]
+node scripts/setup_helper.mjs preflight --cwd <目标仓> [--scope full|docs-only] [--out <preflight.json>]
+node scripts/setup_helper.mjs scan --cwd <目标仓> [--scope full|docs-only] [--items all|1,2,...] [--out <facts.json>]
 node scripts/setup_helper.mjs readback --cwd <目标仓> [--out <readback.json>]
+node scripts/setup_helper.mjs normalize-answers --cwd <目标仓> --answers <raw.json> [--facts <facts.json>] [--readback <readback.json>] [--out <answers.json>]
 node scripts/setup_helper.mjs plan --cwd <目标仓> --facts <facts.json> --answers <answers.json> [--readback <readback.json>] [--out <plan.json>]
 node scripts/setup_helper.mjs render --plan <plan.json>
-node scripts/setup_helper.mjs execute --cwd <目标仓> --plan <plan.json> --approved-fp <planFp> [--baseline <baseline.json>] [--execution-out <execution.json>]
+node scripts/setup_helper.mjs execute --cwd <目标仓> --plan <plan.json> --approved-fp <planFp> [--baseline <baseline.json>] [--execution-out <execution.json>] [--rollback-out <rollback.json>]
 node scripts/setup_helper.mjs verify --cwd <目标仓> --plan <plan.json> [--baseline <baseline.json>] [--execution <execution.json>] [--hook-run never|authorized] [--out <result.json>]
+node scripts/setup_helper.mjs restore --cwd <目标仓> --rollback <rollback.json> [--dry-run] [--out <restore.json>]
+node scripts/setup_helper.mjs report --result <result.json> [--result <result2.json>...] [--plan <plan.json>] [--preflight <preflight.json>] [--rollback <rollback.json>] [--restore <restore.json>] [--format markdown|json] [--out <report.md>]
 ```
 
-- 只用 Node 标准库。路径相对 skill 目录。
-- `--cwd` 必填，不再默认当前目录。`scan`、`readback`、`plan`、`execute`、`verify` 不带它退出 2；不带子命令也退出 2 并打印用法；`--help` 退出 0。
-- 事实、回答、读回、计划、执行记录、验证结果文件及 `--baseline` 都写在**目标仓之外**，放系统临时目录下本次运行专用的子目录（先取真实路径再用）。运行目录由 AI 在运行前建好，工具不会替它建。`--out` 或 `--execution-out` 的目录不存在时退出 3，不写任何东西；路径落在目标仓内或与该命令的任一输入文件（含 `--plan`、`--baseline`）相同也退出 3。不带 `--out` 时 JSON 打印到标准输出。`readback` 只读目标仓，不写任何目标仓文件，也不执行 Hook。
-- 运行成功后由 AI 删除这些临时文件；若 `execute` 未收到外部 `--baseline`，其成功结果返回 `baselinePath` 并保留该内部原始基线供 `verify` 使用；含 Step 5.1–5.4 条件/工具动作时同时写入 `--execution-out` 或返回内部保留的 `executionPath` 供 `verify --execution` 使用，调用方不得丢弃或篡改。执行期间失败时 `execute` 会保留本次临时证据目录并在错误信息中输出 `已完成动作` 与 `恢复证据目录` 路径，`verify` 为 `blocked` 时结果文件就是保留的证据。文件内容不贴进报告正文。
-- `render` 在有待写变更时输出固定确认清单，无动作或全 `noop`/`preserve`/`skip` 重跑输出空字符串；`execute` 必须带 `--cwd`、`--plan`、`--approved-fp`，可传 `--baseline <baseline.json>` 与 `--execution-out <execution.json>`，工具命令执行（`uv` / `pnpm`）一律经白名单与安全参数正则校验、剥离宿主 `GIT_*` 环境变量且不经外壳字符串拼接；`verify` 必须带 `--cwd`、`--plan`，`--baseline` 传 `execute` 用过的外部基线或返回的 `baselinePath`，条件/工具计划需带 `--execution`（或读取内部保留执行记录），`--hook-run` 默认 `never`。
+- 只用 Node 标准库。路径相对 skill 目录；各子命令的协作模块位于 `scripts/setup_probe.mjs`、`scripts/setup_register.mjs`、`scripts/setup_restore_report.mjs`。
+- `--cwd` 对 `preflight`、`scan`、`readback`、`normalize-answers`、`plan`、`execute`、`verify`、`restore` 必填（不带退出 2）；`report` 至少需要一个 `--result <result.json>`（支持可重复 `--result` 合并两阶段结果）；无子命令退出 2；`--help` 退出 0。
+- 中间产物（`preflight.json`、`facts.json`、`readback.json`、`answers.json`、`setup-plan.json`、`baseline.json`、`execution.json`、`rollback.json`、`result.json`、`restore.json`、`report.md`）都必须放在**目标仓之外**的系统临时目录下（先取真实路径再用）。运行目录由 AI 在运行前建好，`--out`、`--execution-out` 或 `--rollback-out` 父目录不存在、位于符号链接下、落在目标仓内、或与该命令任一输入文件相同时均退出 3，不写入。`restore` 的 `--rollback` 同样拒绝仓内或经符号链接路径（退出 3）。
+- 运行成功后由 AI 清理临时目录；`execute` 中途失败时保留临时证据目录并尽量写入 `rollback.json`，错误信息会输出 `已完成动作`、`恢复证据目录` 与 `回滚快照` 路径。
 
 退出码：
 
 | 码 | 含义 |
 |---|---|
-| `0` | 成功 |
-| `1` | 输入或内容有错：文件读不到或不合法、事实或读回文件自身被改坏（`facts` 与自带的 `machineFp` 对不上）、判断或回答不合格、同槽冲突、Hook 与扫描命令不一致、`package.json` 读取失败；`verify` 的 `outcome` 为 `blocked` 时也是 1（结果文件照常写出） |
-| `2` | 用法错误：缺 `--cwd`、缺 `--facts`/`--answers`、缺 `--plan`、没有子命令、未知命令、`--hook-run` 取值非法 |
-| `3` | 输出路径不安全 |
-| `4` | 目标仓的既有命令或受管 Hook 自上次 `scan`/`readback` 以来变了，不出计划、不写文件 |
+| `0` | 成功（含 `verify` 的 `done`/`partial`/`noop` 与 `restore` 的 `restored-clean`/`restored-with-residuals`） |
+| `1` | 输入、内容或核验阻断：`preflight` 未通过、`facts` 与 `machineFp` 不一致、回答非法、同槽冲突、`verify` 返回 `outcome: blocked`、`restore` 遇到 `partial-conflict`（结果/恢复报告仍照常写出） |
+| `2` | 用法错误：缺必填参数、未知子命令、无效 `--scope`/`--items`/`--hook-run`/`--format` |
+| `3` | 输出、恢复快照或目标路径存在符号链接越界、硬链接过多或落盘安全风险 |
+| `4` | 目标仓事实或 Hook 自上次 `scan`/`readback` 以来已漂移，不出计划、不写文件 |
 
-## 3. 事实文件（`lazypack-facts/1`）
+## 3. 前置双检与事实文件（`lazypack-preflight/1` & `lazypack-facts/1`）
+
+### 前置双检（`lazypack-preflight/1`）
+
+`preflight` 全程只读目标仓与随包清单，出现不可写、非目录或阻断条件时照常输出合法 JSON 并以退出码 `1` 停下：
+
+| 字段 | 含义 |
+|---|---|
+| `schema` | 固定为 `lazypack-preflight/1` |
+| `scope` | `full` 或 `docs-only` |
+| `ok` | 是否全部可判定门禁通过 |
+| `cwd` / `repoRoot` | 请求路径与真实仓库根 |
+| `checks` | 包含 `directory`、`packageIntegrity`（内嵌 `package_manifest.mjs check` 结论）、`fixedLayerSnapshot`、`git`（工作树根、parent subdir 防线、嵌套 Git、submodule、symlink 越界）、`issueTracker`、`residentEntry`、`docsOnlyReady` |
+| `aiChecksRequired` | 需 AI 语义核验项列表（如 `issue-tracker-substantive`） |
+| `blockingReasons` / `relayHint` | 阻断原因代码列表与前置失败接力提示 |
+
+### 事实文件（`lazypack-facts/1`）
 
 | 字段 | 含义 |
 |---|---|
 | `schema` | 固定为 `lazypack-facts/1` |
-| `scope` | 目前只支持 `full`。`docs-only` 尚未迁入 |
-| `covers` | 本次由工具探测的 `SKILL.md` 第 2 步项号：`scan` 输出 `[4]`，`readback` 输出 `[7]`。没列出的项仍由 AI 按 `SKILL.md` 探测 |
-| `facts` | 工具查到的事实，按 `id` 的码点升序 |
-| `judgments` | AI 的判断。`scan` 输出空数组，由 AI 追加 |
+| `scope` | `full` 或 `docs-only` |
+| `covers` | 本次探测的 `SKILL.md` 第 2 步项号：默认无 `--items` 的 `scan` 输出 `[4]`；`--scope docs-only` 输出 `[1,2,7,8,10]`；`--items all` 输出 `[1,2,3,4,5,6,7,8,9,10]`；`readback` 输出 `[7]` |
+| `facts` | 工具查到的事实，按 `id` 的码点升序；每项固定 `source: "machine"` |
+| `judgments` | AI 的判断。`scan` 输出空数组，由 AI 追加（固定 `source: "ai"`） |
 | `machineFp` | `facts` 段的摘要，不含 `judgments` |
 
 摘要一律是 SHA-256 的十六进制全长，输入按 `managed-blocks.md` §3.2 的规范序列化（键按码点升序、紧凑无空白、UTF-8）。注意：§3.2 里给块头 `input` 用的是前 16 位，管线文件用全长。
@@ -63,8 +79,8 @@ node scripts/setup_helper.mjs verify --cwd <目标仓> --plan <plan.json> [--bas
 | 字段 | 含义 |
 |---|---|
 | `id` | 稳定标识，同一仓库两次扫描相同，如 `cmd:package.json#scripts.test` |
-| `item` | 来自第 2 步第几项：`4`（`scan`）或 `7`（`readback`） |
-| `kind` | `existing-command`（`scan`）、`hook-managed-block` 或 `hook-slot`（`readback`）。其余种类尚未迁入 |
+| `item` | 来自第 2 步第几项（`1`–`10`，其中 `readback` 为 `7`） |
+| `kind` | `scan` 覆盖：`git-workspace`(1)、`resident-entry`(2)、`language-manifests`(3)、`existing-command`(4)、`mutation-config`(5)、`hook-manager`(6)、`artifact-status` 与 `unmanaged-seed-status`(7)、`retention-status`(8)、`role-capabilities`(9)、`doc-boundaries`(10)；`readback` 覆盖：`hook-managed-block` 与 `hook-slot`(7) |
 | `value` | 随 `kind` 而定，见下 |
 | `source` | 固定为 `machine` |
 | `evidence` | `{path, locator}`：在哪个文件的哪个位置查到的 |
@@ -135,13 +151,13 @@ node scripts/setup_helper.mjs verify --cwd <目标仓> --plan <plan.json> [--bas
 | 字段 | 含义 |
 |---|---|
 | `id` | 稳定标识，文件内唯一 |
-| `about` | 针对哪条事实的 `id`。非 `null` 时必须是现有事实的 `id`（含 `repo-visibility`）。`coverage` 不能为 `null`；`dissent` 可以为 `null`，用于针对管线外发现的异议 |
-| `kind` | 目前接受 `coverage`、`dissent`、`repo-visibility`。其余尚未迁入，会被拒绝 |
-| `value` | 随 `kind` 而定 |
+| `about` | 针对哪条事实的 `id`。非 `null` 时必须是现有事实的 `id`（`repo-visibility` 允许 `null`）；`coverage` 不能为 `null`；`dissent` 可以为 `null`，用于针对管线外发现的异议 |
+| `kind` | 目前接受 `coverage`、`dissent`、`repo-visibility`。其余非法取值会被拒绝 |
+| `value` | 随 `kind` 而定（`repo-visibility` 允许 `{}`、`{ visibility }` 等，但**严禁包含 `url`/`pushUrl`/`pushurl`/`remoteUrl`/`remote`/`remotes` 等远端地址键**） |
 | `source` | 固定为 `ai` |
-| `basis` | 依据：读了哪个文件哪一处、按哪条口径，如 `references/verification.md §3.3` |
+| `basis` | 依据：读了哪个文件哪一处或联网查询了哪条事实口径 |
 
-`plan` 目前只读 `coverage`；`dissent` 与 `repo-visibility` 只校验形状并计入 `judgmentsFp`，不影响 `slots`。每条事实最多一条 `coverage` 判断。
+`plan` 读取 `coverage` 决定分槽；`dissent` 与 `repo-visibility` 校验形状并计入 `judgmentsFp`（`repo-visibility` 亦可供 `normalize-answers` 确定 `raw_qa` 仓内路径可用性）。每条事实最多一条 `coverage` 判断。
 
 `coverage` 的 `value` 是 `{slots, compliant}`：
 
@@ -152,33 +168,36 @@ node scripts/setup_helper.mjs verify --cwd <目标仓> --plan <plan.json> [--bas
 
 AI 只写 `judgments` 段，不改 `facts`，不改 `machineFp`。AI 对某条事实有不同看法时，加一条 `dissent` 备注，由用户裁；用户裁决前按工具查到的值走。
 
-## 4. 回答文件（`lazypack-answers/1`）
+## 4. 回答归一与回答文件（`lazypack-answers/1`）
+
+`normalize-answers` 接收 `lazypack-answers/1` 或原始 `step3_answers` 形态（可选带 `assumed`、`--facts`、`--readback`），校验并输出规范化的 `lazypack-answers/1`（拒绝覆盖输入文件）：
 
 | 字段 | 含义 |
 |---|---|
 | `schema` | 固定为 `lazypack-answers/1` |
-| `origin` | `interactive`（AI 按用户当轮的回答记录）或 `preset`（测试预置） |
-| `answers` | 对象，键是问题标识，如 `3.A.retention`、`3.B.preset`；第 5 步动作迁入时增加 `setup` 对象，见下方契约 |
-| `rulings` | 用户对异议的裁决，数组，每项必须是对象，含字符串 `judgment` 与布尔 `adopt`，否则退出 1；可省略 |
+| `origin` | `interactive`（用户当轮确认）或 `preset`（预置文件演练） |
+| `presetSourceNotice` | 仅在 `origin === "preset"` 时输出，固定为 `"回答来自预置文件"` |
+| `answers` | 规范化后的 `3.A.retention`、`3.A.document_homes`、`3.B.gate_config`（若暂不配置）、`3.B.preset`、`3.B.mutation_recipe`、`3.C.ui_recipe`、`3.D.execution_playbooks` 及可执行的 `setup` 对象 |
+| `rulings` | 用户对异议的裁决，数组，每项必须是 `{ judgment: string, adopt: boolean }` |
+| `normalizedMeta` | 归一化裁决元数据：`effectiveRepoVisibility`（默认 `public-repo`）、`rawQaBinding`（`none`/`bound`/`unbound`/`private-repo`）、`disclosures`（如 git 历史风险披露）、`gateStatus`、`zeroWriteGate`、`uiRecipeStatus`（含 `ui-recipe-conflict-non-empty-dir`）、`playbooksStatus`、`rerunZeroQuestions` |
 
-每道题的值有三种状态：没有问 `{"asked": false, "reason": "…"}`；问了、用户还没答 `{"pending": true}`；答了则是该题自己的字段。
+- `raw_qa` 规则：仓外安全别名仅做安全前缀校验、不写入宿主绝对路径，会话已授权标记为 `bound`，未授权记为 `unbound`；唯一勾选项放弃时不回落 `decisions-only` 而返回 `pending`；仓内相对路径执行 6 项硬核验（私有仓可见性、无 `..` 且非 `.`、位于工作树根且非 submodule/nested Git、路径段与真实路径无 symlink、未命中 `git check-ignore`、不在发布站点目录内）。
+- 全拒绝门禁分支（无既有命令且所有槽均拒绝或选暂不配置）自动将 `setup.hookManager` 设为 `"none"` 并置 `preset: null`。
+- `plan` 校验这份文件的形状，把摘要记入 `answersFp`、把 `origin` 带进计划；预置回答只给测试用，报告必须如实显示「回答来自预置文件」。
 
-`plan` 校验这份文件的形状，把它的摘要记入 `answersFp`、把 `origin` 带进计划；若存在 `answers.setup`，还会校验其装配输入并从中生成 `actions`，但不把 AI 自由文本当成动作。预置回答只给测试用，报告必须如实显示「回答来自预置文件」。
-
-### `answers.setup`（第 5 步第 1–5、7、8 项）
+### `answers.setup`（第 5 步第 1–9 项）
 
 当本轮需要执行质量门禁/纪律产物装配时，回答文件可含 `answers.setup`：
 
 | 字段 | 含义 |
 |---|---|
 | `residentEntry` | 常驻入口路径，默认 `AGENTS.md`；仅限 `AGENTS.md` 或 `CLAUDE.md`（防止与 Layer 0 路径冲突或破坏指针相对路径） |
-| `retention` | 已按留存正文裁定的对象、`null`，或待答态（`{pending: true}` / `{mode: "pending"}` / `{asked: false, ...}`）；非对象或缺少必填键的残缺对象直接退出 1。待答或 `null` 时省略 `roles.md` §3 与 `retention` input，不假定 `decisions-only`；已裁定对象的 `retentionSrc` 由工具从随包 `references/retention-sections.md` 派生 |
-| `preset` | 未采纳配方时为 `null`（若存在既有命令槽则仍生成无出处行的 Hook，否则不生成 Hook spec）。支持两种模式：① **声明式（Step 5.1–5.4 推荐）**：`{ mode?: "declarative", id, newProject?, installPolicy?, testBaseline?, slots }`（显式传 `mode` 时须与 `slots` 形态一致），其中 `id` 仅限 `python-uv-ruff` / `ts-biome-vitest`（从随包 `presets/<id>.md` 与 `presets/<id>.unit.json` 单一事实源加载），`slots` 四键取 `"accept"` / `"decline"` / `"n/a"`，`installPolicy` 默认 `"run"`（显式跳过安装可设 `"no-install"`），`testBaseline` 默认 `"not-run"`（需明确授权运行测试基线时可设 `"run"`）；`python-uv-ruff` 不支持 `newProject: true`（缺失 `pyproject.toml` 时退出配方保留通用纪律），TS 可设 `newProject: true`（空仓自动创建 `src`），`cli_bin` / `mcp_server` 暂不支持自动生成（设非 `false` 值报错并交由手工按配方 §5.3–5.4 装配）；② **已解析模式（兼容既有调用方）**：`{ mode?: "resolved", id, version, presetSrc?, slots }`，四槽直接给 `state/command/provenance` |
-| `hookManager` | 可选，`native`（默认）、`existing-manager`、`paused` 或 `none`；非 `native` 时不生成 `.githooks/pre-commit` 动作，保留既有管理器或暂停现状 |
-| `stage` | 可选，`all`（默认）、`layer0`（只生成清单/安装/基线、Layer 0、种子与 `pre-commit` 对应生效动作 `git-config-set`/`chmod-exec`）或 `resident`（只读取当前磁盘依赖状态并生成常驻入口动作） |
-| `recipes` | 可选按需配方 ID 数组（当前支持 `["execution-playbooks"]`）；按契约生成非受管独占 `seed-copy-if-absent` 动作，常驻入口增量 +0 字节 |
-
-回答文件仍放目标仓之外；`setup` 只描述已确认的输入，不是可由 AI 自由扩展的动作清单。
+| `retention` | 已按留存正文裁定的对象、`null`，或待答态（`{pending: true}` / `{mode: "pending"}` / `{asked: false, ...}`）；非对象或缺少必填键直接退出 1。待答或 `null` 时省略 `roles.md` §3 与 `retention` input；已裁定对象的 `retentionSrc` 由工具从随包 `references/retention-sections.md` 派生 |
+| `preset` | 未采纳或全拒绝时为 `null`。支持声明式（`{ mode?: "declarative", id, newProject?, installPolicy?, testBaseline?, slots }`）与已解析模式（`{ mode?: "resolved", id, version, presetSrc?, slots }`），详见随包 `presets/<id>.md` |
+| `hookManager` | 可选，`native`（默认）、`existing-manager`、`paused` 或 `none`；非 `native` 时不生成 `.githooks/pre-commit` 动作 |
+| `stage` | 可选，`all`（默认）、`layer0` 或 `resident`（兼容显式两阶段装配） |
+| `recipes` | 可选按需配方 ID 数组（支持 `["execution-playbooks"]`）；按契约生成非受管 `seed-copy-if-absent` 动作，常驻入口增量 +0 字节 |
+| `artifacts` | 可选，第 5.6 步登记册受管写入配置 `{ enabled: boolean, zeroWriteGate?: "pending"|"declined"|"migration-unsupported-declined", section3Entries?: [...] }`；每条 `section3Entries` 项含 `kind`（`local-file`、`local-section`、`directory`、`external-url`、`retention-seed`、`private-binding`）、`key`、`zone`（固定八大逻辑区域之一）、`status`（固定 6 状态词之一）、非空 `maintainerTrigger` 与 `description`，且 `private-binding` 必须带 `sessionBound: true` |
 
 ## 5. 计划文件（`lazypack-plan/1`）
 
@@ -187,22 +206,23 @@ AI 只写 `judgments` 段，不改 `facts`，不改 `machineFp`。AI 对某条�
 | `schema` | 固定为 `lazypack-plan/1` |
 | `repoRoot` | 出计划时目标仓的真实路径；仅供执行时核对，不写入目标仓 |
 | `factsFp` | 出计划时重新扫描得到的摘要 |
+| `factsScope` / `factsCovers` / `commandsFactsFp` | 可选，仅当输入的事实文件不是传统全量单 `[4]` 项（如 `--items all` 或 `--scope docs-only`）时存在：`commandsFactsFp` 专用于重核既有命令集合防漂移 |
 | `postManifestFactsFp` | 可选，仅当本轮含 `manifest-init`（新建 `package.json`）或 `manifest-patch`（补齐 `package.json` 脚本/`packageManager`）时存在；供 `execute` 幂等重放与 `verify --hook-run authorized` 核对合法补缺后的 `package.json` 命令事实 |
 | `judgmentsFp` | `judgments` 段的摘要，数组先按 `id` 的码点升序排列 |
 | `answersFp` | 回答文件整体的摘要 |
 | `answersOrigin` | 从回答文件带过来的 `origin` |
 | `docPlanFp` | 文档迁移计划的 `planFp`；目前恒为 `null`。文档迁移仍走 `doc_helper.mjs`，两份计划并列不合并 |
-| `covers` | 本计划覆盖的类别，固定顺序：`gate-slots`（始终包含）→ `manifest` → `dep-install` → `callable-check` → `baseline-check` → `managed-blocks` → `seeds` → `hook-activation`（`gate-slots` 之后的各段仅在计划含对应动作时出现） |
+| `covers` | 本计划覆盖的类别，固定顺序：`gate-slots`（始终包含）→ `manifest` → `dep-install` → `callable-check` → `baseline-check` → `managed-blocks` → `artifacts-register` → `seeds` → `hook-activation`（`gate-slots` 之后的各段仅在计划含对应动作时出现） |
 | `readbackFp` | 读回文件的 `machineFp`；没传 `--readback` 时为 `null` |
 | `hooks` | 受管 Hook 状态事实的摘要 `[{from, path, state, preset|presets}]`；没传读回文件时为空数组 |
 | `slots` | 四个门禁槽各自的决定，顺序 `format`、`lint`、`type`、`test` |
 | `unassigned` | 没有分到任何槽的既有命令：`{from, reason}`，`reason` 为 `hook-pause`、`judged-no-slot:<判断 id>`、`no-slot-name` 或 `unsafe-name` |
-| `aiItems` | 依赖 AI 判断的条目：全部 `coverage` 判断的 `id`，仅用于清单解释，不得增删机械动作 |
-| `paused` | 被保护跳过未入 `actions` 的受管目标 `[{path, block, state}]`（无标记独立文件为 `paused`，标记损坏、符号链接、`pnpm-workspace.yaml` 含 `packages:`/冲突或存在父级 `pnpm-workspace.yaml` 保护项亦列于此） |
+| `aiItems` | 依赖 AI 判断或提供的条目：全部 `coverage` 判断 `id` 以及拟写入的 `artifacts-section3:<key>`，仅用于清单解释，不得增删机械动作 |
+| `paused` | 被保护跳过未入 `actions` 的受管目标 `[{path, block, state}]`（无标记独立文件为 `paused`，标记损坏、符号链接、`docs/ARTIFACTS.md` 暂停/损坏/漂移、`pnpm-workspace.yaml` 含 `packages:`/冲突或存在父级 `pnpm-workspace.yaml` 保护项亦列于此） |
 | `recipes` | 可选，已通过 `answers.setup.recipes`（在含 Layer 0/种子的阶段）启用的按需配方 ID 数组（未启用时省略）；纳入 `planFp` 并在 `render` / `execute` / `verify` 阶段约束按需配方种子白名单（启用配方时其契约声明的全部种子动作必须完整出现在 `actions` 中，缺项以 `PLAN_ACTION_INVALID` 拒绝） |
 | `conditional` | 可选，声明式配方接入空缺槽时包含 `{ preset, baseSlots, managedInputs }`：记录每个槽是固定值还是随 `callable-check` 结果切到 `wired:preset:recommended` / `install-failed:preset:install-error` 的合法二选一分支，纳入 `planFp` |
-| `actions` | 确定性动作数组，见下方动作契约；按阶段顺序 `manifest → dep-install → callable-check → baseline-check → 托管块与种子 → activation` 排列，纳入 `planFp` |
-| `targetBaseline` | 动作目标路径的写前快照（不含仅执行命令的 `dep-install`/`callable-check`/`baseline-check`；包含 `manifest-*` 文件）；纳入 `planFp` 并直接用于执行前整表比对 |
+| `actions` | 确定性动作数组，见下方动作契约；按阶段顺序 `manifest → dep-install → callable-check → baseline-check → 托管块/登记册（先于常驻入口）与种子 → activation` 排列，纳入 `planFp` |
+| `targetBaseline` | 动作目标路径的写前快照（不含仅执行命令的 `dep-install`/`callable-check`/`baseline-check`；包含 `manifest-*` 与 `docs/ARTIFACTS.md`）；纳入 `planFp` 并直接用于执行前整表比对 |
 | `planFp` | 除 `planFp` 自身以外全部字段的摘要 |
 
 ### `actions`、`render` 与 `execute`
@@ -217,6 +237,7 @@ AI 只写 `judgments` 段，不改 `facts`，不改 `machineFp`。AI 对某条�
 | `callable-check` | 按配方 `callableSpec` 对去重工具执行 `--version` 核验（`uv run --no-sync <tool> --version` 或 `pnpm exec <tool> --version`，其中 `pytest --version` 隔离插件与 conftest 自动加载），`path` 固定 `.`、`expectExit: 0`。若同轮 `dep-install`（`policy: "run"`）已失败则直接判 `install-failed`，不将残余或仓外同名命令当作 `wired`；失败仅隔离影响 `decides` 所列槽，既有 `existing` 槽绝不降级 |
 | `baseline-check` | 对 `wired` 槽分派只读基线命令（从配方单源派生的 `uv run --no-sync ...` 或 `pnpm run <slot>`），`testBaseline: "not-run"` 时标 `effect: "skip"`。Python `pytest` 退出 5 记 `failed (no tests collected)`，TS 零测试仅在退出码为 `1` 且输出 `no test files found` 时记 `failed (ExitCode 1: no test files found)` 与补充 `summaryTag: "not-ready"`（绝不写入 Hook 状态）；基线检查失败如实记录但**不阻断核验也不将已接线槽改回 `install-failed`** |
 | `managed-block-write` | `block`（白名单限定对应路径）、完整 `template` 与 `replacements`；所有托管块 `input` 共享解析后的 `commands`，`replacements` 包含确定性 `__GEN__`、`__INPUT__`、Hook 出处/命令/状态或四行固定指针文字（带 `conditional` 时在 `execute` 内按 `resolvedSlots` 物化 `__INPUT__`、`__PRESET_PROVENANCE_LINE__` 与各槽命令/状态） |
+| `artifacts-register-write` | `path` 固定 `docs/ARTIFACTS.md`、`block` 固定 `artifacts-register`，必须排在 `resident-discipline` 与生效动作之前。包含前置零写入门禁裁决（`pending`/`declined`/`migration-unsupported-declined`）、`paused`/`broken`/`drift` 整文件保护、POSIX 硬链接/符号链接拒绝、`section3Entries` 严格校验、写前重读防并发（NEW 验证物理不存在；既有文件核对当前字节 sha256 与写前快照一致，不一致则中止不写）、内存统一合并受管区与 Section 3（在表尾示例注释前去重追加并逐字节保留 BOM/混合换行/旧表头/人工行）、以及单次原子写入与读回校验 |
 | `seed-copy-if-absent` | `source` 为包内 `templates/` 白名单路径或**本计划 `recipes` 明确启用**的按需配方 `assets/<recipe>/` 源路径及 `sourceSha256`；目标存在时只保留，不存在时校验无符号链接后独占创建 |
 | `directory-create-if-absent` | 规划与执行前核验路径安全且非已有文件/符号链接；目录存在时只保留，不覆盖内容 |
 | `changelog-init-if-absent` | `path` 固定为 `CHANGELOG.md`，`script` 固定为包内 `templates/changelog.mjs` 与 `sourceSha256`；目标缺失时直接调用受信任包内工具初始化，绝不执行目标仓自有脚本 |
@@ -263,14 +284,14 @@ AI 只写 `judgments` 段，不改 `facts`，不改 `machineFp`。AI 对某条�
 
 ## 7. 调用时机与怎么向用户解释
 
-- `scan` 在第 2 步第 4 项运行；随后 AI 读事实里每条聚合脚本的 `definition`，按 §3.3 写 `coverage` 判断。
+- `preflight` 在第 1 步最先运行（涵盖包检查、固定层与前置常驻校验）；随后 AI 核验 `aiChecksRequired` 并在未通过时按 `relayHint` 停止。
+- `scan` 在第 2 步运行（传 `--items all` 或 `--scope docs-only` 获取全量机器事实）；AI 按 `verification.md` §3.3 与 `document-routing.md` 向 `judgments` 写入 `coverage` / `repo-visibility` / `dissent` 判断，绝不修改 `facts` 与 `machineFp`。
 - `readback` 在第 2 步第 7 项运行；结果文件必须写在目标仓外。它是只读的：不执行 Hook，不读 PATH、`.venv/` 或锁文件去改写来源。
-- `plan` 在第 3 步回答之后、第 4 步草案之前运行，并带上 `--readback`；若回答含 `answers.setup`（支持声明式 `preset`），同时生成 Step 5.1–5.4 动作、`conditional` 分支、`postManifestFactsFp` 与目标基线。第 4 步的槽位与动作预览来自 `slots` 与 `render --plan`，托管块 spec 与命令转义不再由 AI 手工组装；依赖安装失败时的条件分支已预埋在计划 `conditional` 内，一次确认即可由 `execute` 按真实核验结果物化写入。
-- 同轮运行第 5.6 步写入 `docs/ARTIFACTS.md` 时，第 5.5 步应使用 `stage: "layer0"` 先写清单、执行安装/基线并写 Layer 0 与种子；完成 §5.6 登记册写入与核验后，再以 `stage: "resident"` 运行一次 `plan`/`execute` 采样最新盘面生成常驻入口的四行固定指针。两份计划及各自 `execute` 使用的基线（含首段 `--execution-out` 执行记录）都必须保留，最后分别 `verify` 并合并结果，不得只验最后一份。
-- `render --plan` 在整体确认时输出机械动作、暂停项与 AI 判断依赖（无变更重跑输出空串）；用户确认的计划指纹作为 `execute --approved-fp` 的唯一批准凭据。
-- `execute` 在第 5 步写入时运行。传第 2 步以 `managed_blocks.mjs snapshot` 采集的原始 `--baseline`，或保留成功结果返回的内部 `baselinePath` 与 `executionPath`（或传 `--execution-out` 显式路径），供末尾 `verify` 校验写前块外字节与 Step 5.1–5.4 执行记录；若目标仓、计划完整性、包内源、既有命令或目标基线发生变化，先停下重出清单。`docs/ARTIFACTS.md` Section 3 仍按第 6 项专用流程执行。
-- `execute` 在托管块与种子之后执行生效动作：`git-config-set` 分别重读直接本地值与含 includes 的有效值；有效值已是 `.githooks` 记 `already-set` 且不写，出计划后出现第三值即阻断。只有两个值都保持批准的未设置状态时才以追加方式写直接本地值，并读回确认它是唯一直接值且有效值正确，绝不替换第三值。`chmod-exec` 先拒绝多硬链文件，再核对批准的当前权限；计划为 no-op 时权限漂移同样阻断，否则只加 x 并读回。AI 不再手工执行 `git config` 或 `chmod`。
-- `verify` 在最后一次正文或元数据修改后运行，带上 `execute` 用的计划、基线及 `--execution`（或读取内部保留执行记录），结果文件（§8）是完成报告的数据来源。仅当运行时检查适用且未处于安装/核验失败退化（`degraded`）且已获用户显式安全授权（或处于隔离环境）时才带 `--hook-run authorized`；适用但未实跑时 `outcome` 为 `partial`。Hook 不适用或 unchanged 计划无生效变更时，`ran: false` 是正常记录，分别不妨碍 `done` / `noop`。
+- `normalize-answers` 在第 3 步收集用户回答后运行，输出规范 `lazypack-answers/1`；禁止 `--out` 覆盖输入文件。
+- `plan` 在第 3 步之后、第 4 步草案之前运行，并带上 `--readback`；若回答含 `answers.setup`（支持声明式 `preset` 与 `artifacts`），同时生成 Step 5.1–5.4 动作、`conditional`、`postManifestFactsFp`、`artifacts-register-write`（自动排在常驻入口之前，单轮即可出 4/4 指针）与 `targetBaseline`；显式两阶段 `stage: "layer0"` + `stage: "resident"` 同样兼容（两份计划与各自基线均需保留并在报告合并）。
+- `render --plan` 在整体确认时输出机械动作、暂停项与 `aiItems`（无变更重跑输出空串）；用户确认的 `planFp` 作为 `execute --approved-fp` 唯一批准凭据。
+- `execute` 在第 5 步写入时运行，建议始终传 `--rollback-out <rollback.json>` 在写前采集会话内 $S_{\text{pre}}$ 快照；同时传 `--baseline` 或保留返回的内部 `baselinePath` 与 `executionPath` 供 `verify` 使用。若需演练/执行会话内回滚，调用 `restore --cwd <目标仓> --rollback <rollback.json> [--dry-run] [--out <restore.json>]`。
+- `verify` 在最后一次正文或元数据修改后运行，带上计划、基线及 `--execution`；仅满足触发条件、前置复核且获显式安全授权时带 `--hook-run authorized`。结果文件（§8）交由第 6 步 `report` 渲染完成报告，AI 在外部补充上下文解释并不得篡改机器渲染事实或把 `ran: false` 说成通过。
 - **重跑**：`plan --readback` 会自己重跑一遍读回做核对，读回文件本身仍由第 2 步第 7 项的 `readback` 产出。目标仓已有 lazypack 装好且验证过的 Hook 时，`SKILL.md` 第 2 步第 7 项优先。已有槽的命令和出处以 Hook 记录为准，不因计划把 `preset` 改成 `existing`。两者不一致时 `plan` 退出码 1 停下，重新向用户确认。
 - **怎么解释读回结果**：
   - `valid`：说明恢复了哪个配方 `id`、`version`，每个槽的 `<state>:<source>:<reason>`、状态与命令，并指出这些值取自 Hook 字节；本轮扫描只用于核对，不改写来源。
@@ -294,7 +315,7 @@ AI 只写 `judgments` 段，不改 `facts`，不改 `machineFp`。AI 对某条�
 | `actions` | 计划里每个动作的落盘或执行终态 `{action, path, effect, status, ok, evidence?}`。受管/种子/生效动作直接看盘面与 Git 配置，Step 5.2–5.4 工具动作核对受验执行记录；任一 `ok` 为 `false` 即 `blocked` |
 | `slots` | 原生 Hook 四槽的最终状态 `{slot, state, command, provenance, baseline?, runtime}`，顺序 `format`、`lint`、`type`、`test`。`state` / `command` / `provenance` 取自按执行记录物化后的 Hook 写入动作，Hook 没有出处行时为 `null`；含 `baseline-check` 时另附 `baseline`（含 `status`、`command`、`ran`、`exit` 及可选 `summaryTag: "not-ready"` / `reason`）；计划没有原生 Hook 写入时为空数组 |
 | `provision` | 可选，仅当本轮含 Step 5.2–5.4 执行记录时出现，汇总 `{ install?, callable, baseline }` 完整执行事实（含 `install.residualFiles`、`rollbackClaim: false`、`partialWritePossible` 等） |
-| `checks` | 收尾核验：固定前三项 `managed-blocks` → `hook-static` → `hook-runtime`；若计划的 `recipes` 启用 `execution-playbooks` 则强制追加 `playbooks-static`。每项至少 `{id, command, cwd, expectExit, exit, ran, status, timedOut}`；没跑的项不省略，写 `ran: false`、`status: "not-run"`、`timedOut: false` 与 `reason`，`blocking: true` 表示缺输入或安全前置失败导致 `blocked` |
+| `checks` | 收尾核验：固定前三项 `managed-blocks` → `hook-static` → `hook-runtime`；若计划的 `recipes` 启用 `execution-playbooks` 则强制追加 `playbooks-static`；若计划含 `artifacts-register-write` 则追加 `artifacts-register`。每项至少 `{id, command, cwd, expectExit, exit, ran, status, timedOut}`；没跑的项不省略，写 `ran: false`、`status: "not-run"`、`timedOut: false` 与 `reason`，`blocking: true` 表示缺输入或安全前置失败导致 `blocked` |
 | `kept` | 恒为 `null`：`verify` 只读，不产生需要保留的临时证据，结果文件本身就是证据 |
 
 ### `checks` 各项
@@ -305,6 +326,7 @@ AI 只写 `judgments` 段，不改 `facts`，不改 `machineFp`。AI 对某条�
 | `hook-static` | `verify_hook_install.mjs --cwd <目标仓> --mode new` 或 `existing` | 计划含原生 Hook 写入，或基线含写前已存在的 `.githooks/pre-commit`；基线仅记录故意缺席 Hook 且计划无 Hook 动作时不适用 | 退出 0 且 `code` 为 `CONFIGURED_STATIC_ONLY` | `mode`、`code`、`detail`、`executableBit`（`verified` / `failed` / `not-reached` / `skipped-windows`） |
 | `hook-runtime` | `git hook run pre-commit` | 本轮新建或更新 Hook、变更 `core.hooksPath` 或补加执行权限，并且带 `--hook-run authorized`；实跑前另须静态/托管块通过、命令事实无漂移、无计划外 configured hooks | 退出 0 且四槽各有至少一条真实门禁记录 | `invocation`（`verified` / `unverified`：有没有真实 `[lazypack]` 门禁证据）、`gate`（`passed` / `failed` / `unverified`）、非零退出时的 `detail` |
 | `playbooks-static` | 包内受信任 `assets/execution-playbooks/scripts/check_playbooks.mjs --root <目标仓> --json` | 计划在 `recipes` 中启用 `execution-playbooks` 时强制运行（且计划校验保证完整种子集在场） | 退出 0 且 `ok: true` | `failures`（违规诊断数组 `{code, location, message}`） |
+| `artifacts-register` | `inspectArtifactsRegisterEndState`（读回受管区+Section 3 与写前基线） | 计划包含 `artifacts-register-write` 时强制运行 | `status` 为 `create`/`replace`/`update`/`noop` 且 `ok: true` | `failures`（含 `ARTIFACTS_REGISTER_MISMATCH`） |
 
 - **`--baseline` 必须是 `execute` 用过的那一份。** 工具先核对基线里的原始快照（`exists`、`originalSha256`，`write` 从不改这两项）与计划的写前 `targetBaseline` 逐路径一致，不一致退出 1 且不出结果文件；`managed_blocks.mjs verify` 再用基线里的原始块外字节与写后预期哈希核对盘面。写后另取的快照、别的计划的基线都过不了，这就是「保留写前基线以防自证」。
 - **`hook-static` 的模式**由写前基线决定：基线里 Hook 原本不存在（本轮新建）用 `new`，否则 `existing`；没有基线时按计划里 Hook 写入动作的 `effect`（`create` 为 `new`）。`verify_hook_install.mjs` 本身不改：读原始字节查 shebang、CR、唯一完整起止标记与正文 `fp`、路径安全，非 Windows 查当前用户执行位，并以 `git config --null` 读实际生效的 Hook 路由。Windows 没有可执行位，`executableBit` 记 `skipped-windows`。
@@ -321,10 +343,32 @@ AI 只写 `judgments` 段，不改 `facts`，不改 `machineFp`。AI 对某条�
 | `callable-check` | `wired`（退出 0 且前序安装未失败） | `install-failed` 或 `not-executed` |
 | `baseline-check` | 已运行的真实结果 `passed` / `failed` / `failed (no tests collected)` / `failed (ExitCode 1: no test files found)`（不因门禁自身失败而阻断），或因 `effect: "skip"` / 工具未就绪跳过的合法 `not-run` | 未运行且非预期跳过 `not-run`、`not-executed`，或超时/启动失败导致无退出码 |
 | `managed-block-write` | `applied`：块内容与按执行记录物化后的计划一致，块外字节与写前基线一致 | `mismatch` |
+| `artifacts-register-write` | `create` / `replace` / `update` / `noop`：受管区、`header.input`、表尾 Section 3 登记项与写前块外内容均符合计划预期，且 `nlink === 1` | `absent`、`mismatch`、`error` |
 | `seed-copy-if-absent` | `present`；`effect: create` 时必须仍与包内源逐字节相同，`preserve` 允许本地修改（`evidence.matchesSource` 如实记录） | `absent`；本轮新建后内容漂移为 `mismatch` |
 | `directory-create-if-absent`、`changelog-init-if-absent` | `present` | `absent` |
 | `git-config-set` | `set`：有效值等于计划值，且直接本地值仍是批准值或已收敛到计划值（`evidence.current` / `local`） | `unset`、`different`，或直接本地值出现第三值时 `ok: false` |
 | `chmod-exec` | `executable`：权限与批准的终态一致（`evidence.mode`） | `not-executable`、`mode-mismatch`、`multiply-linked`、`absent` |
 | 任一动作核对时路径越界、遇符号链接或 git 读不到 | — | `error`（`evidence.error`） |
 
-第 6 步完成报告里的状态、命令、退出码与没跑的项都从这份文件渲染；AI 负责解释和下一步建议，不得把 `ran: false` 说成通过。
+第 6 步完成报告里的状态、命令、退出码、预置提示与恢复清单都由 `report`（§10）基于本文件渲染；AI 只在外部补充解释和下一步建议，不得把 `ran: false` 说成通过。
+
+## 9. 会话内三态恢复（`lazypack-rollback/1` 与 `lazypack-restore/1`）
+
+`execute --rollback-out <rollback.json>`（以及 `execute` 中途失败时自动保留在证据目录下的 `rollback.json`）记录写前磁盘字节与 Git 配置状态 $S_{\text{pre}}$ 及写后状态 $S_{\text{agent}}$（schema: `lazypack-rollback/1`）；调用 `setup_helper.mjs restore --cwd <目标仓> --rollback <rollback.json> [--dry-run] [--out <restore.json>]` 执行第 5.9 步三态核对恢复并输出 `lazypack-restore/1`：
+
+| 字段 | 含义 |
+|---|---|
+| `schema` | `lazypack-rollback/1`（快照） / `lazypack-restore/1`（恢复报告） |
+| `outcome` | `restored-clean`（工作树与 `core.hooksPath` 均净还原，且无依赖残余）、`restored-with-residuals`（存在非空目录或包管理器环境残留）、`partial-conflict`（至少一项文件/目录/Git 配置出现 `conflict-preserved`、`unrestorable` 或 `error`，`restore` 退出码 `1`） |
+| `completeRollbackClaim` | **恒为 `false`**，严禁任何环节对外宣称自动完全回滚 |
+| `files[]` / `directories[]` | 逐项三态结果（仅在 $S_{\text{curr}} == S_{\text{agent}}$ 时还原 $S_{\text{pre}}$ 原字节或删除新建文件/空目录，写后手改返回 `conflict-preserved`；POSIX 硬链接或跨仓越界均拒绝破坏） |
+| `gitHooksPath` | `{ status: 'restored'|'not-modified'|'conflict-preserved', restoredTo? }`；仅当直接本地恰好唯一且 `--includes` 有效值均等于代理写入值 `.githooks` 时恢复原本地配置 |
+| `residualPaths` / `manualCleanupHints` | 非空目录、`node_modules/`、`.venv/`、`dep-install` 残留（单文件未修改的 `pnpm-lock.yaml` 等随 `files` 安全删除，其余保留）及精确人工清理指导；绝不给出全局 `git reset` / `git clean` |
+
+## 10. 诚实完成报告（`lazypack-report/1`）
+
+`setup_helper.mjs report --result <result.json> [--result ...] [--plan <plan.json>] [--preflight <preflight.json>] [--rollback <rollback.json>] [--restore <restore.json>] [--format markdown|json] [--out <report.md>]` 从同一目标仓的一份或多份 `lazypack-result/1` 聚合构建模型 `lazypack-report/1` 并渲染结构化报告：
+
+- **四态优先级与来源标示**：按 `blocked > partial > done > noop` 合并 `outcome`；任一输入 `answersOrigin === "preset"` 时显式输出「回答来自预置文件（仅用于测试演练，不代表用户交互确认）」。
+- **核验与基线真值**：完整列出 `checks[]` 每项的 `command`、`expectExit`、`exit`、`ran` 与 `status`，绝不省略 `ran: false` 项；区分 Python `pytest` exit 5（`正常收集且无用例（exit=5）`）与 Vitest `not-ready` 补充标签；出现 `install-failed` 槽位时输出阻断风险告警，出现 `paused` 项时注明「保持受保护原样，本轮未做修改或删改」，全已有工具时显式说明省略配方出处。
+- **激活与恢复边界**：分别给出 Hook 静态就绪 vs 运行时验证状态、新克隆启用命令，以及三态恢复与残留路径摘要（含 `rollbackClaim=false`）；`--out` 同样受目标仓外与禁止覆盖任一输入文件保护。

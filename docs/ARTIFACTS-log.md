@@ -9,6 +9,14 @@
 
 ## 每轮记录
 
+### 2026-12-03 Item #113 收官切片（preflight / scan 1–10 / normalize-answers / Step 5.6 / Step 5.9 / Step 6 report）
+
+- 检查范围：P1–P5、P8–P11 全部 9 条；人工核对 `setup_probe.mjs`、`setup_register.mjs`、`setup_restore_report.mjs`、`setup_helper.mjs`、`SKILL.md`、`references/setup-pipeline.md`、`docs/agents/clean-room-install.md`、`docs/ARTIFACTS.md`、`MANIFEST.json` 及 `test_setup_helper*.mjs` / `test_clean_room_install.mjs` 的一致性和契约边界，确认 `docs/DECISIONS.md` 与 `skills/lazypack-setup/references/DECISIONS.md` 零改动，本条不写任何仓外本地路径。
+- 依据版本：开工 `e255679`；收尾为本轮 `feat/setup-pipeline-final-slice` 工作区；声明文件 `docs/agents/doc-pairs.md`，检查器 `node scripts/check_doc_pairs.mjs`。
+- 处理结果：已同步；新增全 Node 标准库同包模块 `setup_probe.mjs`、`setup_register.mjs` 与 `setup_restore_report.mjs` 并集成进 `setup_helper.mjs`，完成 #113 迁移顺序表第 6 项余下可判定步骤迁入：前置双检 `preflight`（目录/Git 根与子仓边界/包完整性/固定层快照/Tracker/常驻入口/`--scope docs-only`）、第 2 步第 1–10 项全量只读探测（`scan --items all` / `--scope docs-only`，严格 `source: "machine"`，AI 仅补充 `judgments` `source: "ai"`）、第 3 步 `normalize-answers`（多选/混选 `pending`、`decisions-only` vs `暂不配置`、`raw_qa` 仓外别名 `bound`/`unbound` 与仓内 6 项守门、`repo-visibility` 默认 `public-repo`、`origin: "preset"` 标示与重跑零提问）、第 5.6 步 `docs/ARTIFACTS.md` 受管写入（前置零写入门禁、写前重读防并发、受管区与 Section 3 字节级合并、`artifacts-register` 核验与同轮 4/4 指针衔接）、第 5.9 步 `restore`（会话内 $S_{\text{pre}}$/$S_{\text{agent}}$ 三态还原、条件撤回 `core.hooksPath`、`partial-conflict` 防覆写、残留列报与 `completeRollbackClaim: false`）及第 6 步 `report` 诚实完成报告；新增 3 份独立回归套件（共 20 条）、在 `test_setup_helper.mjs` 末尾补齐端到端冒烟用例，升级 `test_clean_room_install.mjs` 接入 `preflight`/`normalize-answers`/`report`/`restore` 全链路并撤除 `buildRetention` 胶水，同步精简 `SKILL.md`、更新 `setup-pipeline.md` 与 `clean-room-install.md`、补充 `docs/ARTIFACTS.md` 登记并重生成 `MANIFEST.json`。
+- 未覆盖范围：本地离线测试使用跨平台桩与临时合成仓，不连接远端 npm/PyPI 或 GitHub/托管平台查私有性（真实联网装包由 CI `real-toolchains` 独立覆盖）；AI 语义核验（`aiChecksRequired` 正文审查）、`coverage`/`repo-visibility`/`dissent` 主观生成及报告外上下文解释不在离线单测中实跑 AI 会话；Windows 本机跳过 POSIX 可执行位/硬链接专项且由 Linux/macOS runner 补全；`--scope docs-only` 与复杂 3.A/5.6/5.9 边界由 `test_setup_helper_*.mjs` 覆盖而非 netroom 夹具全排列；未修改任何 `DECISIONS.md`、未新建 worktree、未使用 Docker。
+- 未决事项：待按序完成全部 10 项本地门禁复核、提交推送 `feat/setup-pipeline-final-slice` 并开 PR 后，在远端跟踪三平台 CI 与自动复审结果直至可合并（关联 `#113`）。
+
 ### 2026-12-03 PR #146 Cubic 增量复审 P2 修复（非 Windows 工具可执行位校验）
 
 - 检查范围：P1–P5、P8–P11 全部 9 条；针对 Cubic 增量复审对 `8b34cf9` 的唯一剩余 P2（`isLocalPresetEnvReady` 未校验非 Windows 工具可执行权限）复核 `setup_helper.mjs`、`test_setup_helper.mjs` 与 `MANIFEST.json`，确认 `docs/DECISIONS.md` 与 `skills/lazypack-setup/references/DECISIONS.md` 零改动，本条不写任何仓外本地路径。

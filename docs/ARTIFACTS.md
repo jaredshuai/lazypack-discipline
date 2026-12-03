@@ -83,9 +83,15 @@
 | [../skills/lazypack-setup/scripts/unit_contracts.mjs](../skills/lazypack-setup/scripts/unit_contracts.mjs) | setup 执行辅助 | current | #111 单元契约校验与矩阵生成：查字段、包内引用、版本、覆盖和矩阵是否过期。不运行验证命令，不联网核对出处链接 |
 | [../skills/lazypack-setup/lazypack-core.unit.json](../skills/lazypack-setup/lazypack-core.unit.json) | setup 执行辅助 | current | #111 单元契约，共六份：本文件管通用纪律产物，另五份在 presets/、recipes/ 的卡片旁。只放可判定事实，装配口径以卡片正文为准 |
 | [../skills/lazypack-setup/references/unit-matrix.md](../skills/lazypack-setup/references/unit-matrix.md) | setup 执行辅助 | current | #111 「单元 × 操作系统」验证记录表，由契约证据生成，不手改。「未验证」表示没有可公开核对的记录；不含文档迁移引擎 |
-| [../skills/lazypack-setup/scripts/setup_helper.mjs](../skills/lazypack-setup/scripts/setup_helper.mjs) | setup 执行辅助 | current | #114/#128/#113 管线入口：覆盖 Step 5.1–5.4（清单、安装、核验、基线）与 5.5/5.7/5.8/verify，离线不宣称完全回滚 |
-| [../skills/lazypack-setup/references/setup-pipeline.md](../skills/lazypack-setup/references/setup-pipeline.md) | setup 执行辅助 | current | 管线格式与用法：覆盖 facts、readback、声明式配方、actions、execute（5.1–5.5、5.7–5.8）与 verify；明确 5.6 尚未迁入 |
-| [../scripts/test_setup_helper.mjs](../scripts/test_setup_helper.mjs) | 本仓执行辅助 | current | 管线与 5.1–5.4/verify 隔离回归：离线桩测清单、安装归因、核验、基线、权限、防伪造，不连外网 |
+| [../skills/lazypack-setup/scripts/setup_helper.mjs](../skills/lazypack-setup/scripts/setup_helper.mjs) | setup 执行辅助 | current | #114/#128/#113 管线全量入口：覆 preflight/scan/normalize/plan/execute/verify/restore/report；不宣称完全回滚 |
+| [../skills/lazypack-setup/scripts/setup_probe.mjs](../skills/lazypack-setup/scripts/setup_probe.mjs) | setup 执行辅助 | current | #113 管线探测与共享安全边界模块：preflight 前置双检与 scan 第 1–10 项只读机器事实；不做网络探测与语义核验 |
+| [../skills/lazypack-setup/scripts/setup_register.mjs](../skills/lazypack-setup/scripts/setup_register.mjs) | setup 执行辅助 | current | #113 管线第 3 步回答归一与第 5.6 步登记册受管写入：写前重读、内存合并与 Section 3 去重；AI 自填摘要须先冻结 |
+| [../skills/lazypack-setup/scripts/setup_restore_report.mjs](../skills/lazypack-setup/scripts/setup_restore_report.mjs) | setup 执行辅助 | current | #113 第 5.9 步三态恢复与第 6 步诚实完成报告渲染：严禁全局清库与覆写手改，绝不宣称完全回滚 |
+| [../skills/lazypack-setup/references/setup-pipeline.md](../skills/lazypack-setup/references/setup-pipeline.md) | setup 执行辅助 | current | 管线全量契约：preflight、1–10 项 facts、回答归一、5.1–5.9 步（含登记册与 restore）、verify 与第 6 步 report |
+| [../scripts/test_setup_helper.mjs](../scripts/test_setup_helper.mjs) | 本仓执行辅助 | current | 管线、5.1–5.4/verify 与全链路冒烟回归：离线桩测清单、安装、基线、权限、防伪造，不连外网 |
+| [../scripts/test_setup_helper_preflight_scan.mjs](../scripts/test_setup_helper_preflight_scan.mjs) | 本仓执行辅助 | current | #113 前置双检与 scan 全量探测回归：目录/子仓/符号链接/docs-only 与防篡改边界，零修改目标仓 |
+| [../scripts/test_setup_helper_answers_register.mjs](../scripts/test_setup_helper_answers_register.mjs) | 本仓执行辅助 | current | #113 normalize-answers 与第 5.6 步登记册写入回归：raw_qa 六项守门、BOM 混行保留、并发重读与硬链拦截 |
+| [../scripts/test_setup_helper_restore_report.mjs](../scripts/test_setup_helper_restore_report.mjs) | 本仓执行辅助 | current | #113 第 5.9 步 restore 与第 6 步 report 回归：三态冲突保护、残留列报、多结果合并与硬链/跨仓防线 |
 | [../scripts/test_doc_retention.mjs](../scripts/test_doc_retention.mjs) | 本仓执行辅助 | current | #84 留存策略的隔离回归，含 Junction 与硬链接实际夹具；经 tests.yml 在 PR 与 main 上运行。未执行真实 setup 顺序 |
 | [../scripts/test_verify_hook_install.mjs](../scripts/test_verify_hook_install.mjs) | 本仓执行辅助 | current | #85 Hook 静态验收的隔离 Git 回归，只在临时无害夹具执行，不调用真实 Hook；经 tests.yml 三系统作业运行，末尾 CR 用例随 Git 实际读回值断言。完整 Windows 安装仍未验证 |
 | [../scripts/test_aggregate_gates.mjs](../scripts/test_aggregate_gates.mjs) | 本仓执行辅助 | current | #86 原生 Git Hook 聚合门禁的隔离回归，只执行自建无害夹具，不调用真实业务 Hook；经 tests.yml 在 PR 与 main 上运行 |
@@ -94,7 +100,7 @@
 | [../scripts/calculate_crap.mjs](../scripts/calculate_crap.mjs) | 本仓执行辅助 | current | CRAP 计算器 CLI（#42）：读覆盖率与圈复杂度报告，输出文本摘要与 JSON，默认阈值 6，支持 TypeScript 与 Python |
 | [../scripts/test_calculate_crap.mjs](../scripts/test_calculate_crap.mjs) | 本仓执行辅助 | current | CRAP 计算器的测试，临时夹具加子进程运行；经 tests.yml 在 PR 与 main 上运行 |
 | [../scripts/test_skill_package.mjs](../scripts/test_skill_package.mjs) | 本仓执行辅助 | current | #108 包检查的回归测试：单独拷出 skill 目录仍通过，清单漂移、断链、源路径缺失、含 CR 等情形失败；经 tests.yml 运行 |
-| [../scripts/test_clean_room_install.mjs](../scripts/test_clean_room_install.mjs) | 本仓执行辅助 | current | #109/#113 净室测试：以离线桩驱动四类夹具走完 scan–verify（含 5.1–5.4、no-install 与失败归因）；三系统 CI 运行 |
+| [../scripts/test_clean_room_install.mjs](../scripts/test_clean_room_install.mjs) | 本仓执行辅助 | current | #109/#113 净室全链路测试：离线桩跑 preflight 至 report/restore（含 5.1–5.9 与全量 scan）；三系统 CI 运行 |
 | [../scripts/test_unit_contracts.mjs](../scripts/test_unit_contracts.mjs) | 本仓执行辅助 | current | #111 单元契约的回归测试：删任一必填字段、引用缺失、版本不符、覆盖缺口、矩阵过期等情形都失败；经 tests.yml 运行 |
 | [../skills/lazypack-setup/assets/mutation/scripts/mutation-baseline.mjs](../skills/lazypack-setup/assets/mutation/scripts/mutation-baseline.mjs) | setup 派发工具 | current | 变异分数基线 CLI（夜跑闭环 M1）：init 冻结、check 比较、update 只涨不跌，读写基线文件。零 npm 依赖 |
 | [../scripts/test_mutation_baseline.mjs](../scripts/test_mutation_baseline.mjs) | 本仓执行辅助 | current | 变异基线工具的测试，临时夹具加子进程运行；经 tests.yml 在 PR 与 main 上运行 |
@@ -135,7 +141,7 @@
 | [formats/mutation-issue-template.md](formats/mutation-issue-template.md) | 给 agent 的按需说明 | current | 补测 issue 模板契约 v1.1（新增行聚类总览与 nativeId）：产出 GitHub issue 与队列文件，是建 issue 工具输出契约 |
 | [../CHANGELOG.md](../CHANGELOG.md) | 本仓对外变更记录 | current | 本仓对外变更记录，非受管文件。版本区段由 `changelog.mjs release` 从提交历史编译；手动运行，文件存在不等于后续区段会自动生成 |
 | [agents/changelog-tool.md](agents/changelog-tool.md) | 给 agent 的按需说明 | current | `templates/changelog.mjs` 的唯一判定口径：子命令、退出码、check 结构、release 的提交映射与 setup 播种边界 |
-| [agents/clean-room-install.md](agents/clean-room-install.md) | 给 agent 的按需说明 | current | 净室安装测试（#109/#113）的范围与步骤覆盖表：5.1–5.4 已接入离线桩实跑，区分入口、胶水与未覆盖项；表号由测试核对 |
+| [agents/clean-room-install.md](agents/clean-room-install.md) | 给 agent 的按需说明 | current | 净室安装测试（#109/#113）范围与覆盖表：第 1–6 步确定性入口均接入并撤除 buildRetention 胶水，表号由测试核对 |
 | [agents/unit-contracts.md](agents/unit-contracts.md) | 给 agent 的按需说明 | current | 单元契约（#110、#111）的字段、校验项、证据收录规则与已知局限，以及没有收进矩阵的历史记录和原因 |
 | [../skills/lazypack-setup/templates/changelog.mjs](../skills/lazypack-setup/templates/changelog.mjs) | setup 派发工具 | current | CHANGELOG 播种、结构校验与发版编译的实现。setup 原样复制到目标仓，已存在则保留。结构合规不等于条目由提交真实生成 |
 | [agents/report-layers.md](agents/report-layers.md) | 给 agent 的按需说明 | current | 交付报告「用户体验与证据分层」段落的唯一判定口径：何时必填、层标签、状态词与字段规则。源于 #32、#33 |
