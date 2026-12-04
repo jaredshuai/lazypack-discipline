@@ -11,6 +11,37 @@ const identifier = /^[A-Za-z][A-Za-z0-9_]*$/;
 const lines = text => text.replace(/\r\n?/g, '\n').split('\n');
 const records = text => lines(text).map(s => s.trim()).filter(s => s && !s.startsWith('#'));
 
+export const reachWitness = 'FormalReachWitness';
+
+// Keep UTF-16 offsets and line breaks so inspection and insertion see the same tokens.
+function maskComments(text) {
+  let depth = 0, quoted = false, code = '';
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i], pair = text.slice(i, i + 2);
+    if (quoted) {
+      code += c;
+      if (c === '\\' && i + 1 < text.length) code += text[++i];
+      else if (c === '"') quoted = false;
+    } else if (pair === '(*') { depth++; code += '  '; i++; }
+    else if (depth && pair === '*)') { depth--; code += '  '; i++; }
+    else if (depth) code += c === '\n' ? c : ' ';
+    else if (pair === '\\*') {
+      while (i < text.length && text[i] !== '\n') { code += ' '; i++; }
+      i--;
+    } else { code += c; quoted = c === '"'; }
+  }
+  return code;
+}
+
+function moduleEnd(code, name) {
+  let depth = 0;
+  for (const m of code.matchAll(/^[ \t]*(?:-{4,}[ \t]+MODULE\b|(={4,})[ \t]*$)/gm)) {
+    if (!m[1]) depth++;
+    else if (--depth === 0) return m.index + m[0].indexOf('=');
+  }
+  throw new Error(`${name}: missing module terminator`);
+}
+
 function header(name, text) {
   const [, block, mod] = text.match(/^\s*\(\*([^]*?)\*\)\s*-{4,}\s+MODULE\s+(\w+)\s+-{4,}/) || [];
   requireThat(mod === name.slice(0,-4), `${name}: expected provenance comment followed by matching MODULE`);
@@ -42,6 +73,7 @@ function parseConfig(text, file) {
   const count = key => setup.filter(line => line.startsWith(key + ' ')).length;
   requireThat((count('SPECIFICATION') === 1 && !count('INIT') && !count('NEXT')) ||
     (!count('SPECIFICATION') && count('INIT') === 1 && count('NEXT') === 1), `${file}: expected SPECIFICATION or INIT + NEXT`);
+  requireThat(count('CHECK_DEADLOCK') <= 1, `${file}: duplicate CHECK_DEADLOCK`);
   requireThat(properties.size, `${file}: no checked properties`);
   return {setup, properties};
 }
@@ -66,12 +98,13 @@ export function loadSuite(root, allowEmpty = false) {
     const text = read(model); header(model,text);
     const cfg = parseConfig(read(config), config);
     // Mask comments before checking declarations; TLC remains the syntax authority.
-    const code = text.replace(/\(\*[^]*?\*\)/g, '').replace(/\\\*[^\n]*/g, '');
+    const code = maskComments(text);
+    const end = moduleEnd(code, model);
     for (const label of [reach,...cfg.properties.keys()]) {
       requireThat(new RegExp(`^\\s*${label}\\s*==`, 'm').test(code), `${model}: undeclared label ${label}`);
     }
-    requireThat(!cfg.properties.has(reach) && !code.match(/^\s*FormalReachWitness\s*==/m), `${model}: reach name collision`);
-    rows.push({id,model,config,reach,text,...cfg}); models.add(model); configs.add(config);
+    requireThat(!cfg.properties.has(reach) && !new RegExp(`^\\s*${reachWitness}\\s*==`, 'm').test(code), `${model}: reach name collision`);
+    rows.push({id,model,reach,text,end,...cfg}); models.add(model); configs.add(config);
   }
   requireThat(rows.length, '.matrix: empty matrix');
   for (const name of names) {
@@ -86,7 +119,8 @@ export function loadSuite(root, allowEmpty = false) {
     requireThat(row?.properties.has(m.property), `${m.id}: property not checked by case ${m.case}`);
     const index = row.text.indexOf(m.from);
     requireThat(m.from !== m.to && index >= 0 && row.text.indexOf(m.from,index+1) < 0, `${m.id}: replacement must change exactly one match`);
-    mutations.push({...m,row});
+    const {id, property, from, to} = m;
+    mutations.push({id, property, from, to, row});
   }
   for (const row of rows) for (const p of row.properties.keys()) {
     requireThat(mutations.some(m => m.row.model === row.model && m.property === p), `${row.model}: missing mutation for ${p}`);

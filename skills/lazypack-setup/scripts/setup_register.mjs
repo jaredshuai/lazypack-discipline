@@ -585,6 +585,8 @@ function normalizeOptionalRecipeChoice(raw, { declineTag }) {
   throw new CliError(EXIT.ERROR, `配方回答含未知取值：${JSON.stringify(val)}`);
 }
 
+export const formalRecipeChoice = raw => normalizeOptionalRecipeChoice(raw, { declineTag: 'formal-recipe-declined' });
+
 function inspectReadbackContext(readbackFile) {
   if (readbackFile === null || readbackFile === undefined) {
     return { rerunZeroQuestions: false, hasHookWiredSlot: false, hookState: null };
@@ -764,9 +766,7 @@ export function normalizeAnswersFile({ cwd, rawAnswers, factsFile = null, readba
 
   const recipeSet = new Set(Array.isArray(existingSetup.recipes) ? existingSetup.recipes : []);
   if (playbooksNorm.status === 'accepted') recipeSet.add('execution-playbooks');
-  const formalChoice = srcAnswers['3.E.formal_verification'] ??
-    (recipeSet.has('formal-verification') ? 'accepted' : 'declined');
-  const formal = normalizeOptionalRecipeChoice(formalChoice, { declineTag: 'formal-recipe-declined' });
+  const formal = formalRecipeChoice(srcAnswers['3.E.formal_verification']);
   if (formal.status === 'accepted') recipeSet.add('formal-verification');
   else recipeSet.delete('formal-verification');
   const recipes = [...recipeSet];

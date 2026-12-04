@@ -26,6 +26,8 @@ small Queue.tla Small.cfg reach Full
 
 ## 从项目根运行
 
+静态检查只需 Node。要运行 TLC，先另行确认工具安装，准备 Java 21，并从 [TLA+ 官方 v1.7.4 发布页](https://github.com/tlaplus/tlaplus/releases/tag/v1.7.4) 取得 `tla2tools.jar`。将核验后的文件放到仓外 `~/.cache/tla/tla2tools-v1.7.4.jar`，或用 `TLA2TOOLS` 指向它的绝对路径。可设置 `TLA2TOOLS_SHA256` 为受信来源核准的 SHA-256；运行器会拒绝不匹配的文件。没有 Java/JAR 时只运行第一条，不把静态通过当作模型实跑。
+
 ```sh
 node scripts/formal/check-models.mjs
 node scripts/formal/run-model.mjs

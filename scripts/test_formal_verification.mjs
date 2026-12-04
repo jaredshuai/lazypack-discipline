@@ -36,6 +36,8 @@ test('static checks operate without Java and normalize native CRLF', t => {
   assert.throws(() => loadSuite(root),/exactly one/);
 });
 for (const [title,file,from,to,err] of [
+  ['duplicate deadlock switch','Limit1.cfg','SPECIFICATION Spec','SPECIFICATION Spec\nCHECK_DEADLOCK TRUE\nCHECK_DEADLOCK FALSE',/duplicate CHECK_DEADLOCK/],
+  ['reserved witness','Reservation.tla','Full == used = Limit','FormalReachWitness == FALSE\nFull == used = Limit',/collision/],
   ['missing header','Reservation.tla','Source read at','Source seen at',/provenance/],
   ['non-relative source','Reservation.tla','Source: scripts','Source: ../scripts',/repository-relative/],
   ['missing reach','.matrix','reach Full','',/expected CASE/],
@@ -54,8 +56,41 @@ test('only the designated TLC tool event and exit code count as a witness', () =
   assert.ok(!verdict(12,witness,'Other','INVARIANT'));
   for (const status of [null,0,1,11,13]) assert.ok(!verdict(status,witness,'Safe','INVARIANT'));
 });
+const event = (id,level,body) => `@!@!@STARTMSG ${id}:${level} @!@!@\n${body}\n@!@!@ENDMSG ${id} @!@!@`;
+test('baseline requires final statistics with an empty queue, not a progress line', () => {
+  const success = event(2193,0,'Model checking completed. No error has been found.');
+  const stats = n => event(2199,0,`12 states generated, 4 distinct states found, ${n} states left on queue.`);
+  assert.ok(verdict(0,success+'\n'+stats(0)));
+  for (const tail of ['',stats(2),stats(0)+'\n'+stats(1),stats(0).replaceAll('2199','2200')])
+    assert.ok(!verdict(0,success+'\n'+tail));
+});
+test('TLC classifies isolated PROPERTY checks by formula, not config keyword', () => {
+  for (const [id,exit,body] of [[2107,12,'Invariant Safe is violated by the initial state:'],[2110,12,'Invariant Safe is violated.'],
+    [2108,13,'Property Safe is violated by the initial state:'],[2112,13,'Action property Safe is violated.']]) {
+    const msg = event(id,1,body);
+    assert.ok(verdict(exit,msg,'Safe','PROPERTY'));
+    assert.ok(!verdict(exit,msg,'Sa','PROPERTY')); assert.ok(!verdict(exit === 12 ? 13 : 12,msg,'Safe','PROPERTY'));
+  }
+  assert.ok(!verdict(13,event(2113,1,'Action property Safe is violated.'),'Safe','PROPERTY'));
+});
+function decorate(root) {
+  edit(root,'Reservation.tla','Full == used = Limit',String.raw`Open == "(*"
+(* a real (* nested *) comment
+====
+*)
+Full == used = Limit
+Close == "*)"`);
+}
+test('TLA strings, nested comments and decorative terminators preserve source offsets', t => {
+  const root = copy(t); decorate(root);
+  const {rows:[row],mutations:[m]} = loadSuite(root);
+  assert.equal(row.text.slice(row.end).trim(),'===='); assert.ok(!('config' in row)); assert.ok(!('case' in m));
+  edit(root,'Reservation.tla','Full == used = Limit','(* only (* nested *)\nFull == used = Limit\n*)');
+  assert.throws(() => loadSuite(root),/undeclared label Full/);
+});
 test('real TLC (only when an external JAR was explicitly supplied)', {skip:!process.env.TLA2TOOLS},t => {
   const root=copy(t), args=['--root',root];
+  decorate(root);
   const ok=cli('run-model.mjs',args);
   assert.equal(ok.status,0,ok.stdout+ok.stderr); assert.match(ok.stdout,/SUMMARY runs=6 passed=6 failed=0/);
   assert.match(ok.stdout,/mutation\/DoubleReserve\/WithinLimit exit=12/);
@@ -67,4 +102,23 @@ test('real TLC (only when an external JAR was explicitly supplied)', {skip:!proc
   const bad=cli('run-model.mjs',args); assert.equal(bad.status,1);
   assert.match(bad.stdout,/FAIL reach\/single\/Full exit=0/); assert.match(bad.stdout,/FAIL mutation\/DoubleReserve\/WithinLimit exit=0/);
   assert.deepEqual(fs.readdirSync(root),fs.readdirSync(fixture));
+});
+
+test('real TLC safety PROPERTY, isolated state/action checks and early shutdown', {skip:!process.env.TLA2TOOLS}, t => {
+  const root=copy(t), args=['--root',root];
+  fs.unlinkSync(path.join(root,'Limit2.cfg'));
+  fs.writeFileSync(path.join(root,'.matrix'),'single Reservation.tla Limit1.cfg reach Full\n');
+  fs.writeFileSync(path.join(root,'Limit1.cfg'),'SPECIFICATION Spec\nCONSTANT Limit = 1\nPROPERTY AlwaysSafe\nPROPERTY First\nPROPERTY Step\n');
+  edit(root,'Reservation.tla','====',"AlwaysSafe == [](used <= Limit)\nFirst == used = 0\nStep == [][used' <= Limit]_used\n====");
+  const mutations = [['AlwaysSafe','used + 1','used + 2'],['Step','used + 1','used + 2'],['First','Init == used = 0','Init == used = 1']];
+  fs.writeFileSync(path.join(root,'.mutations'),mutations.map(([property,from,to])=>JSON.stringify({id:property,case:'single',property,from,to})).join('\n'));
+  const ok=cli('run-model.mjs',args); assert.equal(ok.status,0,ok.stdout+ok.stderr);
+  assert.match(ok.stdout,/SUMMARY runs=5 passed=5 failed=0/);
+  edit(root,'Reservation.tla','EXTENDS Naturals','EXTENDS Naturals, TLC');
+  edit(root,'Reservation.tla','Init == used = 0','Init == used \\in 0..8');
+  edit(root,'Reservation.tla',"Next == IF used < Limit THEN used' = used + 1 ELSE UNCHANGED used",'Next == TLCSet("exit", TRUE) /\\ UNCHANGED used');
+  fs.writeFileSync(path.join(root,'Limit1.cfg'),'INIT Init\nNEXT Next\nCONSTANT Limit = 8\nINVARIANT WithinLimit\n');
+  fs.writeFileSync(path.join(root,'.mutations'),JSON.stringify({id:'Initial',case:'single',property:'WithinLimit',from:'0..8',to:'0..9'}));
+  const cutoff=cli('run-model.mjs',args); assert.equal(cutoff.status,1,cutoff.stdout+cutoff.stderr);
+  assert.match(cutoff.stdout,/FAIL baseline\/single exit=0/); assert.match(cutoff.stdout,/[1-9]\d* states left on queue/);
 });

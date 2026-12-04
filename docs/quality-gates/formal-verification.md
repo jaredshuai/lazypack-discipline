@@ -2,6 +2,10 @@
 
 先按[配方卡](../../skills/lazypack-setup/recipes/formal-verification.md)决定问题是否适合。按 [#71](https://github.com/jaredshuai/lazypack-discipline/issues/71) 先由需求方冻结协议级验收性质、出货参数及反例预期，再独立写模型和变异。实现变异测试或模型通过都不能替代验收基准；有限模型也不能证明任意规模的实现正确。
 
+## 打包前的独立业务试点
+
+[2026-11-29 两项试点的授权脱敏摘要](https://github.com/jaredshuai/lazypack-discipline/pull/149#issuecomment-7421593395)分别记录了人员离职/停用状态机的缩容保护，以及 OIDC 回调窗口协议中从模型发现、真实代码修复到回归变异的闭环。原始材料不公开。两项试点直接运行 TLC，早于配方固化，不能当作本单元安装或平台验收；本单元的夹具记录另见[验证矩阵](../../skills/lazypack-setup/references/unit-matrix.md)。
+
 ## 工具准备（一次性，另行授权）
 
 从 [TLA+ 官方 v1.7.4 发布页](https://github.com/tlaplus/tlaplus/releases/tag/v1.7.4) 取得 `tla2tools.jar`。不要提交 JAR、容器、状态库或反例原始日志。仓外默认路径为 `~/.cache/tla/tla2tools-v1.7.4.jar`；可用 `TLA2TOOLS` 指向另一个已核验的文件。设置 `TLA2TOOLS_SHA256` 为受信来源核准的 SHA-256，摘要不符即阻断。运行期不下载，没有 Java 或 JAR 只能做静态检查。只运行已审核的模型，临时目录隔离输出，不是安全沙箱。

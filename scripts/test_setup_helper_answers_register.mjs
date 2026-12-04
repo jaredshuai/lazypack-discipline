@@ -317,6 +317,10 @@ test('normalize-answers：全拒绝 hookManager=none、3.C 非空目录冲突、
   const withFormal = JSON.parse(runHelper(ws, ['normalize-answers', '--cwd', ws.repo, '--answers',
     writeJson(ws.out, 'with-formal.json', optedIn)], { expect: EXIT.OK }).stdout);
   assert.deepEqual(withFormal.answers.setup.recipes, ['execution-playbooks', 'formal-verification']);
+  delete withFormal.answers['3.E.formal_verification'];
+  const missing = JSON.parse(runHelper(ws, ['normalize-answers', '--cwd', ws.repo, '--answers',
+    writeJson(ws.out, 'missing-choice.json', withFormal)], { expect: EXIT.OK }).stdout);
+  assert.ok(!missing.answers.setup.recipes.includes('formal-verification'));
   withFormal.answers['3.E.formal_verification'] = 'declined';
   const withoutFormal = JSON.parse(runHelper(ws, ['normalize-answers', '--cwd', ws.repo, '--answers',
     writeJson(ws.out, 'without-formal.json', withFormal)], { expect: EXIT.OK }).stdout);

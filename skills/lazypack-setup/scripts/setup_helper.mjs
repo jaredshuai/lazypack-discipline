@@ -88,6 +88,7 @@ import {
 } from './setup_probe.mjs';
 import {
   normalizeAnswersFile,
+  formalRecipeChoice,
   isArtifactsRegisterAction,
   validateArtifactsRegisterAction,
   buildArtifactsRegisterAction,
@@ -1723,7 +1724,7 @@ function templateSource(template) {
   return { text, src: match[1] };
 }
 
-function loadBundledRecipeFiles(recipeId) {
+function loadBundledRecipe(recipeId) {
   if (typeof recipeId !== 'string' || !ALLOWED_RECIPES.includes(recipeId)) {
     throw new CliError(EXIT.ERROR, `UNAUTHORIZED_RECIPE: 不支持的配方 ${JSON.stringify(recipeId)}`);
   }
@@ -1734,7 +1735,7 @@ function loadBundledRecipeFiles(recipeId) {
     throw new CliError(EXIT.ERROR, `配方契约缺少 files 数组：${contractRel}`);
   }
   const expectedPrefix = `assets/${recipeId}/`;
-  return unit.files.map((entry, index) => {
+  const files = unit.files.map((entry, index) => {
     if (!isPlainObject(entry) || typeof entry.source !== 'string' || typeof entry.target !== 'string') {
       throw new CliError(EXIT.ERROR, `${contractRel} files[${index}] 缺少 source 或 target`);
     }
@@ -1745,12 +1746,13 @@ function loadBundledRecipeFiles(recipeId) {
     }
     return { source: safeSource, target: safeTarget };
   });
+  return {files, verify: unit.verify};
 }
 
 function allowedRecipeSeedMap(recipes = []) {
   const map = new Map();
   for (const recipeId of recipes) {
-    for (const entry of loadBundledRecipeFiles(recipeId)) {
+    for (const entry of loadBundledRecipe(recipeId).files) {
       map.set(entry.source, entry.target);
     }
   }
@@ -3252,6 +3254,9 @@ export function buildSetupActions({ cwd, answers, plannedSlots = [] }) {
     throw new CliError(EXIT.ERROR, `answers.answers.setup.stage 必须是 ${ALLOWED_SETUP_STAGES.join('、')} 之一`);
   }
   const recipes = validateSetupRecipes(setup.recipes);
+  if (recipes.includes('formal-verification') !== (formalRecipeChoice(answers.answers['3.E.formal_verification']).status === 'accepted')) {
+    throw new CliError(EXIT.ERROR, '3.E.formal_verification 与 answers.setup.recipes 不一致；请先 normalize-answers');
+  }
   const effectiveRecipes = (stage === 'all' || stage === 'layer0') ? recipes : [];
 
   const slotMap = new Map((plannedSlots ?? []).map((slot) => [slot.slot, slot]));
@@ -3524,7 +3529,7 @@ export function buildSetupActions({ cwd, answers, plannedSlots = [] }) {
     seed('check_report_layers.mjs', 'scripts/check_report_layers.mjs');
     seed('section9-discussion-protocol.md', 'docs/agents/section9-discussion-protocol.md');
     for (const recipeId of effectiveRecipes) {
-      for (const entry of loadBundledRecipeFiles(recipeId)) {
+      for (const entry of loadBundledRecipe(recipeId).files) {
         seedSource(entry.source, entry.target, { recipes: [recipeId] });
       }
     }
@@ -5966,15 +5971,20 @@ export function verifyPlan({ cwd, plan, baselinePath = null, executionPath = nul
   }
 
   if (selectedRecipes.includes('formal-verification')) {
-    const source = 'assets/formal-verification/scripts/formal/check-models.mjs';
-    const checker = resolveBundledTemplate(source, { recipes: selectedRecipes });
-    const proc = runCheck(process.execPath, [checker.abs, '--allow-unmodeled', '--root', 'formal'], {
-      cwd: repoRoot, timeout: 60_000
-    });
-    checks.push({ id: 'formal-static', command: `node ${source} --allow-unmodeled --root formal`,
-      cwd: repoRoot, expectExit: 0, exit: proc.exit, ran: true, timedOut: proc.timedOut,
-      status: proc.exit === 0 ? 'passed' : 'failed', detail: (proc.stdout || '').trim(),
-      failures: proc.exit === 0 ? [] : [{code: 'FORMAL_STATIC_FAILED', message: proc.stderr || proc.spawnError}] });
+    const unit = loadBundledRecipe('formal-verification');
+    // verify[0] is the target check; later entries exercise validator fixtures.
+    const { command, cwd, expect_exit: expectExit } = unit.verify[0];
+    const [node, target, ...args] = command.trim().split(/\s+/);
+    const file = unit.files.find(f => f.target === target);
+    if (node !== 'node' || !file || cwd !== 'target-root' || !Number.isInteger(expectExit)) {
+      throw new CliError(EXIT.ERROR, 'formal-static: invalid bundled verify command');
+    }
+    const checker = resolveBundledTemplate(file.source, { recipes: selectedRecipes });
+    const proc = runCheck(process.execPath, [checker.abs, ...args], { cwd: repoRoot, timeout: 60_000 });
+    const ok = !proc.timedOut && !proc.spawnError && proc.exit === expectExit;
+    checks.push({ id: 'formal-static', command, cwd: repoRoot, expectExit, exit: proc.exit, ran: true, timedOut: proc.timedOut,
+      status: ok ? 'passed' : 'failed', detail: (proc.stdout || '').trim(),
+      failures: ok ? [] : [{code: 'FORMAL_STATIC_FAILED', message: proc.stderr || proc.spawnError}] });
   }
 
   // 3b. 只要本轮在 recipes 中启用了 execution-playbooks，即强制调用包内受信任静态校验器核验目标仓 playbooks 盘面

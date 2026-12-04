@@ -3,7 +3,7 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "e11aaf55257e3dae93edc5278ec55cd35e3cedd483f22fea6cffd655646cf602"
+      "sha256": "deacda6d638a68cf555284ce21934a6a5f5aec2c7a297d8160e54a9e403f35a6"
     },
     {
       "path": "assets/execution-playbooks/.agents/playbooks/autonomous-run.md",
@@ -75,15 +75,15 @@
     },
     {
       "path": "assets/formal-verification/formal/README.md",
-      "sha256": "85498cdcc5ea14c39c573c589c14cbc9ad7417262f09ce921cc1043f07c87db7"
+      "sha256": "9163ed5bcb3f14106273c90474e5c3278ed0ff553247a5a2f1d3fd3aae54864d"
     },
     {
       "path": "assets/formal-verification/scripts/formal/check-models.mjs",
-      "sha256": "4649df14cb7bdaebbef79f02f60f38374732d876f44a24453dcbbda0dffbf3e7"
+      "sha256": "001edd459ae71bf40aebc4fc0ffec9b517abc5be830a4ed43cc863395422fc5a"
     },
     {
       "path": "assets/formal-verification/scripts/formal/run-model.mjs",
-      "sha256": "9725483c2c855670c06639755459296cc9076cd6596674c50ceb4bf503ed12fe"
+      "sha256": "c472c8c0afbd2a9304b20b2c93995cfddc142bd627affc4991d3ec669f3b7135"
     },
     {
       "path": "assets/mutation/config/crontab.example",
@@ -323,7 +323,7 @@
     },
     {
       "path": "recipes/formal-verification.unit.json",
-      "sha256": "ada254c7f7beab8959ca2343dacdf1ffb98178b3a511d529135394a9c6f35951"
+      "sha256": "82d26c72b8d236704a3816f35fd6d5f13ea03007d917932569a57ddd823cc70e"
     },
     {
       "path": "recipes/mutation-testing.md",
@@ -363,11 +363,11 @@
     },
     {
       "path": "references/setup-pipeline.md",
-      "sha256": "399003df9d53db89e605005cc1f0d3b3b35fe05f59f00a005afe41c6c8623ad4"
+      "sha256": "43ab4ccdfa5c30317eb2cbfda8bbd47d8e47a7fd4db7bad45ff9946a06fc6bf1"
     },
     {
       "path": "references/unit-matrix.md",
-      "sha256": "e52a69238b7fed62377301b109492cf348be4e5cea18f587f4d4ddd2146a7cc6"
+      "sha256": "bac68c4f87e2cfd7b0d378828f3cf338fcf42c70ef35a813abd7ccde16ac94e7"
     },
     {
       "path": "references/verification.md",
@@ -403,7 +403,7 @@
     },
     {
       "path": "scripts/setup_helper.mjs",
-      "sha256": "8c532f0eee47fccee4a1c05ab393944f9e98b9b6cb36e4216e1284daa7abd818"
+      "sha256": "93974df87d07e0479b895a846d87ccc7900c9150d4a98cef3238ed39370167b7"
     },
     {
       "path": "scripts/setup_probe.mjs",
@@ -411,7 +411,7 @@
     },
     {
       "path": "scripts/setup_register.mjs",
-      "sha256": "3a3a57a6cf873937a759fa99560372ba7d8080f3ccf4e32ced35230b80e7d6d2"
+      "sha256": "a7b1b30c2038756f178a660153bd0753d16eba4010cd27d3eafcc632c0b8cc4f"
     },
     {
       "path": "scripts/setup_restore_report.mjs",

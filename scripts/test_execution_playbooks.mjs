@@ -465,17 +465,36 @@ test('setup_helper with execution-playbooks keeps resident AGENTS.md +0 bytes, p
     const ws = makePipelineWorkspace(t2, { withRecipe: false });
     const answers = JSON.parse(fs.readFileSync(ws.answersPath, 'utf8'));
     answers.answers.setup.recipes = ['formal-verification'];
+    const helper = path.join(ws.skill, 'scripts', 'setup_helper.mjs');
+    const facts = path.join(ws.artifacts, 'facts.json');
+    run(process.execPath, [helper, 'scan', '--cwd', ws.repo, '--out', facts], {cwd: ws.repo, expect:[0]});
+    for (const choice of [undefined, {answer:'formal-recipe-declined'}, {pending:true}, {asked:false,answer:'accepted'}]) {
+      answers.answers['3.E.formal_verification'] = choice;
+      fs.writeFileSync(ws.answersPath, JSON.stringify(answers));
+      const blocked = run(process.execPath, [helper,'plan','--cwd',ws.repo,'--facts',facts,'--answers',ws.answersPath], {cwd:ws.repo});
+      assert.notEqual(blocked.status,0); assert.match(blocked.out,/3.E.formal_verification/);
+    }
+    answers.answers['3.E.formal_verification'] = {answer:'accepted'};
     fs.writeFileSync(ws.answersPath, JSON.stringify(answers));
     const pass = runSetupPass(ws, 'formal');
     assert.equal(pass.verify.status, 0, pass.verify.out);
     assert.ok(fs.readFileSync(path.join(ws.repo, 'AGENTS.md')).equals(agentsWithout));
     assert.deepEqual(pass.plan.actions.filter(a => a.source?.startsWith('assets/formal-verification/')).map(a => a.path).sort(),
       ['formal/README.md', 'scripts/formal/check-models.mjs', 'scripts/formal/run-model.mjs']);
-    assert.match(pass.result.checks.find(c => c.id === 'formal-static').detail, /UNMODELED/);
+    const check = pass.result.checks.find(c => c.id === 'formal-static');
+    assert.match(check.detail, /UNMODELED/);
+    const unitPath = path.join(ws.skill, 'recipes', 'formal-verification.unit.json');
+    const unit = JSON.parse(fs.readFileSync(unitPath,'utf8'));
+    assert.equal(check.command,unit.verify[0].command); assert.equal(check.expectExit,unit.verify[0].expect_exit);
     fs.writeFileSync(path.join(ws.repo, 'formal', '.matrix'), 'broken');
     const bad = runSetupPass(ws, 'formal-invalid');
     assert.notEqual(bad.verify.status, 0);
     assert.equal(bad.result.checks.find(c => c.id === 'formal-static').status, 'failed');
+    // Change the trusted fixture contract, not the target checker or implementation.
+    unit.verify[0] = unit.verify[1]; fs.writeFileSync(unitPath,JSON.stringify(unit));
+    const swapped = runSetupPass(ws, 'formal-contract').result.checks.find(c => c.id === 'formal-static');
+    assert.equal(swapped.command,unit.verify[1].command); assert.equal(swapped.expectExit,1);
+    assert.equal(swapped.exit,1); assert.equal(swapped.status,'passed');
   });
   const agentsWith = fs.readFileSync(path.join(wsWith.repo, 'AGENTS.md'));
   assert.ok(agentsWith.equals(agentsWithout), '启用 execution-playbooks 后常驻 AGENTS.md 必须与未启用时逐字节一致 (+0 字节)');

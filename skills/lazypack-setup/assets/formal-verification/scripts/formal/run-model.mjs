@@ -8,16 +8,25 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { loadSuite, modelRoot } from './check-models.mjs';
+import { loadSuite, modelRoot, reachWitness } from './check-models.mjs';
 
 // TLC 1.7.4 -tool events. A parse error, deadlock, timeout or other non-zero
 // status is NOT a witness. Liveness event 2116 has no name: pass exactly one
 // PROPERTY in that run, preserving the original transition system/fairness.
 export function verdict(status, raw, property, kind) {
-  const out = raw.replace(/\r/g, '');
-  if (!property) return status === 0 && /^@!@!@STARTMSG 2193:0 @!@!@$/m.test(out);
-  if (kind === 'PROPERTY') return status === 13 && /^@!@!@STARTMSG 2116:1 @!@!@\nTemporal properties were violated\./m.test(out);
-  return status === 12 && ['2110','2107'].some(code => out.includes(`@!@!@STARTMSG ${code}:1 @!@!@\nInvariant ${property} is violated`));
+  const events = [...raw.replace(/\r/g, '').matchAll(/^@!@!@STARTMSG (\d+):(\d+) @!@!@\n([\s\S]*?)^@!@!@ENDMSG \1 @!@!@$/gm)];
+  const has = (id, level, firstLine) => events.some(([,code,cls,body]) =>
+    code === id && cls === level && (!firstLine || body.split('\n')[0] === firstLine));
+  if (!property) {
+    const stats = events.filter(([,code,cls]) => code === '2199' && cls === '0').at(-1)?.[3];
+    return status === 0 && has('2193','0') && /^[\d,]+ states generated, [\d,]+ distinct states found, 0 states left on queue\.\n$/.test(stats ?? '');
+  }
+  if (kind !== 'INVARIANT' && kind !== 'PROPERTY') return false;
+  if (status === 12) return has('2110','1',`Invariant ${property} is violated.`) ||
+    has('2107','1',`Invariant ${property} is violated by the initial state:`);
+  return status === 13 && kind === 'PROPERTY' && (
+    has('2108','1',`Property ${property} is violated by the initial state:`) ||
+    has('2112','1',`Action property ${property} is violated.`) || has('2116','1','Temporal properties were violated.'));
 }
 
 function trial(jar, row, title, model, checks, expected) {
@@ -51,10 +60,8 @@ export function main(args) {
     const run = (...params) => { runs++; if (trial(jar,...params)) passed++; };
     for (const row of rows) {
       run(row,`baseline/${row.id}`,row.text,[...row.properties].map(([p,k]) => `${k} ${p}`));
-      const witness = 'FormalReachWitness';
-      if (!/^={4,}\s*$/m.test(row.text)) throw new Error(`${row.model}: missing module terminator`);
-      run(row,`reach/${row.id}/${row.reach}`,row.text.replace(/^={4,}\s*$/m, line => `${witness} == ~(${row.reach})\n${line}`),
-        [`INVARIANT ${witness}`],{property:witness,kind:'INVARIANT'});
+      const model = row.text.slice(0,row.end) + `${reachWitness} == ~(${row.reach})\n` + row.text.slice(row.end);
+      run(row,`reach/${row.id}/${row.reach}`,model,[`INVARIANT ${reachWitness}`],{property:reachWitness,kind:'INVARIANT'});
     }
     for (const m of mutations) {
       const kind = m.row.properties.get(m.property);
