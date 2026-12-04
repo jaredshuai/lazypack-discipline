@@ -764,6 +764,11 @@ export function normalizeAnswersFile({ cwd, rawAnswers, factsFile = null, readba
 
   const recipeSet = new Set(Array.isArray(existingSetup.recipes) ? existingSetup.recipes : []);
   if (playbooksNorm.status === 'accepted') recipeSet.add('execution-playbooks');
+  const formalChoice = srcAnswers['3.E.formal_verification'] ??
+    (recipeSet.has('formal-verification') ? 'accepted' : 'declined');
+  const formal = normalizeOptionalRecipeChoice(formalChoice, { declineTag: 'formal-recipe-declined' });
+  if (formal.status === 'accepted') recipeSet.add('formal-verification');
+  else recipeSet.delete('formal-verification');
   const recipes = [...recipeSet];
 
   let artifactsConfig = existingSetup.artifacts;
@@ -788,6 +793,7 @@ export function normalizeAnswersFile({ cwd, rawAnswers, factsFile = null, readba
     ? { answer: 'ui-recipe-declined', conflict: '目录非空，退出 UI 配方' }
     : uiNorm.answer;
   normalizedAnswers['3.D.execution_playbooks'] = playbooksNorm.answer;
+  normalizedAnswers['3.E.formal_verification'] = formal.answer;
 
   const setup = {
     residentEntry,

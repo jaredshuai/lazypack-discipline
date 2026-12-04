@@ -116,6 +116,12 @@ node <lazypack-setup目录>/scripts/setup_helper.mjs normalize-answers --cwd <�
 
 ---
 
+#### 3.E 有限协议模型（按需）
+
+若存在难测的并发交错、状态机或协议边界，询问是否按[形式化验证配方](recipes/formal-verification.md)播种；明确接受才记 `3.E.formal_verification: accepted` 并展示三项种子，未采纳零写入。不改常驻入口，不装 Java，不运行 TLC。
+
+---
+
 ### 第 4 步：生成拟写入草案与整体确认 (Overall Confirmation)
 
 **托管产物写前基线**：复用第 2 步在任何写入前采集的基线；如本轮新增目标路径，应在展示和确认草案前为尚未写过的路径另建基线，保留此前基线，最终逐份核验。显式文件列表、基线与写入 spec 均放系统临时目录，按 [managed-blocks.md §5.3.1](references/managed-blocks.md#531-确定性写入与最终核验) 操作；不得用实时文件刷新原基线来掩盖并发变化。草案渲染与最终写盘使用同一份已展开模板。

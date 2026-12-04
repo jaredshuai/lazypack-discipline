@@ -9,6 +9,14 @@
 
 ## 每轮记录
 
+### 2026-12-04 #136 按需有限模型配方
+
+- 检查范围：新增配方卡、单元契约、模型工作区模板与运营手册；对照 setup 流程、单元矩阵、包清单及登记入口。
+- 依据版本：开工 `fab357b`，收尾为本次工作区；按 [doc-pairs](agents/doc-pairs.md) 运行 `node scripts/check_doc_pairs.mjs`。
+- 处理结果：已同步配方入口、契约与生成件；固定层与常驻模板未改。
+- 未覆盖范围：有限夹具不验证真实业务实现、不同业务规模或外部呈现层。
+- 未决事项：协议级验收性质、出货参数及夜跑接入均由采用方确认。
+
 ### 2026-12-03 PR #147 Qoder CN 复审五条文档与测试断言收口
 
 - 检查范围：P1–P5、P8–P11 全部 9 条；逐条核对 `qodercn-review` 对 `458baba` 的 5 条文档与测试断言建议，审校 `docs/ARTIFACTS-log.md`、`docs/agents/clean-room-install.md`、`docs/ARTIFACTS.md`、`scripts/test_clean_room_install.mjs` 与 `scripts/test_setup_helper.mjs`，确认 `skills/lazypack-setup/` 源码及 `DECISIONS.md` 零改动，本条不写任何仓外本地路径。

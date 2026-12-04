@@ -17,7 +17,7 @@
  *       (schema lazypack-facts/1, covers [7])，状态固定在 hook:.githooks/pre-commit；
  *       valid / no-provenance 时另出四个 hook-slot 事实。不写目标仓，不执行 Hook。
  *   normalize-answers --cwd <repoRoot> --answers <raw.json> [--facts <facts.json>] [--readback <readback.json>] [--out <answers.json>]
- *       第 3 步回答校验与条件分支归一（留存 3.A、门禁 3.B、UI 3.C、执行方法层 3.D），并输出预置提示标记。
+ *       第 3 步回答校验与条件分支归一（留存 3.A、门禁 3.B、UI 3.C、执行方法层 3.D、有限模型 3.E），并输出预置提示标记。
  *   plan --cwd <repoRoot> --facts <facts.json> --answers <answers.json> [--readback <readback.json>] [--out <plan.json>]
  *       重扫目标仓并与事实文件的 machineFp 比对，一致才出计划 (schema lazypack-plan/1)；
  *       带 --readback 时重跑读回比对，Hook 有命令以 Hook 为准；
@@ -1021,7 +1021,7 @@ const SKILL_ROOT = path.resolve(TEMPLATE_ROOT, '..');
 const RECIPES_DIR = path.join(SKILL_ROOT, 'recipes');
 const RETENTION_REF_PATH = path.resolve(TEMPLATE_ROOT, '..', 'references', 'retention-sections.md');
 const PRESET_CARDS_DIR = path.resolve(TEMPLATE_ROOT, '..', 'presets');
-const ALLOWED_RECIPES = Object.freeze(['execution-playbooks']);
+const ALLOWED_RECIPES = Object.freeze(['execution-playbooks', 'formal-verification']);
 const PLAYBOOKS_CHECKER_SOURCE = 'assets/execution-playbooks/scripts/check_playbooks.mjs';
 const ALLOWED_RESIDENT_ENTRIES = Object.freeze(['AGENTS.md', 'CLAUDE.md']);
 const ALLOWED_HOOK_MANAGERS = Object.freeze(['native', 'existing-manager', 'paused', 'none']);
@@ -5963,6 +5963,18 @@ export function verifyPlan({ cwd, plan, baselinePath = null, executionPath = nul
       runtimeEvidence = recorded.runtimeEvidence;
       checks.push(recorded.check);
     }
+  }
+
+  if (selectedRecipes.includes('formal-verification')) {
+    const source = 'assets/formal-verification/scripts/formal/check-models.mjs';
+    const checker = resolveBundledTemplate(source, { recipes: selectedRecipes });
+    const proc = runCheck(process.execPath, [checker.abs, '--allow-unmodeled', '--root', 'formal'], {
+      cwd: repoRoot, timeout: 60_000
+    });
+    checks.push({ id: 'formal-static', command: `node ${source} --allow-unmodeled --root formal`,
+      cwd: repoRoot, expectExit: 0, exit: proc.exit, ran: true, timedOut: proc.timedOut,
+      status: proc.exit === 0 ? 'passed' : 'failed', detail: (proc.stdout || '').trim(),
+      failures: proc.exit === 0 ? [] : [{code: 'FORMAL_STATIC_FAILED', message: proc.stderr || proc.spawnError}] });
   }
 
   // 3b. 只要本轮在 recipes 中启用了 execution-playbooks，即强制调用包内受信任静态校验器核验目标仓 playbooks 盘面

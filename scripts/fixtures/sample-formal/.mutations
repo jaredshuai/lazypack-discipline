@@ -1,0 +1,2 @@
+{"id":"DoubleReserve","case":"single","property":"WithinLimit","from":"used + 1","to":"used + 2"}
+{"id":"LostReservation","case":"pair","property":"EventuallyFull","from":"used + 1","to":"used"}

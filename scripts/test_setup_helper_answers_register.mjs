@@ -312,6 +312,15 @@ test('normalize-answers：全拒绝 hookManager=none、3.C 非空目录冲突、
   assert.equal(norm.normalizedMeta.uiRecipeStatus, 'ui-recipe-conflict-non-empty-dir');
   assert.equal(norm.answers['3.C.ui_recipe'].answer, 'ui-recipe-declined');
   assert.deepEqual(norm.answers.setup.recipes, ['execution-playbooks']);
+  const optedIn = JSON.parse(fs.readFileSync(rawDeclineAll, 'utf8'));
+  optedIn.answers['3.E.formal_verification'] = 'accepted';
+  const withFormal = JSON.parse(runHelper(ws, ['normalize-answers', '--cwd', ws.repo, '--answers',
+    writeJson(ws.out, 'with-formal.json', optedIn)], { expect: EXIT.OK }).stdout);
+  assert.deepEqual(withFormal.answers.setup.recipes, ['execution-playbooks', 'formal-verification']);
+  withFormal.answers['3.E.formal_verification'] = 'declined';
+  const withoutFormal = JSON.parse(runHelper(ws, ['normalize-answers', '--cwd', ws.repo, '--answers',
+    writeJson(ws.out, 'without-formal.json', withFormal)], { expect: EXIT.OK }).stdout);
+  assert.deepEqual(withoutFormal.answers.setup.recipes, ['execution-playbooks']);
 
   // 写入既有有效 Hook 后带 --readback：重跑零提问且即使暂不配置也不误降级 hookManager
   const planForHook = writeJson(ws.out, 'ans-hook.json', {

@@ -8,7 +8,7 @@
 |---|---|---|
 | 第 1 步：前置双检 | `preflight` | 校验目标目录存在/可写、独立 Git worktree 根与嵌套/越界防线、随包 `package_manifest.mjs check` 与固定层快照、`issue-tracker.md` 非空及常驻入口 `## Agent skills` 作用域，支持 `--scope docs-only` 快速入口，并产出待 AI 语义核验项 `aiChecksRequired` |
 | 第 2 步第 1–10 项：全量只读探测与读回 | `scan`、`readback`、`plan` | `scan` 默认保持 `covers: [4]` 兼容；传 `--scope docs-only` 时始终扫描文档子集 `[1,2,7,8,10]`（即使同时传 `--items all`）；在 `--scope full`（默认）下传 `--items all` 探测 1–10 项全量机器事实（`source: "machine"`），传 `--items 1,2,...` 按指定项号探测。`readback` 只读读回 `.githooks/pre-commit`；AI 仅补充 `judgments`（`source: "ai"`），不得改写 `facts`/`machineFp` |
-| 第 3 步 3.A–3.D：回答校验与条件归一 | `normalize-answers` | 将 `step3_answers` 或半结构化 `lazypack-answers/1` 校验并归一为规范回答：多选/自由文本解析与冲突保底 `pending`、`decisions-only` vs `暂不配置`、`raw_qa` 仓外别名 `bound`/`unbound` 与仓内 6 项守门、`repo-visibility` 默认 `public-repo`、全拒绝 `hookManager=none`、`3.C` 冲突、`3.D` 开关、`origin: "preset"` 预置提示与重跑零提问标记 |
+| 第 3 步 3.A–3.E：回答校验与条件归一 | `normalize-answers` | 将 `step3_answers` 或半结构化 `lazypack-answers/1` 校验并归一为规范回答：多选/自由文本解析与冲突保底 `pending`、`decisions-only` vs `暂不配置`、`raw_qa` 仓外别名 `bound`/`unbound` 与仓内 6 项守门、`repo-visibility` 默认 `public-repo`、全拒绝 `hookManager=none`、`3.C` 冲突、`3.D` / `3.E` 开关、`origin: "preset"` 预置提示与重跑零提问标记 |
 | 第 5 步第 1–4 项：清单、批量安装、可调用核验与基线 | `plan`、`render`、`execute`、`verify` | 声明式 `answers.setup.preset` 派生最小新仓初始化与按项补缺、单次去重批量安装（最多重试 1 次且不宣称自动完全回滚）、逐项 `--version` 可调用核验与只读基线检查，并由条件分支物化 Hook |
 | 第 5 步第 5–7 项：托管块、登记册与常驻入口 | `plan`、`render`、`execute`、`verify` | 组装托管块 spec（含条件物化）与缺省种子动作；第 5.6 步 `artifacts-register-write` 覆盖 `docs/ARTIFACTS.md` 零写入门禁、整文件保护、写前重读防并发、受管区+Section 3 内存合并（示例注释前插入、保留 BOM/混合换行/旧表头/人工行）、单次原子写与 `artifacts-register` 核验；同轮自动排在常驻入口前以生成 4/4 指针 |
 | 第 5 步第 8 项与最终核验 | `plan`、`execute`、`verify` | `git-config-set` 先读后写本地 `core.hooksPath`、POSIX `chmod-exec` 补执行位；`verify` 核验执行记录、托管块、Hook 静态验收、`artifacts-register` 与按需 `playbooks-static` 并出 `lazypack-result/1`，默认不实跑 Hook |
@@ -177,7 +177,7 @@ AI 只写 `judgments` 段，不改 `facts`，不改 `machineFp`。AI 对某条�
 | `schema` | 固定为 `lazypack-answers/1` |
 | `origin` | `interactive`（用户当轮确认）或 `preset`（预置文件演练） |
 | `presetSourceNotice` | 仅在 `origin === "preset"` 时输出，固定为 `"回答来自预置文件"` |
-| `answers` | 规范化后的 `3.A.retention`、`3.A.document_homes`、`3.B.gate_config`（若暂不配置）、`3.B.preset`、`3.B.mutation_recipe`、`3.C.ui_recipe`、`3.D.execution_playbooks` 及可执行的 `setup` 对象 |
+| `answers` | 规范化后的 `3.A.retention`、`3.A.document_homes`、`3.B.gate_config`（若暂不配置）、`3.B.preset`、`3.B.mutation_recipe`、`3.C.ui_recipe`、`3.D.execution_playbooks`、`3.E.formal_verification`（接受才计划三项非受管种子并执行包内 `formal-static`，不调用 TLC；未建模时仅报告 UNMODELED）及可执行的 `setup` 对象 |
 | `rulings` | 用户对异议的裁决，数组，每项必须是 `{ judgment: string, adopt: boolean }` |
 | `normalizedMeta` | 归一化裁决元数据：`effectiveRepoVisibility`（默认 `public-repo`）、`rawQaBinding`（`none`/`bound`/`unbound`/`private-repo`）、`disclosures`（如 git 历史风险披露）、`gateStatus`、`zeroWriteGate`、`uiRecipeStatus`（含 `ui-recipe-conflict-non-empty-dir`）、`playbooksStatus`、`rerunZeroQuestions` |
 

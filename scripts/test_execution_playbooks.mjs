@@ -461,6 +461,22 @@ test('setup_helper with execution-playbooks keeps resident AGENTS.md +0 bytes, p
 
   // 常驻 AGENTS.md 受管块及整文件字节数增量严格为 +0 字节
   const agentsWithout = fs.readFileSync(path.join(wsWithout.repo, 'AGENTS.md'));
+  await t.test('formal-verification opt-in seeds only three project-owned files and leaves resident bytes unchanged', t2 => {
+    const ws = makePipelineWorkspace(t2, { withRecipe: false });
+    const answers = JSON.parse(fs.readFileSync(ws.answersPath, 'utf8'));
+    answers.answers.setup.recipes = ['formal-verification'];
+    fs.writeFileSync(ws.answersPath, JSON.stringify(answers));
+    const pass = runSetupPass(ws, 'formal');
+    assert.equal(pass.verify.status, 0, pass.verify.out);
+    assert.ok(fs.readFileSync(path.join(ws.repo, 'AGENTS.md')).equals(agentsWithout));
+    assert.deepEqual(pass.plan.actions.filter(a => a.source?.startsWith('assets/formal-verification/')).map(a => a.path).sort(),
+      ['formal/README.md', 'scripts/formal/check-models.mjs', 'scripts/formal/run-model.mjs']);
+    assert.match(pass.result.checks.find(c => c.id === 'formal-static').detail, /UNMODELED/);
+    fs.writeFileSync(path.join(ws.repo, 'formal', '.matrix'), 'broken');
+    const bad = runSetupPass(ws, 'formal-invalid');
+    assert.notEqual(bad.verify.status, 0);
+    assert.equal(bad.result.checks.find(c => c.id === 'formal-static').status, 'failed');
+  });
   const agentsWith = fs.readFileSync(path.join(wsWith.repo, 'AGENTS.md'));
   assert.ok(agentsWith.equals(agentsWithout), '启用 execution-playbooks 后常驻 AGENTS.md 必须与未启用时逐字节一致 (+0 字节)');
 
