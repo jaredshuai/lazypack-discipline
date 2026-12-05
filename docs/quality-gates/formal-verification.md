@@ -2,6 +2,8 @@
 
 先按[配方卡](../../skills/lazypack-setup/recipes/formal-verification.md)决定问题是否适合。按 [#71](https://github.com/jaredshuai/lazypack-discipline/issues/71) 先由需求方冻结协议级验收性质、出货参数及反例预期，再独立写模型和变异。实现变异测试或模型通过都不能替代验收基准；有限模型也不能证明任意规模的实现正确。
 
+若只需核验单进程实现的不变量或解析往返，先考虑[属性测试](property-testing.md)，不必另写协议模型。
+
 ## 打包前的独立业务试点
 
 [2026-11-29 两项试点的授权脱敏摘要](https://github.com/jaredshuai/lazypack-discipline/pull/149#issuecomment-7421593395)分别记录了人员离职/停用状态机的缩容保护，以及 OIDC 回调窗口协议中从模型发现、真实代码修复到回归变异的闭环。原始材料不公开。两项试点直接运行 TLC，早于配方固化，不能当作本单元安装或平台验收；本单元的夹具记录另见[验证矩阵](../../skills/lazypack-setup/references/unit-matrix.md)。

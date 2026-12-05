@@ -1055,7 +1055,7 @@ export function renderHonestyReport({ results, plans = [], preflight = null, rol
     let noteText = c.ran
       ? (c.failures?.length ? c.failures.map((f) => `${f.code ?? 'FAIL'}: ${f.reason ?? f.message ?? ''}`).join('; ') : (c.detail ?? '-'))
       : (c.reason ?? '未运行');
-    if (c.contractCommand) noteText += `；契约期望：${c.contractCommand}`;
+    if (c.contractCommand) noteText += `；契约期望：${c.contractCommand}（目标仓命令，未执行）`;
     lines.push(`| \`${c.id}\` | \`${c.command}\` | ${c.expectExit} | ${c.exit ?? 'null'} | ${c.ran ? '是' : '否'} | ${statusText} | ${String(noteText).replaceAll('|', '\\|').replace(/\r?\n/g, ' ')} |`);
   }
 

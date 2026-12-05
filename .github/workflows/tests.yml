@@ -135,5 +135,10 @@ jobs:
           echo "$TLA2TOOLS_SHA256  $TLA2TOOLS" | sha256sum --check
           node scripts/run_tests.mjs test_formal_verification
 
+      - name: Verify generated properties and withdrawal-guard counterexample
+        env:
+          LAZYPACK_PROPERTY_REAL: '1'
+        run: node scripts/run_tests.mjs test_property_testing
+
       - name: Run real preset toolchain verification
         run: node scripts/run_tests.mjs test_preset_real_toolchains

@@ -122,6 +122,10 @@ node <lazypack-setup目录>/scripts/setup_helper.mjs normalize-answers --cwd <�
 
 ---
 
+#### 3.F 属性与单进程状态机测试（按需，可跳过）
+
+仅在语言和行为符合[属性测试候选配方](recipes/property-testing.md)时询问。明确接受才记 `3.F.property_testing: accepted`；拒绝、未问、待答均不从旧配置推断同意。
+
 ### 第 4 步：生成拟写入草案与整体确认 (Overall Confirmation)
 
 **托管产物写前基线**：复用第 2 步在任何写入前采集的基线；如本轮新增目标路径，应在展示和确认草案前为尚未写过的路径另建基线，保留此前基线，最终逐份核验。显式文件列表、基线与写入 spec 均放系统临时目录，按 [managed-blocks.md §5.3.1](references/managed-blocks.md#531-确定性写入与最终核验) 操作；不得用实时文件刷新原基线来掩盖并发变化。草案渲染与最终写盘使用同一份已展开模板。
@@ -130,6 +134,7 @@ node <lazypack-setup目录>/scripts/setup_helper.mjs normalize-answers --cwd <�
 - 若 3.B 已执行（配置了质量门禁）：展示完整草案（通用纪律产物 + 质量门禁产物）
 - 若 3.B 被跳过（用户选择"暂不配置"或空仓未配置门禁）：仅展示通用纪律产物，不展示 Hook 文件、依赖安装计划、门禁接线清单等质量门禁相关内容
 - 若 3.C 采纳 Recipe 5：无论 3.B 是否执行，都额外展示"UI 装配产物"（完整复制清单、`npm ci` 副作用、复验命令与哈希核对）
+- 若 3.F 明确接受：展示两项非受管种子及包内静态核验，不装测试库、不接 Hook、不执行目标测试。
 - 若 3.E 明确接受：展示三个非受管种子及离线静态核验；不预装 Java/JAR，不运行 TLC。
 - 若 3.D 采纳 `execution-playbooks`：在确认清单中展示 17 项非受管种子复制/原位保留动作、常驻入口 +0 字节声明及 `check_playbooks.mjs` 只读核验说明
 

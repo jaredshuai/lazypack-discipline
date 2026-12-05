@@ -3,7 +3,7 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "deacda6d638a68cf555284ce21934a6a5f5aec2c7a297d8160e54a9e403f35a6"
+      "sha256": "6bb9757478356fac5713718fe90d2edd5ce497d03a741efd48287d80417c1d33"
     },
     {
       "path": "assets/execution-playbooks/.agents/playbooks/autonomous-run.md",
@@ -128,6 +128,14 @@
     {
       "path": "assets/mutation/workflows/nightly-mutation-ts.yml",
       "sha256": "077d0e633ef659ea408b06b49bdadda0f2502f783c6783a8f6a7348e5a50be4b"
+    },
+    {
+      "path": "assets/property-testing/property/README.md",
+      "sha256": "0132f39fcc05d876f05f7e3039391a15cdee3bc13fdb922ad3036b4c80cbf2e0"
+    },
+    {
+      "path": "assets/property-testing/scripts/property/check-properties.mjs",
+      "sha256": "bf79b60b06f143a337eae761fc7e3a2bff80a01bfb390b5b0d5548e653dae797"
     },
     {
       "path": "assets/react-vite-app-shell-1/.gitattributes",
@@ -334,6 +342,14 @@
       "sha256": "1cb965e5b8c60f9a41925796d8f7cdc489828a34c50bc5267386a001adf93d78"
     },
     {
+      "path": "recipes/property-testing.md",
+      "sha256": "0614ce053eec318e5986757fb69de8fce9b1e786e5d428157c4e6d03149abd17"
+    },
+    {
+      "path": "recipes/property-testing.unit.json",
+      "sha256": "b59b432a966531f5aae85b26f25fdd2c4825074ed47de9335760fdeedfe9cbb3"
+    },
+    {
       "path": "recipes/react-vite-app-shell.md",
       "sha256": "c85574ed854bcefabaa7338692fe6c2da69ade6e13d10f8383641f17e45cf8ad"
     },
@@ -363,11 +379,11 @@
     },
     {
       "path": "references/setup-pipeline.md",
-      "sha256": "43ab4ccdfa5c30317eb2cbfda8bbd47d8e47a7fd4db7bad45ff9946a06fc6bf1"
+      "sha256": "3c38286952caa306f49676217e7b22e94ae9d3535d494e9fd92a415c9f92ab44"
     },
     {
       "path": "references/unit-matrix.md",
-      "sha256": "bac68c4f87e2cfd7b0d378828f3cf338fcf42c70ef35a813abd7ccde16ac94e7"
+      "sha256": "3a0cf0390ff954e017a74275a7ed016583c0e2a0eeb0dd0a3ea3154661a81e49"
     },
     {
       "path": "references/verification.md",
@@ -403,7 +419,7 @@
     },
     {
       "path": "scripts/setup_helper.mjs",
-      "sha256": "b0bb4fe291046ccda28a0513158c5d74475947c91887778c5151e51f139db13c"
+      "sha256": "863350159f9bba43ab5775b41a0772c2b4096b333cfc11a674cc83ff87491a96"
     },
     {
       "path": "scripts/setup_probe.mjs",
@@ -411,11 +427,11 @@
     },
     {
       "path": "scripts/setup_register.mjs",
-      "sha256": "1e76cbccbb638f0e9c9e953d734580cf64162243b7cdbc66a6c1ce498ffde913"
+      "sha256": "7117c755cc066284e78b0d25a601c40fea1a8261f50f187af95639d55966a61d"
     },
     {
       "path": "scripts/setup_restore_report.mjs",
-      "sha256": "79c8449aa04956011dfa1e54c96cfc2af60717392bd65f5c14923a303a92edaa"
+      "sha256": "d735fb1e6eef02e5343ff98e3fa4357d29baf9dbd3145b7e2af285b9608a9e74"
     },
     {
       "path": "scripts/unit_contracts.mjs",

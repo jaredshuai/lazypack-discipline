@@ -1,0 +1,21 @@
+{
+  "schema": "lazypack-unit/1",
+  "id": "property-testing",
+  "version": "0.1.0",
+  "kind": "recipe",
+  "card": "property-testing.md",
+  "applies_when": [{"probe":"command-exists","command":"node"}],
+  "provides": ["property-testing"],
+  "files": [
+    {"source":"assets/property-testing/property/README.md","target":"property/README.md","mode":"0644","managed":false},
+    {"source":"assets/property-testing/scripts/property/check-properties.mjs","target":"scripts/property/check-properties.mjs","mode":"0644","managed":false}
+  ],
+  "verify": [
+    {"command":"node scripts/property/check-properties.mjs --allow-unconfigured","expect_exit":0,"cwd":"target-root"},
+    {"command":"node scripts/property/check-properties.mjs --check-invalid-fixture","expect_exit":1,"cwd":"target-root"}
+  ],
+  "evidence": [
+    {"kind":"fixture-test","platform":"windows","environment":"Windows 11, Orca, Node 24.21.0, pnpm 10.15.1, Vitest 3.2.6, fast-check 4.3.0","date":"2026-12-05","unit_version":"0.1.0","scope":"临时仓复制种子并实跑两条 verify，快慢层及守卫变异/确定性回归；未跑 Python、Java，非独立业务试点或 host-acceptance。","source":"https://github.com/jaredshuai/lazypack-discipline/issues/138#issuecomment-7433033941"}
+  ],
+  "rules": ["property-testing.md §1","property-testing.md §2","property-testing.md §3"]
+}
