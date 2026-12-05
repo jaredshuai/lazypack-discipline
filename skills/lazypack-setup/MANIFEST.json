@@ -3,7 +3,7 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "127b120ecbd802f90f586f9568464d054ee194a8ab955450d4c6938a9ce44a00"
+      "sha256": "47b984c115e8da28feea888c49272ff74d6442a93f521a034cbe4423fbf50ec6"
     },
     {
       "path": "assets/execution-playbooks/.agents/playbooks/autonomous-run.md",
@@ -79,11 +79,15 @@
     },
     {
       "path": "assets/formal-verification/formal/README.md",
-      "sha256": "a4ba4865f68d743b8162786448928c296ed14016d5149caae6d37c626641b0c8"
+      "sha256": "b02ebf1fcf07829534998b89e6989e77a1149d60ec50c985c5c1259c266d9d47"
+    },
+    {
+      "path": "assets/formal-verification/scripts/formal/baseline.mjs",
+      "sha256": "be9d37b12dcf5ced6e63df07afa38f0553262f7644461c3a81c9393374488994"
     },
     {
       "path": "assets/formal-verification/scripts/formal/check-models.mjs",
-      "sha256": "96c6cd47a433084971050c243ce126e3cbed4780e88c1d987d084c15cd5acb70"
+      "sha256": "1babfbac61c10e50001ff690c368e6d8b06f68665effa20763b4ccae77af218a"
     },
     {
       "path": "assets/formal-verification/scripts/formal/run-model.mjs",
@@ -331,11 +335,11 @@
     },
     {
       "path": "recipes/formal-verification.md",
-      "sha256": "6f07e31b0d7745f1d30581c1c53ef7cac7218c37c8c013ff04cb3e56bf7c063a"
+      "sha256": "db1642c0473efc8012d6ae10a2eca8046b7eedb04b2ab83acedf83b4cf34efea"
     },
     {
       "path": "recipes/formal-verification.unit.json",
-      "sha256": "82d26c72b8d236704a3816f35fd6d5f13ea03007d917932569a57ddd823cc70e"
+      "sha256": "dc3392c66bd76405af6fcde95ffd0fad057927f15be93c2174f206b42825dabf"
     },
     {
       "path": "recipes/mutation-testing.md",
@@ -383,11 +387,11 @@
     },
     {
       "path": "references/setup-pipeline.md",
-      "sha256": "3c38286952caa306f49676217e7b22e94ae9d3535d494e9fd92a415c9f92ab44"
+      "sha256": "0530265497f6ab875c1f0ceb0a1f020fae053af82e15456149b45c314810dd19"
     },
     {
       "path": "references/unit-matrix.md",
-      "sha256": "e8778a86d34c19765165b7130108d000241ad91235ca6502ee0fbee69fdedc53"
+      "sha256": "7442d13f94e13c65cc62d08eaab146394f59644b988a88311ed94dcfaa63413f"
     },
     {
       "path": "references/verification.md",
@@ -492,8 +496,12 @@
       "version": "1.0.0"
     },
     {
-      "path": "assets/formal-verification/scripts/formal/check-models.mjs",
+      "path": "assets/formal-verification/scripts/formal/baseline.mjs",
       "version": "1.0.0"
+    },
+    {
+      "path": "assets/formal-verification/scripts/formal/check-models.mjs",
+      "version": "1.1.0"
     },
     {
       "path": "assets/formal-verification/scripts/formal/run-model.mjs",
