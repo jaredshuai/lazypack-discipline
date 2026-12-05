@@ -591,9 +591,23 @@ export const explicitRecipeSteps = Object.freeze([
   { id: 'property-testing', key: '3.F.property_testing', declineTag: 'property-recipe-declined' }
 ]);
 
+// Only reason is free-form metadata; an unknown key must never grant consent.
+const explicitChoiceFields = new Set(['answer', 'status', 'asked', 'pending', 'reason']);
 export function explicitRecipeChoice(raw, {key, declineTag}) {
   const normalize = value => normalizeOptionalRecipeChoice(value, { declineTag });
-  if (isPlainObject(raw) && Object.hasOwn(raw,'answer') && Object.hasOwn(raw,'status')) {
+  if (!isPlainObject(raw)) return normalize(raw);
+  if (Object.keys(raw).some(field => !explicitChoiceFields.has(field))) {
+    throw new CliError(EXIT.ERROR, `${key}: 配方回答含未知字段`);
+  }
+  for (const field of ['asked', 'pending']) {
+    if (Object.hasOwn(raw, field) && typeof raw[field] !== 'boolean') {
+      throw new CliError(EXIT.ERROR, `${key}: ${field} 必须是布尔值`);
+    }
+  }
+  if (Object.hasOwn(raw, 'reason') && typeof raw.reason !== 'string') {
+    throw new CliError(EXIT.ERROR, `${key}: reason 必须是字符串`);
+  }
+  if (Object.hasOwn(raw, 'answer') && Object.hasOwn(raw, 'status')) {
     if (typeof raw.answer !== 'string' || typeof raw.status !== 'string' || normalize(raw.answer).status !== normalize(raw.status).status) {
       throw new CliError(EXIT.ERROR, `${key}: answer 与 status 冲突`);
     }

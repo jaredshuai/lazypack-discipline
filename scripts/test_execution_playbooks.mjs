@@ -383,7 +383,8 @@ test('setup_helper with execution-playbooks keeps resident AGENTS.md +0 bytes, p
     const facts = path.join(ws.artifacts, 'facts.json');
     run(process.execPath, [helper, 'scan', '--cwd', ws.repo, '--out', facts], {cwd: ws.repo, expect:[0]});
     for (const choice of [undefined, {answer:'formal-recipe-declined'}, {pending:true}, {asked:false,answer:'accepted'},
-      {answer:'accepted',status:'declined'}, {answer:'decline',status:'accept'}]) {
+      {answer:'accepted',status:'declined'}, {answer:'decline',status:'accept'},
+      {answer:'accepted',consent:false}, {answer:'accept',status:'accepted',approved:'no'}]) {
       answers.answers['3.E.formal_verification'] = choice;
       fs.writeFileSync(ws.answersPath, JSON.stringify(answers));
       const blocked = run(process.execPath, [helper,'plan','--cwd',ws.repo,'--facts',facts,'--answers',ws.answersPath], {cwd:ws.repo});

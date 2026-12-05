@@ -2,8 +2,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const placeholders = new Set(['README.md', '.gitkeep', '.gitignore', '.DS_Store', 'Thumbs.db']);
+const placeholders = new Set(['README', 'README.md', '.keep', '.gitkeep', '.gitignore', '.DS_Store', 'Thumbs.db']);
 const requireThat = (ok, msg) => { if (!ok) throw new Error(msg); };
+function matchesDefaultDiscovery(name) {
+  if (name.endsWith('.py')) return /^test_|_test\.py$/i.test(name);
+  if (name.endsWith('.java')) return /^Test|(?:Test|Tests|TestCase)\.java$/.test(name);
+  const stem = path.parse(name).name;
+  return /\.spec$|(?:^|[._-])test$|^test-/i.test(stem);
+}
 function validateSuite(suite, isFile) {
   requireThat(suite?.schema === 'property-suite/1', 'expected property-suite/1');
   requireThat(typeof suite.invariant === 'string' && suite.invariant.trim(), 'missing invariant');
@@ -14,6 +20,7 @@ function validateSuite(suite, isFile) {
     for (const name of names) {
       requireThat(typeof name === 'string' && /^[\w-]+(?:\.[\w-]+)*\.(?:py|[cm]?[jt]sx?|java)$/.test(name), `invalid ${layer} test name`);
       requireThat(!used.has(name), `duplicate test: ${name}`);
+      if (layer === 'slow') requireThat(!matchesDefaultDiscovery(name), `slow test matches default discovery: ${name}`);
       requireThat(isFile(name), `missing or linked test: ${name}`);
       used.add(name);
     }

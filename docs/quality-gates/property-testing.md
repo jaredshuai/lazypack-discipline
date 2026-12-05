@@ -20,7 +20,7 @@
 
 ## 从静态登记到实际运行
 
-按[配方卡](../../skills/lazypack-setup/recipes/property-testing.md)显式选用，setup 只复制说明与离线检查器。快/慢/确定性回归清单格式、收缩反例固化步骤见[种子说明](../../skills/lazypack-setup/assets/property-testing/property/README.md)。每层有自己的入口：快层可纳入常规套件，慢层必须从默认发现规则排除，再按预算手动或夜跑；本配方不改 pre-commit、不自动创建工作流。
+按[配方卡](../../skills/lazypack-setup/recipes/property-testing.md)显式选用，setup 只复制说明与离线检查器。快/慢/确定性回归清单格式、收缩反例固化步骤见[种子说明](../../skills/lazypack-setup/assets/property-testing/property/README.md)。每层有自己的入口：快层可纳入常规套件，慢层文件名不能匹配默认发现模式（如 `*.test.js`、`test_*.py`），离线检查器会拒绝这些条目。项目仍须核对自定义发现规则与 Hook，再按预算手动或夜跑；本配方不改 pre-commit、不自动创建工作流。
 
 本仓[库存夹具](../../scripts/fixtures/sample-property/)在临时目录执行。从仓库根复现：
 

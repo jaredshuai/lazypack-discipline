@@ -32,8 +32,17 @@ function seeded(t) {
 test('contract commands work on installed seeds; only a real test inventory counts', t => {
   const dir = seeded(t);
   const check = (exit, flag = '--allow-unconfigured') => run(process.execPath, [inventory, flag], {cwd: dir, expect: [exit]}).out;
-  for (const name of ['.gitkeep', '.gitignore', '.DS_Store', 'Thumbs.db']) fs.writeFileSync(path.join(dir, 'property', name), '');
-  assert.match(check(0), /UNCONFIGURED/);
+  fs.unlinkSync(path.join(dir, 'property/README.md'));
+  for (const name of ['.keep', 'README', 'README.md', '.gitkeep', '.gitignore', '.DS_Store', 'Thumbs.db']) {
+    const placeholder = path.join(dir, 'property', name);
+    fs.writeFileSync(placeholder, '');
+    assert.match(check(0), /UNCONFIGURED/);
+    fs.unlinkSync(placeholder);
+  }
+  const stray = path.join(dir, 'property/unlisted.js');
+  fs.writeFileSync(stray, '');
+  assert.match(check(1), /expected property\/suite\.json/);
+  fs.unlinkSync(stray);
   assert.match(check(1, '--require-configured'), /suite.json/);
   assert.match(check(1, '--check-invalid-fixture'), /duplicate test/);
   const manifest = path.join(dir, 'property/suite.json');
@@ -41,6 +50,11 @@ test('contract commands work on installed seeds; only a real test inventory coun
   fs.cpSync(path.join(fixture, 'property'), path.join(dir, 'property'), {recursive: true});
   assert.match(check(0, '--require-configured'), /CONFIGURED: inventory checked; no tests run/);
   const spec = JSON.parse(read(manifest));
+  for (const name of ['y.test.js', 'stock.slow.spec.tsx', 'test_stock_slow.py', 'slow_stock_test.py', 'StockNightlyTest.java', 'test-stock.mjs', 'stock_test.cjs']) {
+    fs.writeFileSync(path.join(dir, 'property', name), '');
+    fs.writeFileSync(manifest, JSON.stringify({...spec, slow: [name]}));
+    assert.match(check(1), /slow test matches default discovery/);
+  }
   for (const [field, value] of [['fast', []], ['slow', ['missing.py']], ['regression', spec.fast], ['regression', ['../other.py']], ['invariant', ' ']]) {
     fs.writeFileSync(manifest, JSON.stringify({...spec, [field]: value}));
     check(1);
@@ -70,6 +84,13 @@ test('explicit opt-in only; target checker never executed; resident, dependencie
     else { assert.equal(norm.status, 0, norm.out); assert.ok(!JSON.parse(norm.stdout).answers.setup.recipes?.includes(recipe)); }
     const plan = invoke('plan', '--facts', path.join(ws.artifacts,'without/facts.json'));
     assert.notEqual(plan.status, 0); assert.match(plan.out, /3\.F\.property_testing/);
+  }
+  for (const choice of [{answer: 'accepted', consent: false}, {status: 'accepted', approved: 'no'}, {answer: 'accept', pending: 'true'}]) {
+    answers.answers[key] = choice;
+    for (const result of [invoke('normalize-answers'), invoke('plan', '--facts', path.join(ws.artifacts,'without/facts.json'))]) {
+      assert.notEqual(result.status, 0);
+      assert.match(result.out, /3\.F\.property_testing/);
+    }
   }
   answers.answers[key] = {answer:'accept', status:'accepted'};
   const norm = invoke('normalize-answers'); assert.equal(norm.status, 0, norm.out);

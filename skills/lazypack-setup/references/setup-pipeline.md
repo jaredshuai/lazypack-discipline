@@ -177,7 +177,7 @@ AI 只写 `judgments` 段，不改 `facts`，不改 `machineFp`。AI 对某条�
 | `schema` | 固定为 `lazypack-answers/1` |
 | `origin` | `interactive`（用户当轮确认）或 `preset`（预置文件演练） |
 | `presetSourceNotice` | 仅在 `origin === "preset"` 时输出，固定为 `"回答来自预置文件"` |
-| `answers` | 规范化后的 `3.A.retention`、`3.A.document_homes`、`3.B.gate_config`（若暂不配置）、`3.B.preset`、`3.B.mutation_recipe`、`3.C.ui_recipe`、`3.D.execution_playbooks`、`3.E.formal_verification`（接受才计划三项非受管种子并执行包内 `formal-static`，不调用 TLC；未建模时仅报告 UNMODELED）、`3.F.property_testing`（明确接受才计划属性测试种子）及可执行的 `setup` 对象 |
+| `answers` | 3.E/3.F 的对象回答仅接受 `answer`、`status`、布尔标记 `asked` / `pending` 及说明字符串 `reason`；未知字段或矛盾的 `answer` / `status` 不可用作授权。规范化后的 `3.A.retention`、`3.A.document_homes`、`3.B.gate_config`（若暂不配置）、`3.B.preset`、`3.B.mutation_recipe`、`3.C.ui_recipe`、`3.D.execution_playbooks`、`3.E.formal_verification`（接受才计划三项非受管种子并执行包内 `formal-static`，不调用 TLC；未建模时仅报告 UNMODELED）、`3.F.property_testing`（明确接受才计划属性测试种子）及可执行的 `setup` 对象 |
 | `rulings` | 用户对异议的裁决，数组，每项必须是 `{ judgment: string, adopt: boolean }` |
 | `normalizedMeta` | 归一化裁决元数据：`effectiveRepoVisibility`（默认 `public-repo`）、`rawQaBinding`（`none`/`bound`/`unbound`/`private-repo`）、`disclosures`（如 git 历史风险披露）、`gateStatus`、`zeroWriteGate`、`uiRecipeStatus`（含 `ui-recipe-conflict-non-empty-dir`）、`playbooksStatus`、`rerunZeroQuestions` |
 

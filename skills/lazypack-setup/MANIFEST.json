@@ -131,11 +131,11 @@
     },
     {
       "path": "assets/property-testing/property/README.md",
-      "sha256": "d4ee56a779334a436d8fb87d55d24406e8e30139888fa65b51b41d4cdacefcc4"
+      "sha256": "0132f39fcc05d876f05f7e3039391a15cdee3bc13fdb922ad3036b4c80cbf2e0"
     },
     {
       "path": "assets/property-testing/scripts/property/check-properties.mjs",
-      "sha256": "2b107a74fa6d5d54679af969ab673aa3b69702bb142f71794f8c3c658ade241f"
+      "sha256": "bf79b60b06f143a337eae761fc7e3a2bff80a01bfb390b5b0d5548e653dae797"
     },
     {
       "path": "assets/react-vite-app-shell-1/.gitattributes",
@@ -379,7 +379,7 @@
     },
     {
       "path": "references/setup-pipeline.md",
-      "sha256": "66af62aace3a298f13f3acfa71086598477f6e5eea9bab71a4b186435826b479"
+      "sha256": "3c38286952caa306f49676217e7b22e94ae9d3535d494e9fd92a415c9f92ab44"
     },
     {
       "path": "references/unit-matrix.md",
@@ -427,7 +427,7 @@
     },
     {
       "path": "scripts/setup_register.mjs",
-      "sha256": "e25dd2c78cdfda04df9e78db54200319bf6baa23473ba614115e031d6882241b"
+      "sha256": "7117c755cc066284e78b0d25a601c40fea1a8261f50f187af95639d55966a61d"
     },
     {
       "path": "scripts/setup_restore_report.mjs",
