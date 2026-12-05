@@ -1,6 +1,6 @@
 ---
 id: execution-playbooks
-version: 1.0.0
+version: 1.1.0
 name: "Execution Playbooks (Method Layer)"
 description: "On-demand execution playbooks, 24 indexed execution principles, subagent contract, verification skill generator template, engine tool map, and stdlib static checker."
 config_owner: project
@@ -12,7 +12,7 @@ upstream_sources: "cursor/plugins (pstack 0.15.49, MIT); michael-denyer/pstack-c
 本文件是 `/lazypack-setup` 按需消费的执行方法层配方数据卡（只读源），以**方案 B（萃取式吸收）**向目标仓库提供标准化的任务执行流程、按需工程原则、子代理边界契约、项目本地验证技能生成器与只读静态校验器。
 
 - **ID**: `execution-playbooks`
-- **Version**: `1.0.0`
+- **Version**: `1.1.0`
 - **入口**: `/lazypack-setup` 第 3 步 `3.D 执行方法层（按需）`；**不启用时不向目标仓写入任何文件**。
 - **常驻增量**: 对常驻规则入口（`AGENTS.md` / `CLAUDE.md`）受管块新增 **+0 字节**。
 
@@ -36,7 +36,7 @@ upstream_sources: "cursor/plugins (pstack 0.15.49, MIT); michael-denyer/pstack-c
 
 | 优先级 | 条件 | 分支行为 |
 |---|---|---|
-| 1 | 用户在 `/lazypack-setup` 3.D 明确选择启用 `execution-playbooks` | **支持装配**：复制 17 个随包资产文件（已有文件原位保留），并可运行 Node 静态校验 |
+| 1 | 用户在 `/lazypack-setup` 3.D 明确选择启用 `execution-playbooks` | **支持装配**：复制 18 个随包资产文件（已有文件原位保留），并可运行 Node 静态校验 |
 | 2 | 目标仓仅有部分或已有同名自定义 `.agents/playbooks/*.md` | **保留既有**：`seed-copy-if-absent` 仅对缺失目标执行独占创建，已有文件标为 `preserved` 不覆盖（注意：`check_playbooks.mjs` 会校验 `.agents/playbooks/` 下除 `NOTICE.md` / `README.md` 外的全部 `.md` 文件，被保留的既有/自定义 Playbook 若缺必填 frontmatter 或含违规链接/指令同样会导致 `verify` 阻断，须先补齐或移除） |
 | 3 | 用户选择不启用（或跳过 3.D） | **退出本配方**：记录 `playbooks-recipe-declined`，零写入 |
 
@@ -69,7 +69,7 @@ upstream_sources: "cursor/plugins (pstack 0.15.49, MIT); michael-denyer/pstack-c
 
 ## 4. 随包分发清单与装配策略
 
-全部 17 个随包资产均为**非受管独占种子（`managed: false`）**：目标路径不存在时独占创建，目标路径已存在时保留用户既有文件不覆盖。
+全部 18 个随包资产均为**非受管独占种子（`managed: false`）**：目标路径不存在时独占创建，目标路径已存在时保留用户既有文件不覆盖。
 
 | 类别 | 源模板 | 目标位置 | 托管属性 |
 |---|---|---|---|
@@ -89,6 +89,7 @@ upstream_sources: "cursor/plugins (pstack 0.15.49, MIT); michael-denyer/pstack-c
 | 引擎工具映射 | `assets/execution-playbooks/docs/agents/engine-tool-map.md` | `docs/agents/engine-tool-map.md` | 非受管，缺省创建/已有保留 |
 | 验证技能模板 | `assets/execution-playbooks/.agents/skills/verify-app-template/SKILL.md` | `.agents/skills/verify-app-template/SKILL.md` | 非受管，缺省创建/已有保留 |
 | 验证旅程结构 | `assets/execution-playbooks/.agents/skills/verify-app-template/features/README.md` | `.agents/skills/verify-app-template/features/README.md` | 非受管，缺省创建/已有保留 |
+| 注释审查器 | `assets/execution-playbooks/scripts/check_comment_slop.mjs` | `scripts/check_comment_slop.mjs` | 非受管，缺省创建/已有保留 |
 | 静态校验器 | `assets/execution-playbooks/scripts/check_playbooks.mjs` | `scripts/check_playbooks.mjs` | 非受管，缺省创建/已有保留 |
 
 > 另附契约与校验位置：`recipes/execution-playbooks.unit.json` 对应本卡。
@@ -116,13 +117,19 @@ upstream_sources: "cursor/plugins (pstack 0.15.49, MIT); michael-denyer/pstack-c
 | `node scripts/check_playbooks.mjs` | `0` | 校验目标仓 `.agents/playbooks/` 下全部 Playbook（仅排除 `NOTICE.md` / `README.md`，含随包 10 份及保留的既有/自定义 `.agents/playbooks/*.md`）frontmatter（`name` / `description` / `when`）、`extends` 目标与无环、相对链接与标题锚点存在、无符号链接、24 条原则短索引与叶正文 1:1 对应、无禁止词与越界指令 |
 | `node scripts/check_playbooks.mjs --check-invalid-fixture` | `1` | 隔离临时目录运行同一套 `validatePlaybooks` 校验违规夹具（缺 `when`、缺失 `extends`、循环继承、断链、原则失配、越界自动合并命令），验证拦截真实生效 |
 
+注释审查与安装核验分开：契约命令 `node scripts/check_comment_slop.mjs scripts/check_comment_slop.mjs` 在已装配目标验证脚本可运行，预期退出 `0`，不扫描业务仓。提交或评审时按 [opening-a-pr](../assets/execution-playbooks/.agents/playbooks/opening-a-pr.md) 的实跑规则选择范围：
+
+- 在仓根传入一个或多个文件或目录（相对当前目录），或用 `--staged` 检查暂存快照、`--diff <base>` 检查基线提交到当前工作区的已跟踪新增/修改行。只有路径模式包含未跟踪文件。报告只列位置、规则与计数，不自动修复。
+- `MUST KILL`：无原因的抑制（仅列规则码不算原因）、无追踪编号的 TODO/FIXME/HACK、精确命中旁白短句；`REVIEW`：带原因的抑制、未分类的五行以上块注释。许可头、明确的上游/平台/协议约束、格式化指令、公共 API 契约文档和带 Issue/ADR/RFC 编号的约束不报。ESLint 原因用 ` -- 原因`；Java 注解原因放在右括号后同一行的注释中。
+- 仅 `REVIEW` 或无命中退出 `0`，有 `MUST KILL` 退出 `1`（`--report-only` 仍列出并退出 `0`）。非法参数、越界或读取失败输出 `ERROR` 并退出 `2`；显式 `--report-only` 保留错误报告但退出 `0`，不可将该模式的退出码作为验收。扫描器识别 JS/TS、Python、Java 的常见词法，不是编译器，不识别 JSX/TSX，不据此判定缺陷或替代人工复核。
+
 当启用本配方走 `setup_helper.mjs verify` 时，系统运行包内受信任校验脚本对目标仓盘面执行只读 `playbooks-static` 核验；无论违规来自随包副本还是保留的既有 `.agents/playbooks/*.md` 自定义/遗留文件，任一违规都会使 `outcome` 置为 `blocked` 并退出 `1`（须先修复或移除后再核验）。
 
 ---
 
 ## 7. 退出与清理边界
 
-- 本配方分发的全部文件均为非受管普通文件，**退出配方时绝不自动删除**目标仓中 `.agents/playbooks/`、`docs/agents/execution-*.md`、`.agents/skills/verify-app-template/` 或 `scripts/check_playbooks.mjs`，以免误删项目自定义修订。
+- 本配方分发的全部文件均为非受管普通文件，**退出配方时绝不自动删除**目标仓中 `.agents/playbooks/`、`docs/agents/execution-*.md`、`.agents/skills/verify-app-template/` 或两份 `scripts/check_*.mjs` 配方脚本，以免误删项目自定义修订。
 - 若需停用或移除，由项目维护者按需审查后手动删除并重跑 `setup_helper.mjs`。
 
 ---

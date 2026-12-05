@@ -26,7 +26,9 @@ when: Finalize verified local changes and submit a Pull Request on GitHub or Mer
 1. **检查工作区干净度与范围**：
    - 运行 `git status`、`git diff --check` 与 `git diff --cached --check`，确认工作区与暂存区均无空白尾随、冲突标记、调试残留或误入的临时/敏感文件。
    - 确认未越权改动受保护文件（如固定层条文或非本轮范围模块）。
-2. **重跑最终门禁**：
+2. **只读检查本次注释**：提交前运行 `node scripts/check_comment_slop.mjs --staged`；审查 PR/MR 时在已核对的干净 HEAD 上运行 `node scripts/check_comment_slop.mjs --diff <merge-base>`（替换为与目标分支的共同祖先）。只复核命中的增量，不自动删改。`REVIEW` 本身不阻塞。
+3. **审查结论必须有实跑证明**（interrogate）：A finding survives only when a run proves it. 对可运行验证的缺陷、回归或越界，记录当前 SHA、命令/单测或只读复现、预期与实际差异；仅当运行证实该结论时才保留为阻塞项。扫描命中只证明规则匹配，不证明业务缺陷。无法安全复现或尚未运行的怀疑标 `UNVERIFIED` / `REVIEW`，不得冒充实证。
+4. **重跑最终门禁**：
    - 确认**最后一次编辑之后**，项目适用的全部本地门禁（测试、lint、类型、静态检查及适用文档关系检查）均已真实执行且退出码为 `0`。
 
 ## 2. 规范提交（Conventional Commits + Issue 脚注）

@@ -112,7 +112,7 @@ node <lazypack-setup目录>/scripts/setup_helper.mjs normalize-answers --cwd <�
 
 #### 3.D 执行方法层（按需）
 
-独立询问是否启用 `execution-playbooks`（[recipes/execution-playbooks.md](recipes/execution-playbooks.md)，17 项非受管随包资产在 [assets/execution-playbooks/](assets/execution-playbooks/)，对常驻入口新增 **+0 字节**，启用时随 `verify` 运行只读 `playbooks-static`）。不采纳记 `playbooks-recipe-declined`，严禁私自写入。
+独立询问是否启用 `execution-playbooks`（[recipes/execution-playbooks.md](recipes/execution-playbooks.md)，18 项非受管随包资产在 [assets/execution-playbooks/](assets/execution-playbooks/)，对常驻入口新增 **+0 字节**，启用时随 `verify` 运行只读 `playbooks-static`）。不采纳记 `playbooks-recipe-declined`，严禁私自写入。
 
 ---
 
@@ -136,7 +136,7 @@ node <lazypack-setup目录>/scripts/setup_helper.mjs normalize-answers --cwd <�
 - 若 3.C 采纳 Recipe 5：无论 3.B 是否执行，都额外展示"UI 装配产物"（完整复制清单、`npm ci` 副作用、复验命令与哈希核对）
 - 若 3.F 明确接受：展示两项非受管种子及包内静态核验，不装测试库、不接 Hook、不执行目标测试。
 - 若 3.E 明确接受：展示三个非受管种子及离线静态核验；不预装 Java/JAR，不运行 TLC。
-- 若 3.D 采纳 `execution-playbooks`：在确认清单中展示 17 项非受管种子复制/原位保留动作、常驻入口 +0 字节声明及 `check_playbooks.mjs` 只读核验说明
+- 若 3.D 采纳 `execution-playbooks`：在确认清单中展示 18 项非受管种子复制/原位保留动作、常驻入口 +0 字节声明及 `check_playbooks.mjs` 只读核验说明
 
 在对话中一次性展示完整变更草案，供用户统览与决策：
 
@@ -323,7 +323,7 @@ node <lazypack-setup目录>/scripts/setup_helper.mjs report --result <result.jso
 - [presets/python-uv-ruff.md](presets/python-uv-ruff.md)：首发 Python 质量门禁配方数据卡（只读源）。
 - [presets/ts-biome-vitest.md](presets/ts-biome-vitest.md)：TypeScript/JavaScript 质量门禁配方数据卡（只读源）。
 - [recipes/mutation-testing.md](recipes/mutation-testing.md)：变异测试配方数据卡（只读源，多语言优先级 0 补充质检层）；分发资源在 [assets/mutation/](assets/mutation/)。
-- [recipes/execution-playbooks.md](recipes/execution-playbooks.md)：执行方法层按需配方数据卡（只读源）；随包分发 17 项资产在 [assets/execution-playbooks/](assets/execution-playbooks/)。
+- [recipes/execution-playbooks.md](recipes/execution-playbooks.md)：执行方法层按需配方数据卡（只读源）；随包分发 18 项资产在 [assets/execution-playbooks/](assets/execution-playbooks/)。
 - [assets/react-vite-app-shell-1/](assets/react-vite-app-shell-1/)：App Shell 1 起始副本（随包分发，`SHA256SUMS` 固定关键文件）。
 - [MANIFEST.json](MANIFEST.json) 与 [scripts/package_manifest.mjs](scripts/package_manifest.mjs)：本包分发清单（每个文件的路径与 sha256、工具脚本版本）与包检查；装配前的资源完整性核验见第 1 步开头。
 - `lazypack-core.unit.json`、`presets/*.unit.json`、`recipes/*.unit.json` 与 [scripts/unit_contracts.mjs](scripts/unit_contracts.mjs)：各单元的机器可读契约（适用的必要条件、文件清单、验证命令、验证证据）与校验器。契约只放可判定的事实，目前只用于校验和生成矩阵；是否适用、怎么装配仍以卡片正文为准。

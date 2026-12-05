@@ -898,7 +898,7 @@ test('步骤覆盖表每一行的编号都出自 SKILL.md，SKILL.md 的每个�
   assert.deepEqual(sorted(listed), sorted(expected), 'SKILL.md 的每个步骤编号都应在步骤覆盖表里');
 });
 
-test('ts-new 启用 execution-playbooks：净室全管线装配 17 项资产、常驻 +0 字节且重跑零改动', (t) => {
+test('ts-new 启用 execution-playbooks：净室全管线装配 18 项资产、常驻 +0 字节且重跑零改动', (t) => {
   const wsWithout = makeWorkspace(t, 'ts-new');
   const firstWithout = install(wsWithout, 'pass-1');
   assert.equal(firstWithout.stoppedAt, null);

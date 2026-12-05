@@ -36,6 +36,7 @@
 - `.agents/skills/verify-app-template/SKILL.md`（项目本地验证技能生成器与维护流程）
 - `.agents/skills/verify-app-template/features/README.md`（验证场景映射结构说明）
 - `scripts/check_playbooks.mjs`（本仓原创，仅使用 Node 标准库的静态校验器）
+- `scripts/check_comment_slop.mjs`（本仓原创的只读审查器；借鉴 no-comments、comment-sicko、deslop 的审查目的，不移植上游代码或自动清理动作。interrogate 的实跑原则并入 opening-a-pr。）
 
 ### 明确舍弃项（不从上游引入）
 
