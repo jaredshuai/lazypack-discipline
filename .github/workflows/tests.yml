@@ -133,7 +133,7 @@ jobs:
           curl --fail --location --retry 3 --silent --show-error --output "$TLA2TOOLS" \
             https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
           echo "$TLA2TOOLS_SHA256  $TLA2TOOLS" | sha256sum --check
-          node scripts/test_formal_verification.mjs
+          node scripts/run_tests.mjs test_formal_verification
 
       - name: Run real preset toolchain verification
         run: node scripts/run_tests.mjs test_preset_real_toolchains

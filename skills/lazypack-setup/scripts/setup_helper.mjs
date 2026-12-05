@@ -5972,17 +5972,18 @@ export function verifyPlan({ cwd, plan, baselinePath = null, executionPath = nul
 
   if (selectedRecipes.includes('formal-verification')) {
     const unit = loadBundledRecipe('formal-verification');
-    // verify[0] is the target check; later entries exercise validator fixtures.
-    const { command, cwd, expect_exit: expectExit } = unit.verify[0];
-    const [node, target, ...args] = command.trim().split(/\s+/);
+    const target = 'scripts/formal/check-models.mjs';
+    const args = ['--allow-unmodeled'];
+    const matches = unit.verify.filter(v => v.command.trim().split(/\s+/).join(' ') === ['node',target,...args].join(' '));
     const file = unit.files.find(f => f.target === target);
-    if (node !== 'node' || !file || cwd !== 'target-root' || !Number.isInteger(expectExit)) {
+    if (matches.length !== 1 || matches[0].cwd !== 'target-root' || matches[0].expect_exit !== 0 || !file) {
       throw new CliError(EXIT.ERROR, 'formal-static: invalid bundled verify command');
     }
+    const { command: contractCommand, expect_exit: expectExit } = matches[0];
     const checker = resolveBundledTemplate(file.source, { recipes: selectedRecipes });
     const proc = runCheck(process.execPath, [checker.abs, ...args], { cwd: repoRoot, timeout: 60_000 });
     const ok = !proc.timedOut && !proc.spawnError && proc.exit === expectExit;
-    checks.push({ id: 'formal-static', command, cwd: repoRoot, expectExit, exit: proc.exit, ran: true, timedOut: proc.timedOut,
+    checks.push({ id: 'formal-static', command: `node (bundled) ${file.source} ${args.join(' ')}`, contractCommand, executedArgv: [process.execPath, checker.abs, ...args], cwd: repoRoot, expectExit, exit: proc.exit, ran: true, timedOut: proc.timedOut,
       status: ok ? 'passed' : 'failed', detail: (proc.stdout || '').trim(),
       failures: ok ? [] : [{code: 'FORMAL_STATIC_FAILED', message: proc.stderr || proc.spawnError}] });
   }

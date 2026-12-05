@@ -585,7 +585,16 @@ function normalizeOptionalRecipeChoice(raw, { declineTag }) {
   throw new CliError(EXIT.ERROR, `配方回答含未知取值：${JSON.stringify(val)}`);
 }
 
-export const formalRecipeChoice = raw => normalizeOptionalRecipeChoice(raw, { declineTag: 'formal-recipe-declined' });
+export function formalRecipeChoice(raw) {
+  const normalize = value => normalizeOptionalRecipeChoice(value, { declineTag: 'formal-recipe-declined' });
+  if (isPlainObject(raw) && Object.hasOwn(raw,'answer') && Object.hasOwn(raw,'status')) {
+    if (typeof raw.answer !== 'string' || typeof raw.status !== 'string' || normalize(raw.answer).status !== normalize(raw.status).status) {
+      throw new CliError(EXIT.ERROR, '3.E.formal_verification: answer 与 status 冲突');
+    }
+    if (raw.pending !== true && raw.asked !== false) return normalize(raw.answer);
+  }
+  return normalize(raw);
+}
 
 function inspectReadbackContext(readbackFile) {
   if (readbackFile === null || readbackFile === undefined) {

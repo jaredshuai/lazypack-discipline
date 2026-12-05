@@ -6,7 +6,7 @@ import test from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {loadSuite} from '../skills/lazypack-setup/assets/formal-verification/scripts/formal/check-models.mjs';
-import {verdict} from '../skills/lazypack-setup/assets/formal-verification/scripts/formal/run-model.mjs';
+import {trial,verifiedJar,verdict} from '../skills/lazypack-setup/assets/formal-verification/scripts/formal/run-model.mjs';
 
 const fixture = fileURLToPath(new URL('./fixtures/sample-formal/',import.meta.url));
 const tools = new URL('../skills/lazypack-setup/assets/formal-verification/scripts/formal/', import.meta.url);
@@ -20,7 +20,8 @@ function copy(t) {
 }
 function edit(root,file,from,to) {
   const name = path.join(root,file), old = fs.readFileSync(name,'utf8');
-  assert.ok(old.includes(from)); fs.writeFileSync(name,old.replace(from,() => to));
+  const normalized = old.replaceAll('\r\n','\n');
+  assert.ok(normalized.includes(from)); fs.writeFileSync(name,normalized.replace(from,() => to));
 }
 test('static checks operate without Java and normalize native CRLF', t => {
   const root = copy(t);
@@ -29,7 +30,7 @@ test('static checks operate without Java and normalize native CRLF', t => {
   }
   const args = ['--root',root];
   const result = cli('check-models.mjs',args,{...process.env,PATH:''});
-  assert.equal(result.status,0,result.stderr); assert.match(result.stdout,/cases=2 mutations=2/);
+  assert.equal(result.status,0,result.stderr); assert.match(result.stdout,/cases=2 mutations=4/);
   const negative = cli('check-models.mjs',['--check-invalid-fixture']);
   assert.equal(negative.status,1); assert.match(negative.stderr,/invalid-fixture: unsupported config/);
   fs.copyFileSync(path.join(root,'invalid','.mutations'),path.join(root,'.mutations'));
@@ -50,6 +51,70 @@ for (const [title,file,from,to,err] of [
   ['missing transition system','Limit1.cfg','SPECIFICATION Spec','',/expected SPECIFICATION/],
 ]) test(title,t => {const root=copy(t);edit(root,file,from,to);assert.throws(() => loadSuite(root),err);});
 
+test('JVM uses an isolated home and classpath is one verified external file', t => {
+  const root = copy(t);
+  let trialDir;
+  const spawn = (exe, argv, {cwd}) => {
+    trialDir = cwd;
+    const home = path.join(cwd,'home');
+    assert.equal(exe,'java'); assert.deepEqual(fs.readdirSync(home),[]);
+    assert.notEqual(home,os.homedir()); assert.deepEqual(argv.slice(1,5),['-Duser.home='+home,'-cp','model.jar','tlc2.TLC']);
+    return {status:0, stdout:event(2193,0,'OK')+'\n'+event(2199,0,'1 states generated, 1 distinct states found, 0 states left on queue.')};
+  };
+  assert.ok(trial('model.jar',{model:'Example.tla',setup:[]},'isolated-home','',[],undefined,spawn));
+  assert.ok(!fs.existsSync(trialDir));
+  const fixtureFile = path.join(fixture,'Reservation.tla');
+  assert.throws(() => verifiedJar(fixtureFile,root),/outside the checkout/);
+  const external = copy(t), file = path.join(external,'unverified.jar');
+  fs.writeFileSync(file,'not the official tool');
+  assert.throws(() => verifiedJar(file,root),/SHA256 mismatch/);
+  const bad = path.join(external,'bad'+path.delimiter+'path.jar');
+  fs.writeFileSync(bad,'not a classpath');
+  assert.throws(() => verifiedJar(bad,root),/classpath delimiter/);
+  const link = path.join(external,'alias');
+  fs.symlinkSync(fixture,link,'junction');
+  assert.throws(() => verifiedJar(path.join(link,'Reservation.tla'),root),/outside the checkout/);
+});
+test('unmodeled accepts only ordinary placeholder files', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(),'formal-empty-'));
+  t.after(() => fs.rmSync(root,{recursive:true,force:true}));
+  for (const name of ['.gitkeep','.gitignore','.DS_Store','Thumbs.db','README.md']) {
+    fs.writeFileSync(path.join(root,name),''); assert.equal(loadSuite(root,true).rows.length,0);
+  }
+  for (const entry of ['unexpected.txt','Partial.tla','.matrix']) {
+    fs.writeFileSync(path.join(root,entry),''); assert.throws(() => loadSuite(root,true)); fs.unlinkSync(path.join(root,entry));
+  }
+  fs.unlinkSync(path.join(root,'.gitkeep')); fs.mkdirSync(path.join(root,'.gitkeep'));
+  assert.throws(() => loadSuite(root,true));
+});
+test('LOCAL labels, strings, nested modules and inline terminators', t => {
+  const root=copy(t);
+  edit(root,'Reservation.tla','Full == used = Limit','LOCAL Full == used = Limit');
+  edit(root,'Reservation.tla','EventuallyFull == <>Full\n====','---- MODULE Inner ----\nIgnored == "====" ====\nEventuallyFull == <>Full ====');
+  const {rows:[row]}=loadSuite(root); assert.equal(row.end,row.text.lastIndexOf('===='));
+});
+for (const decl of ['LOCAL FormalReachWitness == FALSE','VARIABLE FormalReachWitness','VARIABLES more, FormalReachWitness','CONSTANT FormalReachWitness','CONSTANTS more,\n FormalReachWitness']) {
+  test('reserved witness: '+decl,t => {const root=copy(t);edit(root,'Reservation.tla','VARIABLE used',decl+'\nVARIABLE used');assert.throws(() => loadSuite(root),/collision/);});
+}
+test('TLC section keywords are not config names', t => {
+  const root=copy(t), cfg=path.join(root,'Limit1.cfg');
+  for (const line of ['INIT NEXT','NEXT ACTION_CONSTRAINT','SPECIFICATION TYPE','PROPERTY TYPE_CONSTRAINT','INVARIANT PROPERTIES','CONSTANT VIEW = 1','PROPERTY ALIAS','PROPERTY POSTCONDITION']) {
+    fs.writeFileSync(cfg,line); assert.throws(() => loadSuite(root),/reserved config name/);
+  }
+});
+test('mutations cannot replace the designated property or fairness premise', t => {
+  const root=copy(t), f=path.join(root,'.mutations');
+  const original=fs.readFileSync(f,'utf8');
+  edit(root,'Reservation.tla','WithinLimit == used <= Limit','LOCAL WithinLimit ==\n  used <= Limit');
+  for (const [from,err] of [['WithinLimit ==',/checked property/],['used <= Limit',/checked property/],['/\\ WF_used(Next)',/fairness premise/],['UNCHANGED used\nSpec',/fairness premise/]]) {
+    fs.writeFileSync(f,original+'\n'+JSON.stringify({id:'Invalid',case:'single',property:'WithinLimit',from,to:'FALSE'}));
+    assert.throws(() => loadSuite(root),err);
+  }
+});
+test('another case checking the same module cannot supply a missing mutation', t => {
+  const root=copy(t);edit(root,'.mutations','"OverfillPair","case":"pair"','"OverfillPair","case":"single"');
+  assert.throws(() => loadSuite(root),/pair: missing mutation for WithinLimit/);
+});
 test('only the designated TLC tool event and exit code count as a witness', () => {
   const witness = '@!@!@STARTMSG 2110:1 @!@!@\r\nInvariant Safe is violated.\r\n@!@!@ENDMSG 2110 @!@!@';
   assert.ok(verdict(12,witness,'Safe','INVARIANT'));
@@ -91,8 +156,9 @@ test('TLA strings, nested comments and decorative terminators preserve source of
 test('real TLC (only when an external JAR was explicitly supplied)', {skip:!process.env.TLA2TOOLS},t => {
   const root=copy(t), args=['--root',root];
   decorate(root);
+  edit(root,'Reservation.tla','EventuallyFull == <>Full\n====','EventuallyFull == <>Full ====');
   const ok=cli('run-model.mjs',args);
-  assert.equal(ok.status,0,ok.stdout+ok.stderr); assert.match(ok.stdout,/SUMMARY runs=6 passed=6 failed=0/);
+  assert.equal(ok.status,0,ok.stdout+ok.stderr); assert.match(ok.stdout,/SUMMARY runs=8 passed=8 failed=0/);
   assert.match(ok.stdout,/mutation\/DoubleReserve\/WithinLimit exit=12/);
   assert.match(ok.stdout,/mutation\/LostReservation\/EventuallyFull exit=13/);
   const badHash=cli('run-model.mjs',args,{...process.env,TLA2TOOLS_SHA256:'00'});

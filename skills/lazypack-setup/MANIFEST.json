@@ -75,15 +75,15 @@
     },
     {
       "path": "assets/formal-verification/formal/README.md",
-      "sha256": "9163ed5bcb3f14106273c90474e5c3278ed0ff553247a5a2f1d3fd3aae54864d"
+      "sha256": "a4ba4865f68d743b8162786448928c296ed14016d5149caae6d37c626641b0c8"
     },
     {
       "path": "assets/formal-verification/scripts/formal/check-models.mjs",
-      "sha256": "001edd459ae71bf40aebc4fc0ffec9b517abc5be830a4ed43cc863395422fc5a"
+      "sha256": "96c6cd47a433084971050c243ce126e3cbed4780e88c1d987d084c15cd5acb70"
     },
     {
       "path": "assets/formal-verification/scripts/formal/run-model.mjs",
-      "sha256": "c472c8c0afbd2a9304b20b2c93995cfddc142bd627affc4991d3ec669f3b7135"
+      "sha256": "65f804e7ff02816c094076038bd6c8f14a7b1f0d8960cc59af05fb8dc3a05f99"
     },
     {
       "path": "assets/mutation/config/crontab.example",
@@ -403,7 +403,7 @@
     },
     {
       "path": "scripts/setup_helper.mjs",
-      "sha256": "93974df87d07e0479b895a846d87ccc7900c9150d4a98cef3238ed39370167b7"
+      "sha256": "b0bb4fe291046ccda28a0513158c5d74475947c91887778c5151e51f139db13c"
     },
     {
       "path": "scripts/setup_probe.mjs",
@@ -411,11 +411,11 @@
     },
     {
       "path": "scripts/setup_register.mjs",
-      "sha256": "a7b1b30c2038756f178a660153bd0753d16eba4010cd27d3eafcc632c0b8cc4f"
+      "sha256": "1e76cbccbb638f0e9c9e953d734580cf64162243b7cdbc66a6c1ce498ffde913"
     },
     {
       "path": "scripts/setup_restore_report.mjs",
-      "sha256": "1a48c93a3c8e3cdd11da33df16baf640074d9bdc2e7eb9d34f3f019ee80ce60c"
+      "sha256": "79c8449aa04956011dfa1e54c96cfc2af60717392bd65f5c14923a303a92edaa"
     },
     {
       "path": "scripts/unit_contracts.mjs",

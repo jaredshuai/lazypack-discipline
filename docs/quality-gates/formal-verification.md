@@ -8,7 +8,7 @@
 
 ## 工具准备（一次性，另行授权）
 
-从 [TLA+ 官方 v1.7.4 发布页](https://github.com/tlaplus/tlaplus/releases/tag/v1.7.4) 取得 `tla2tools.jar`。不要提交 JAR、容器、状态库或反例原始日志。仓外默认路径为 `~/.cache/tla/tla2tools-v1.7.4.jar`；可用 `TLA2TOOLS` 指向另一个已核验的文件。设置 `TLA2TOOLS_SHA256` 为受信来源核准的 SHA-256，摘要不符即阻断。运行期不下载，没有 Java 或 JAR 只能做静态检查。只运行已审核的模型，临时目录隔离输出，不是安全沙箱。
+从 [TLA+ 官方 v1.7.4 发布页](https://github.com/tlaplus/tlaplus/releases/tag/v1.7.4) 取得 `tla2tools.jar`。不要提交 JAR、容器、状态库或反例原始日志。仓外默认路径为 `~/.cache/tla/tla2tools-v1.7.4.jar`；可用 `TLA2TOOLS` 指向另一个已核验的文件。默认强制校验官方 v1.7.4 的固定 SHA-256；仅用独立受信来源核准的 `TLA2TOOLS_SHA256` 覆盖。摘要不符、真实路径在仓内或含 classpath 分隔符均拒绝启动 Java。每次运行用空的临时 JVM 用户目录，不继承宿主的 TLC 统计设置。运行期不下载，没有 Java 或 JAR 只能做静态检查。只运行已审核的模型，临时目录隔离输出，不是安全沙箱。
 
 ## 运行、判读、保留证据
 

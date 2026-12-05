@@ -81,7 +81,7 @@
 | [../skills/lazypack-setup/scripts/package_manifest.mjs](../skills/lazypack-setup/scripts/package_manifest.mjs) | setup 执行辅助 | current | #108 包清单生成与包检查（清单、链接、源路径、本仓引用、LF、单元契约六项），只读 skill 目录。装配前运行，失败即停止 |
 | [../skills/lazypack-setup/MANIFEST.json](../skills/lazypack-setup/MANIFEST.json) | setup 派发工具 | current | #108 分发清单：包内每个文件的路径与 sha256、工具脚本版本。由包清单脚本的 generate 生成，包内文件改动后须重新生成 |
 | [../skills/lazypack-setup/scripts/unit_contracts.mjs](../skills/lazypack-setup/scripts/unit_contracts.mjs) | setup 执行辅助 | current | #111 单元契约校验与矩阵生成：查字段、包内引用、版本、覆盖和矩阵是否过期。不运行验证命令，不联网核对出处链接 |
-| [../skills/lazypack-setup/lazypack-core.unit.json](../skills/lazypack-setup/lazypack-core.unit.json) | setup 执行辅助 | current | #111 单元契约，共六份：本文件管通用纪律产物，另五份在 presets/、recipes/ 的卡片旁。只放可判定事实，装配口径以卡片正文为准 |
+| [../skills/lazypack-setup/lazypack-core.unit.json](../skills/lazypack-setup/lazypack-core.unit.json) | setup 执行辅助 | current | #111 单元契约，本文件管通用纪律产物，其余在 presets/、recipes/ 的卡片旁。只放可判定事实，装配口径以卡片正文为准 |
 | [../skills/lazypack-setup/references/unit-matrix.md](../skills/lazypack-setup/references/unit-matrix.md) | setup 执行辅助 | current | #111 「单元 × 操作系统」验证记录表，由契约证据生成，不手改。「未验证」表示没有可公开核对的记录；不含文档迁移引擎 |
 | [../skills/lazypack-setup/scripts/setup_helper.mjs](../skills/lazypack-setup/scripts/setup_helper.mjs) | setup 执行辅助 | current | #114/#128/#113 管线全量入口：覆盖 preflight/scan/readback/normalize/plan/render/execute/verify/restore/report；不宣称完全回滚 |
 | [../skills/lazypack-setup/scripts/setup_probe.mjs](../skills/lazypack-setup/scripts/setup_probe.mjs) | setup 执行辅助 | current | #113 管线探测与共享安全边界模块：preflight 前置双检与 scan 第 1–10 项只读机器事实；不做网络探测与语义核验 |

@@ -22,18 +22,18 @@ small Queue.tla Small.cfg reach Full
 
 名称使用以英文字母开头的字母、数字和下划线；模型与配置均为当前目录普通文件。`.cfg` 采用便于隔离性质的小子集：每行一个 `INIT Name` + `NEXT Name` 或 `SPECIFICATION Name`；允许 `CONSTANT Name = 数字/TRUE/FALSE`、`CHECK_DEADLOCK TRUE/FALSE`、`INVARIANT Name`、`PROPERTY Name`。不支持多行配置、额外本地模块或 TLC 参数透传。`FormalReachWitness` 为保留名。
 
-每条核心性质至少一个实际破坏协议步骤的变异；`from` 必须唯一。仅改实现步骤，不改性质定义或前提来制造红灯。先在原模型完整跑各实例，再独立对指定实例和性质应用每个变异。未触发、语法错误、死锁或其他性质报错都不是该变异的证据。时序变异只保留点名的一个 `PROPERTY`，因为 TLC 的时序违反消息不含性质名。
+每个实例的每条核心性质至少一个实际破坏协议步骤的变异；`from` 必须唯一。仅改实现步骤，不改性质定义或前提来制造红灯。先在原模型完整跑各实例，再独立对指定实例和性质应用每个变异。未触发、语法错误、死锁或其他性质报错都不是该变异的证据。时序变异只保留点名的一个 `PROPERTY`，因为 TLC 的时序违反消息不含性质名。
 
 ## 从项目根运行
 
-静态检查只需 Node。要运行 TLC，先另行确认工具安装，准备 Java 21，并从 [TLA+ 官方 v1.7.4 发布页](https://github.com/tlaplus/tlaplus/releases/tag/v1.7.4) 取得 `tla2tools.jar`。将核验后的文件放到仓外 `~/.cache/tla/tla2tools-v1.7.4.jar`，或用 `TLA2TOOLS` 指向它的绝对路径。可设置 `TLA2TOOLS_SHA256` 为受信来源核准的 SHA-256；运行器会拒绝不匹配的文件。没有 Java/JAR 时只运行第一条，不把静态通过当作模型实跑。
+静态检查只需 Node。要运行 TLC，先另行确认工具安装，准备 Java 21，并从 [TLA+ 官方 v1.7.4 发布页](https://github.com/tlaplus/tlaplus/releases/tag/v1.7.4) 取得 `tla2tools.jar`。将核验后的文件放到仓外 `~/.cache/tla/tla2tools-v1.7.4.jar`，或用 `TLA2TOOLS` 指向它的绝对路径。默认强制校验官方 v1.7.4 的固定 SHA-256；仅用独立受信来源核准的 `TLA2TOOLS_SHA256` 覆盖。摘要不符、真实路径在仓内或含 classpath 分隔符均拒绝启动 Java。每次运行用空的临时 JVM 用户目录，不继承宿主的 TLC 统计设置。没有 Java/JAR 时只运行第一条，不把静态通过当作模型实跑。
 
 ```sh
 node scripts/formal/check-models.mjs
 node scripts/formal/run-model.mjs
 ```
 
-默认读取 `formal/`；可用 `--root` 指向另一组模型。仅播种 README 时，setup 报 `UNMODELED`，不是验证通过。运行器只执行信任的模型与仓外预置 JAR，不联网；每次在独立临时目录运行，模型原件不变。模型参数或规模导致超时，应记录未验证，不得放宽性质。控制台保留反例；公开前检查路径和变量值。
+默认读取 `formal/`；可用 `--root` 指向另一组模型。目录仅含 README、`.gitkeep`、`.gitignore`、`.DS_Store`、`Thumbs.db` 这类普通文件或为空时，setup 报 `UNMODELED`，不是验证通过。运行器只执行信任的模型与仓外预置 JAR，不联网；每次在独立临时目录运行，模型原件不变。模型参数或规模导致超时，应记录未验证，不得放宽性质。控制台保留反例；公开前检查路径和变量值。
 
 ## 回放与维护
 

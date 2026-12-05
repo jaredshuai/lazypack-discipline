@@ -1,2 +1,4 @@
 {"id":"DoubleReserve","case":"single","property":"WithinLimit","from":"used + 1","to":"used + 2"}
 {"id":"LostReservation","case":"pair","property":"EventuallyFull","from":"used + 1","to":"used"}
+{"id":"LostSingle","case":"single","property":"EventuallyFull","from":"used + 1","to":"used"}
+{"id":"OverfillPair","case":"pair","property":"WithinLimit","from":"used + 1","to":"used + 3"}

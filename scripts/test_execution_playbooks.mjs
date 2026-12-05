@@ -468,13 +468,14 @@ test('setup_helper with execution-playbooks keeps resident AGENTS.md +0 bytes, p
     const helper = path.join(ws.skill, 'scripts', 'setup_helper.mjs');
     const facts = path.join(ws.artifacts, 'facts.json');
     run(process.execPath, [helper, 'scan', '--cwd', ws.repo, '--out', facts], {cwd: ws.repo, expect:[0]});
-    for (const choice of [undefined, {answer:'formal-recipe-declined'}, {pending:true}, {asked:false,answer:'accepted'}]) {
+    for (const choice of [undefined, {answer:'formal-recipe-declined'}, {pending:true}, {asked:false,answer:'accepted'},
+      {answer:'accepted',status:'declined'}, {answer:'decline',status:'accept'}]) {
       answers.answers['3.E.formal_verification'] = choice;
       fs.writeFileSync(ws.answersPath, JSON.stringify(answers));
       const blocked = run(process.execPath, [helper,'plan','--cwd',ws.repo,'--facts',facts,'--answers',ws.answersPath], {cwd:ws.repo});
       assert.notEqual(blocked.status,0); assert.match(blocked.out,/3.E.formal_verification/);
     }
-    answers.answers['3.E.formal_verification'] = {answer:'accepted'};
+    answers.answers['3.E.formal_verification'] = {answer:'accept',status:'accepted'};
     fs.writeFileSync(ws.answersPath, JSON.stringify(answers));
     const pass = runSetupPass(ws, 'formal');
     assert.equal(pass.verify.status, 0, pass.verify.out);
@@ -485,16 +486,26 @@ test('setup_helper with execution-playbooks keeps resident AGENTS.md +0 bytes, p
     assert.match(check.detail, /UNMODELED/);
     const unitPath = path.join(ws.skill, 'recipes', 'formal-verification.unit.json');
     const unit = JSON.parse(fs.readFileSync(unitPath,'utf8'));
-    assert.equal(check.command,unit.verify[0].command); assert.equal(check.expectExit,unit.verify[0].expect_exit);
+    assert.deepEqual(check.executedArgv,[process.execPath,path.join(ws.skill,'assets/formal-verification/scripts/formal/check-models.mjs'),'--allow-unmodeled']);
+    assert.equal(check.contractCommand,unit.verify[0].command); assert.equal(check.expectExit,unit.verify[0].expect_exit);
+    const report = run(process.execPath,[helper,'report','--result',path.join(ws.artifacts,'formal','result.json')],{cwd:ws.repo,expect:[0]});
+    const line = report.stdout.split('\n').find(v => v.startsWith('| `formal-static` |'));
+    assert.ok(line.includes('(bundled) assets/formal-verification/scripts/formal/check-models.mjs'));
+    assert.ok(line.includes('契约期望：'+check.contractCommand));
     fs.writeFileSync(path.join(ws.repo, 'formal', '.matrix'), 'broken');
     const bad = runSetupPass(ws, 'formal-invalid');
     assert.notEqual(bad.verify.status, 0);
     assert.equal(bad.result.checks.find(c => c.id === 'formal-static').status, 'failed');
     // Change the trusted fixture contract, not the target checker or implementation.
-    unit.verify[0] = unit.verify[1]; fs.writeFileSync(unitPath,JSON.stringify(unit));
+    unit.verify.reverse(); fs.writeFileSync(unitPath,JSON.stringify(unit));
     const swapped = runSetupPass(ws, 'formal-contract').result.checks.find(c => c.id === 'formal-static');
-    assert.equal(swapped.command,unit.verify[1].command); assert.equal(swapped.expectExit,1);
-    assert.equal(swapped.exit,1); assert.equal(swapped.status,'passed');
+    assert.equal(swapped.contractCommand,check.contractCommand); assert.equal(swapped.expectExit,0);
+    assert.notEqual(swapped.exit,0); assert.equal(swapped.status,'failed');
+    for (const verify of [[unit.verify[0]], [{...unit.verify[1],expect_exit:1}]]) {
+      fs.writeFileSync(unitPath,JSON.stringify({...unit,verify}));
+      const invalid = run(process.execPath,[helper,'verify','--cwd',ws.repo,'--plan',pass.planPath,'--baseline',pass.execResult.baselinePath],{cwd:ws.repo});
+      assert.notEqual(invalid.status,0); assert.match(invalid.out,/invalid bundled verify command/);
+    }
   });
   const agentsWith = fs.readFileSync(path.join(wsWith.repo, 'AGENTS.md'));
   assert.ok(agentsWith.equals(agentsWithout), '启用 execution-playbooks 后常驻 AGENTS.md 必须与未启用时逐字节一致 (+0 字节)');

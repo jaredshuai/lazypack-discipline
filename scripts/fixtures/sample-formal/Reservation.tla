@@ -3,7 +3,7 @@ Source: scripts/fixtures/sample-formal/reserve.mjs:2-5
 Tracks: reserve (one atomic reservation)
 Shared variables: used
 Source read at fab357b0aded7c288feb293178132161c7e66670
-Assumptions: finite positive limit; no release; calls are atomic.
+Assumptions: finite positive limit; no release; calls are atomic. WF_used(Next) assumes the caller keeps retrying until full; reserve alone does not ensure this.
 *)
 ---- MODULE Reservation ----
 EXTENDS Naturals

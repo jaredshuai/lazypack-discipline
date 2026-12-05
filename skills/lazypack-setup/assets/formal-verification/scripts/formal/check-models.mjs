@@ -11,6 +11,12 @@ const identifier = /^[A-Za-z][A-Za-z0-9_]*$/;
 const lines = text => text.replace(/\r\n?/g, '\n').split('\n');
 const records = text => lines(text).map(s => s.trim()).filter(s => s && !s.startsWith('#'));
 
+const placeholders = new Set(['README.md', '.gitkeep', '.gitignore', '.DS_Store', 'Thumbs.db']);
+// TLC config section names, including singular/plural spellings.
+const configKeywords = new Set(('CONSTANT CONSTANTS CONSTRAINT CONSTRAINTS ACTION_CONSTRAINT ACTION_CONSTRAINTS ' +
+  'INVARIANT INVARIANTS INIT NEXT VIEW SYMMETRY SPECIFICATION PROPERTY PROPERTIES TYPE TYPE_CONSTRAINT ' +
+  'CHECK_DEADLOCK ALIAS POSTCONDITION').split(' '));
+
 export const reachWitness = 'FormalReachWitness';
 
 // Keep UTF-16 offsets and line breaks so inspection and insertion see the same tokens.
@@ -19,8 +25,8 @@ function maskComments(text) {
   for (let i = 0; i < text.length; i++) {
     const c = text[i], pair = text.slice(i, i + 2);
     if (quoted) {
-      code += c;
-      if (c === '\\' && i + 1 < text.length) code += text[++i];
+      code += c === '\n' ? c : ' ';
+      if (c === '\\' && i + 1 < text.length) { code += text[++i] === '\n' ? '\n' : ' '; }
       else if (c === '"') quoted = false;
     } else if (pair === '(*') { depth++; code += '  '; i++; }
     else if (depth && pair === '*)') { depth--; code += '  '; i++; }
@@ -28,16 +34,16 @@ function maskComments(text) {
     else if (pair === '\\*') {
       while (i < text.length && text[i] !== '\n') { code += ' '; i++; }
       i--;
-    } else { code += c; quoted = c === '"'; }
+    } else { quoted = c === '"'; code += quoted ? ' ' : c; }
   }
   return code;
 }
 
 function moduleEnd(code, name) {
   let depth = 0;
-  for (const m of code.matchAll(/^[ \t]*(?:-{4,}[ \t]+MODULE\b|(={4,})[ \t]*$)/gm)) {
+  for (const m of code.matchAll(/-{4,}[ \t]+MODULE\b|(={4,})/g)) {
     if (!m[1]) depth++;
-    else if (--depth === 0) return m.index + m[0].indexOf('=');
+    else if (--depth === 0) return m.index;
   }
   throw new Error(`${name}: missing module terminator`);
 }
@@ -61,6 +67,10 @@ function parseConfig(text, file) {
   for (let line of lines(text)) {
     line = line.split('\\*')[0].trim();
     if (!line) continue;
+    const [section, name] = line.split(/\s+/);
+    if (['CONSTANT','INIT','NEXT','SPECIFICATION','INVARIANT','PROPERTY'].includes(section)) {
+      requireThat(!configKeywords.has(name), file + ': reserved config name ' + name);
+    }
     const match = /^(INVARIANT|PROPERTY) ([A-Za-z][A-Za-z0-9_]*)$/.exec(line);
     if (match) {
       requireThat(!properties.has(match[2]), `${file}: duplicate ${match[2]}`);
@@ -82,7 +92,7 @@ function parseConfig(text, file) {
 export function loadSuite(root, allowEmpty = false) {
   requireThat(fs.lstatSync(root).isDirectory(), 'model root must be an ordinary directory');
   const names = fs.readdirSync(root);
-  if (allowEmpty && names.length === 1 && names[0] === 'README.md' && fs.lstatSync(path.join(root, names[0])).isFile()) return {rows: [], mutations: []};
+  if (allowEmpty && names.every(n => placeholders.has(n) && fs.lstatSync(path.join(root,n)).isFile())) return {rows: [], mutations: []};
   const read = name => {
     const file = path.join(root, name);
     requireThat(fs.lstatSync(file).isFile(), `${name}: expected an ordinary file`);
@@ -101,10 +111,10 @@ export function loadSuite(root, allowEmpty = false) {
     const code = maskComments(text);
     const end = moduleEnd(code, model);
     for (const label of [reach,...cfg.properties.keys()]) {
-      requireThat(new RegExp(`^\\s*${label}\\s*==`, 'm').test(code), `${model}: undeclared label ${label}`);
+      requireThat(new RegExp(`^[ \t]*(?:LOCAL\\s+)?${label}\\s*==`, 'm').test(code), `${model}: undeclared label ${label}`);
     }
-    requireThat(!cfg.properties.has(reach) && !new RegExp(`^\\s*${reachWitness}\\s*==`, 'm').test(code), `${model}: reach name collision`);
-    rows.push({id,model,reach,text,end,...cfg}); models.add(model); configs.add(config);
+    requireThat(!cfg.properties.has(reach) && !new RegExp(`\\b${reachWitness}\\b`).test(code), `${model}: reach name collision`);
+    rows.push({id,model,reach,text,code,end,...cfg}); models.add(model); configs.add(config);
   }
   requireThat(rows.length, '.matrix: empty matrix');
   for (const name of names) {
@@ -119,11 +129,21 @@ export function loadSuite(root, allowEmpty = false) {
     requireThat(row?.properties.has(m.property), `${m.id}: property not checked by case ${m.case}`);
     const index = row.text.indexOf(m.from);
     requireThat(m.from !== m.to && index >= 0 && row.text.indexOf(m.from,index+1) < 0, `${m.id}: replacement must change exactly one match`);
+    // Compare source ranges (including multiline replacements), not just strings.
+    const definitions = [...row.code.slice(0,row.end).matchAll(/^[ \t]*(?:LOCAL\s+)?([A-Za-z]\w*)\s*==/gm)];
+    const overlaps = (start,end) => index < end && start < index + m.from.length;
+    for (const [i, def] of definitions.entries()) {
+      if (def[1] !== m.property) continue;
+      requireThat(!overlaps(def.index, definitions[i+1]?.index ?? row.end), m.id + ': mutation touches checked property ' + m.property);
+    }
+    for (const fair of row.code.matchAll(/^.*\b[WS]F_.*$/gm)) {
+      requireThat(!overlaps(fair.index,fair.index+fair[0].length), m.id + ': mutation touches fairness premise');
+    }
     const {id, property, from, to} = m;
     mutations.push({id, property, from, to, row});
   }
   for (const row of rows) for (const p of row.properties.keys()) {
-    requireThat(mutations.some(m => m.row.model === row.model && m.property === p), `${row.model}: missing mutation for ${p}`);
+    requireThat(mutations.some(m => m.row.id === row.id && m.property === p), `${row.id}: missing mutation for ${p}`);
   }
   return {rows,mutations};
 }
@@ -144,7 +164,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     } else {
       const allow = args[0] === '--allow-unmodeled'; if (allow) args.shift();
       const {rows,mutations} = loadSuite(modelRoot(args), allow);
-      console.log(rows.length ? `STATIC cases=${rows.length} mutations=${mutations.length}` : 'UNMODELED: README only; no verification evidence');
+      console.log(rows.length ? `STATIC cases=${rows.length} mutations=${mutations.length}` : 'UNMODELED: no model files; no verification evidence');
     }
   } catch (error) { console.error(error.message); process.exitCode = 1; }
 }
