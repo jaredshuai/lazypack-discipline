@@ -22,7 +22,7 @@
   - 验证结果文件（`lazypack-result/1`）核验齐全：`managed-blocks` 与 `hook-static` 通过，`hook-runtime` 未运行并写明原因，首遍 `outcome` 为 `partial`（静态就绪、运行时未验证），各 Step 5.1–5.4 动作均 `ok: true`；生效动作 `git-config-set` 为 `set`，确认清单里列出了它；`setup_helper.mjs report` 渲染的 Markdown 报告显式包含「回答来自预置文件」、保留 `hook-runtime`（不省略未跑项）并准确反映 `outcome`、`py-new` exit=5、`doc-stale` 受保护原样及 `mixed-language` `install-failed`/`rollbackClaim=false`。
 - 第二遍之后断言：无变更重跑时 `render --plan` 输出空串（零确认），**零次外部工具桩调用**（不重装、不重复运行核验与基线），已写入的托管产物全部 `noop`，种子全部原位保留，生效动作记 `already-set`，验证结果 `outcome` 为 `noop`。工作树里（不含 `.git`）每个文件的字节和修改时间都没有变化，权限位只在 POSIX 上核对，Windows 上不核对。`.git` 目录里只核对 `.git/config`：生效配置先读后写，第二遍不写它，字节与修改时间都不变。
 - 另有六类净室专项：
-  - `execution-playbooks` 按需配方专项：`ts-new` 启用 `3.D` 执行方法层，净室全管线装配 17 项非受管资产、维持常驻入口 +0 字节、运行只读 `playbooks-static` 核验并确认重跑零改动；
+  - `execution-playbooks` 按需配方专项：`ts-new` 启用 `3.D` 执行方法层，净室全管线装配 18 项非受管资产、维持常驻入口 +0 字节、运行只读 `playbooks-static` 核验并确认重跑零改动；
   - `no-install` 显式契约分支：跳过 `pnpm add`（0 次安装调用），预装工具可用时经 `--version` 核验判 `wired`（`outcome: 'partial'`），工具不可调用时判 `install-failed:preset:install-error` 且 `verify` 退出 1（`outcome: 'blocked'`）；
   - `mixed-language` 安装失败专项：批量依赖安装两次失败后如实写出 `residualFiles`（含 `pnpm-lock.yaml`）、`rollbackClaim: false` 与 `partialWritePossible: true`，仅将接入槽 `format` 记为 `install-failed:preset:install-error`、原有 `lint`/`test`/`type` 保持 `wired:existing:pre-existing`，`verify` 退出 1（`outcome: 'blocked'`）且完成报告显式标出告警与残留；
   - 全量 `scan --items all` 专项：`ts-new` 产出 1–10 项全量机器事实（`source: 'machine'`）走完 `normalize-answers → plan → execute → verify` 并确保二次重跑零变动；

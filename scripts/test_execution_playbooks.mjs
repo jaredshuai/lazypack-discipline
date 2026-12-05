@@ -7,7 +7,7 @@
  *   2. 按 execution-playbooks.unit.json 的 files 与 verify 在临时仓跑通正例(0)与预期失败自检(1)；
  *   3. 预期失败用例覆盖：extends 目标缺失、循环继承、相对链接/锚点断链、
  *      缺必填 frontmatter、原则短索引与叶失配、越界自动合并/worktree/SessionStart/硬编码模型；
- *   4. 通过 setup_helper.mjs 验证常驻 AGENTS.md +0 字节增量、17 项落盘与幂等保留、
+ *   4. 通过 setup_helper.mjs 验证常驻 AGENTS.md +0 字节增量、18 项落盘与幂等保留、
  *      verify 的 playbooks-static 拦截篡改，以及非法配方/伪造动作阻断。
  *
  * 经 scripts/run_tests.mjs --fast 运行，只用 Node 标准库与 git。
@@ -73,7 +73,7 @@ test('bundled execution-playbooks assets contain all required files and pass sta
   assert.equal(unit.schema, 'lazypack-unit/1');
   assert.equal(unit.id, 'execution-playbooks');
   assert.equal(unit.kind, 'recipe');
-  assert.equal(unit.files.length, 17);
+  assert.equal(unit.files.length, 18);
   assert.deepEqual(unit.evidence, []);
 
   const r = run(process.execPath, [CHECKER_SRC, '--root', ASSETS_SRC, '--json'], { cwd: REPO_ROOT, expect: [0] });
@@ -431,13 +431,13 @@ test('setup_helper with execution-playbooks keeps resident AGENTS.md +0 bytes, p
   );
   assert.equal(passWith.result.checks.find((c) => c.id === 'playbooks-static').status, 'passed');
 
-  // 二次重跑：render 空串，17 个种子全部 preserved，outcome 为 noop
+  // 二次重跑：render 空串，18 个种子全部 preserved，outcome 为 noop
   const pass2 = runSetupPass(wsWith, 'pass-2');
   assert.equal(pass2.render.stdout, '');
   assert.equal(pass2.verify.status, 0, pass2.verify.out);
   assert.equal(pass2.result.outcome, 'noop');
-  const recipeSeeds = pass2.execResult.actions.filter((a) => a.path.startsWith('.agents/') || a.path === 'scripts/check_playbooks.mjs' || a.path.startsWith('docs/agents/execution-') || a.path === 'docs/agents/subagent-contract.md' || a.path === 'docs/agents/engine-tool-map.md');
-  assert.equal(recipeSeeds.length, 17);
+  const recipeSeeds = pass2.execResult.actions.filter((a) => a.path.startsWith('.agents/') || a.path === 'scripts/check_playbooks.mjs' || a.path === 'scripts/check_comment_slop.mjs' || a.path.startsWith('docs/agents/execution-') || a.path === 'docs/agents/subagent-contract.md' || a.path === 'docs/agents/engine-tool-map.md');
+  assert.equal(recipeSeeds.length, 18);
   assert.ok(recipeSeeds.every((a) => a.status === 'preserved'));
 
   // 篡改目标仓内 playbook 后 verify 必须阻断 (blocked, exit 1)
