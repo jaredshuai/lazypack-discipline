@@ -8,10 +8,10 @@
 |---|---|---|
 | 第 1 步：前置双检 | `preflight` | 校验目标目录存在/可写、独立 Git worktree 根与嵌套/越界防线、随包 `package_manifest.mjs check` 与固定层快照、`issue-tracker.md` 非空及常驻入口 `## Agent skills` 作用域，支持 `--scope docs-only` 快速入口，并产出待 AI 语义核验项 `aiChecksRequired` |
 | 第 2 步第 1–10 项：全量只读探测与读回 | `scan`、`readback`、`plan` | `scan` 默认保持 `covers: [4]` 兼容；传 `--scope docs-only` 时始终扫描文档子集 `[1,2,7,8,10]`（即使同时传 `--items all`）；在 `--scope full`（默认）下传 `--items all` 探测 1–10 项全量机器事实（`source: "machine"`），传 `--items 1,2,...` 按指定项号探测。`readback` 只读读回 `.githooks/pre-commit`；AI 仅补充 `judgments`（`source: "ai"`），不得改写 `facts`/`machineFp` |
-| 第 3 步 3.A–3.D：回答校验与条件归一 | `normalize-answers` | 将 `step3_answers` 或半结构化 `lazypack-answers/1` 校验并归一为规范回答：多选/自由文本解析与冲突保底 `pending`、`decisions-only` vs `暂不配置`、`raw_qa` 仓外别名 `bound`/`unbound` 与仓内 6 项守门、`repo-visibility` 默认 `public-repo`、全拒绝 `hookManager=none`、`3.C` 冲突、`3.D` 开关、`origin: "preset"` 预置提示与重跑零提问标记 |
+| 第 3 步 3.A–3.E：回答校验与条件归一 | `normalize-answers` | 将 `step3_answers` 或半结构化 `lazypack-answers/1` 校验并归一为规范回答：多选/自由文本解析与冲突保底 `pending`、`decisions-only` vs `暂不配置`、`raw_qa` 仓外别名 `bound`/`unbound` 与仓内 6 项守门、`repo-visibility` 默认 `public-repo`、全拒绝 `hookManager=none`、`3.C` 冲突、`3.D` / `3.E` 开关、`origin: "preset"` 预置提示与重跑零提问标记 |
 | 第 5 步第 1–4 项：清单、批量安装、可调用核验与基线 | `plan`、`render`、`execute`、`verify` | 声明式 `answers.setup.preset` 派生最小新仓初始化与按项补缺、单次去重批量安装（最多重试 1 次且不宣称自动完全回滚）、逐项 `--version` 可调用核验与只读基线检查，并由条件分支物化 Hook |
 | 第 5 步第 5–7 项：托管块、登记册与常驻入口 | `plan`、`render`、`execute`、`verify` | 组装托管块 spec（含条件物化）与缺省种子动作；第 5.6 步 `artifacts-register-write` 覆盖 `docs/ARTIFACTS.md` 零写入门禁、整文件保护、写前重读防并发、受管区+Section 3 内存合并（示例注释前插入、保留 BOM/混合换行/旧表头/人工行）、单次原子写与 `artifacts-register` 核验；同轮自动排在常驻入口前以生成 4/4 指针 |
-| 第 5 步第 8 项与最终核验 | `plan`、`execute`、`verify` | `git-config-set` 先读后写本地 `core.hooksPath`、POSIX `chmod-exec` 补执行位；`verify` 核验执行记录、托管块、Hook 静态验收、`artifacts-register` 与按需 `playbooks-static` 并出 `lazypack-result/1`，默认不实跑 Hook |
+| 第 5 步第 8 项与最终核验 | `plan`、`execute`、`verify` | `git-config-set` 先读后写本地 `core.hooksPath`、POSIX `chmod-exec` 补执行位；`verify` 核验执行记录、托管块、Hook 静态验收、`artifacts-register` 与按需 `formal-static` / `playbooks-static` 并出 `lazypack-result/1`，默认不实跑 Hook |
 | 第 5 步第 9 项：会话内三态恢复保护 | `execute --rollback-out`、`restore` | 写前冻结 $S_{\text{pre}}$ / 写后记录 $S_{\text{agent}}$，仅在 $S_{\text{curr}} == S_{\text{agent}}$ 时精准回退原字节或删新建文件/空目录、条件撤回代理写入的 `core.hooksPath`、遇外部手改或路由变更触发 `conflict-preserved`（退出 1）并如实报告 `residualPaths`，固定 `completeRollbackClaim: false` |
 | 第 6 步：诚实完成报告 | `report` | 由单/多份 `lazypack-result/1`（及可选计划/前置/回滚/恢复文件）确定性渲染 `blocked`/`partial`/`done`/`noop`、命令、期望与实际退出码、不省略 `ran: false`、`pytest` 退出 5 与 `not-ready` 区分、`install-failed` 告警、新克隆指引、预置提示及三态恢复清单；输出 Markdown 或 JSON |
 
@@ -177,7 +177,7 @@ AI 只写 `judgments` 段，不改 `facts`，不改 `machineFp`。AI 对某条�
 | `schema` | 固定为 `lazypack-answers/1` |
 | `origin` | `interactive`（用户当轮确认）或 `preset`（预置文件演练） |
 | `presetSourceNotice` | 仅在 `origin === "preset"` 时输出，固定为 `"回答来自预置文件"` |
-| `answers` | 规范化后的 `3.A.retention`、`3.A.document_homes`、`3.B.gate_config`（若暂不配置）、`3.B.preset`、`3.B.mutation_recipe`、`3.C.ui_recipe`、`3.D.execution_playbooks` 及可执行的 `setup` 对象 |
+| `answers` | 规范化后的 `3.A.retention`、`3.A.document_homes`、`3.B.gate_config`（若暂不配置）、`3.B.preset`、`3.B.mutation_recipe`、`3.C.ui_recipe`、`3.D.execution_playbooks`、`3.E.formal_verification`（接受才计划三项非受管种子并执行包内 `formal-static`，不调用 TLC；未建模时仅报告 UNMODELED）及可执行的 `setup` 对象 |
 | `rulings` | 用户对异议的裁决，数组，每项必须是 `{ judgment: string, adopt: boolean }` |
 | `normalizedMeta` | 归一化裁决元数据：`effectiveRepoVisibility`（默认 `public-repo`）、`rawQaBinding`（`none`/`bound`/`unbound`/`private-repo`）、`disclosures`（如 git 历史风险披露）、`gateStatus`、`zeroWriteGate`、`uiRecipeStatus`（含 `ui-recipe-conflict-non-empty-dir`）、`playbooksStatus`、`rerunZeroQuestions` |
 
@@ -196,7 +196,7 @@ AI 只写 `judgments` 段，不改 `facts`，不改 `machineFp`。AI 对某条�
 | `preset` | 未采纳或全拒绝时为 `null`。支持声明式（`{ mode?: "declarative", id, newProject?, installPolicy?, testBaseline?, slots }`）与已解析模式（`{ mode?: "resolved", id, version, presetSrc?, slots }`），详见随包 `presets/<id>.md` |
 | `hookManager` | 可选，`native`（默认）、`existing-manager`、`paused` 或 `none`；非 `native` 时不生成 `.githooks/pre-commit` 动作 |
 | `stage` | 可选，`all`（默认）、`layer0` 或 `resident`（兼容显式两阶段装配） |
-| `recipes` | 可选按需配方 ID 数组（支持 `["execution-playbooks"]`）；按契约生成非受管 `seed-copy-if-absent` 动作，常驻入口增量 +0 字节 |
+| `recipes` | 可选按需配方 ID 数组（支持 `execution-playbooks` 和 `formal-verification`；后者须且仅须在 3.E 明确接受时列入，两者矛盾则 `plan` 拒绝）；按契约生成非受管 `seed-copy-if-absent` 动作，常驻入口增量 +0 字节 |
 | `artifacts` | 可选，第 5.6 步登记册受管写入配置 `{ enabled: boolean, zeroWriteGate?: "pending"|"declined"|"migration-unsupported-declined", section3Entries?: [...] }`；每条 `section3Entries` 项含 `kind`（`local-file`、`local-section`、`directory`、`external-url`、`retention-seed`、`private-binding`）、`key`、`zone`（固定八大逻辑区域之一）、`status`（固定 6 状态词之一）、非空 `maintainerTrigger` 与 `description`，且 `private-binding` 必须带 `sessionBound: true` |
 
 ## 5. 计划文件（`lazypack-plan/1`）
@@ -315,7 +315,7 @@ AI 只写 `judgments` 段，不改 `facts`，不改 `machineFp`。AI 对某条�
 | `actions` | 计划里每个动作的落盘或执行终态 `{action, path, effect, status, ok, evidence?}`。受管/种子/生效动作直接看盘面与 Git 配置，Step 5.2–5.4 工具动作核对受验执行记录；任一 `ok` 为 `false` 即 `blocked` |
 | `slots` | 原生 Hook 四槽的最终状态 `{slot, state, command, provenance, baseline?, runtime}`，顺序 `format`、`lint`、`type`、`test`。`state` / `command` / `provenance` 取自按执行记录物化后的 Hook 写入动作，Hook 没有出处行时为 `null`；含 `baseline-check` 时另附 `baseline`（含 `status`、`command`、`ran`、`exit` 及可选 `summaryTag: "not-ready"` / `reason`）；计划没有原生 Hook 写入时为空数组 |
 | `provision` | 可选，仅当本轮含 Step 5.2–5.4 执行记录时出现，汇总 `{ install?, callable, baseline }` 完整执行事实（含 `install.residualFiles`、`rollbackClaim: false`、`partialWritePossible` 等） |
-| `checks` | 收尾核验：固定前三项 `managed-blocks` → `hook-static` → `hook-runtime`；若计划的 `recipes` 启用 `execution-playbooks` 则强制追加 `playbooks-static`；若计划含 `artifacts-register-write` 则追加 `artifacts-register`。每项至少 `{id, command, cwd, expectExit, exit, ran, status, timedOut}`；没跑的项不省略，写 `ran: false`、`status: "not-run"`、`timedOut: false` 与 `reason`，`blocking: true` 表示缺输入或安全前置失败导致 `blocked` |
+| `checks` | 收尾核验：固定前三项 `managed-blocks` → `hook-static` → `hook-runtime`；若计划的 `recipes` 启用 `formal-verification` 则强制追加 `formal-static`；若计划的 `recipes` 启用 `execution-playbooks` 则强制追加 `playbooks-static`；若计划含 `artifacts-register-write` 则追加 `artifacts-register`。每项至少 `{id, command, cwd, expectExit, exit, ran, status, timedOut}`；没跑的项不省略，写 `ran: false`、`status: "not-run"`、`timedOut: false` 与 `reason`，`blocking: true` 表示缺输入或安全前置失败导致 `blocked` |
 | `kept` | 恒为 `null`：`verify` 只读，不产生需要保留的临时证据，结果文件本身就是证据 |
 
 ### `checks` 各项
@@ -325,6 +325,7 @@ AI 只写 `judgments` 段，不改 `facts`，不改 `machineFp`。AI 对某条�
 | `managed-blocks` | `managed_blocks.mjs verify --cwd <目标仓> --baseline <基线>` | 给了 `--baseline` 就跑，核对基线里的全部路径；计划含托管块写入却没给基线时不跑并 `blocking: true` | 退出 0 | `files`（基线条目数）、`failures`（`{path, code, reason}`，失败诊断原样来自 `managed_blocks.mjs`） |
 | `hook-static` | `verify_hook_install.mjs --cwd <目标仓> --mode new` 或 `existing` | 计划含原生 Hook 写入，或基线含写前已存在的 `.githooks/pre-commit`；基线仅记录故意缺席 Hook 且计划无 Hook 动作时不适用 | 退出 0 且 `code` 为 `CONFIGURED_STATIC_ONLY` | `mode`、`code`、`detail`、`executableBit`（`verified` / `failed` / `not-reached` / `skipped-windows`） |
 | `hook-runtime` | `git hook run pre-commit` | 本轮新建或更新 Hook、变更 `core.hooksPath` 或补加执行权限，并且带 `--hook-run authorized`；实跑前另须静态/托管块通过、命令事实无漂移、无计划外 configured hooks | 退出 0 且四槽各有至少一条真实门禁记录 | `invocation`（`verified` / `unverified`：有没有真实 `[lazypack]` 门禁证据）、`gate`（`passed` / `failed` / `unverified`）、非零退出时的 `detail` |
+| `formal-static` | 取正式配方契约 `verify[0]` 的命令和预期退出码，解析到包内受信任的脚本 | 计划启用 `formal-verification` 时强制运行；不启动 Java | 退出码符合契约且无超时或启动错误，否则阻断 | `detail` 中 `UNMODELED` 仅表示只有 README，没有模型验证证据 |
 | `playbooks-static` | 包内受信任 `assets/execution-playbooks/scripts/check_playbooks.mjs --root <目标仓> --json` | 计划在 `recipes` 中启用 `execution-playbooks` 时强制运行（且计划校验保证完整种子集在场） | 退出 0 且 `ok: true` | `failures`（违规诊断数组 `{code, location, message}`） |
 | `artifacts-register` | `inspectArtifactsRegisterEndState`（读回受管区+Section 3 与写前基线） | 计划包含 `artifacts-register-write` 时强制运行 | `status` 为 `create`/`replace`/`update`/`noop` 且 `ok: true` | `failures`（含 `ARTIFACTS_REGISTER_MISMATCH`） |
 

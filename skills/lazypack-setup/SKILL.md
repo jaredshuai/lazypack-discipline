@@ -69,13 +69,13 @@ node <lazypack-setup目录>/scripts/setup_helper.mjs readback --cwd <目标仓> 
 
 ### 第 3 步：必要未知澄清 (拆分为通用澄清与门禁配置)
 
-**执行顺序与确定性归一**：本步骤按 `3.A → 3.B → 3.C → 3.D` 顺序执行提问/澄清；收集到交互回答（或演练预置回答）后，调用确定性归一入口生成标准化 `lazypack-answers/1`（禁止覆盖原始输入）：
+**执行顺序与确定性归一**：本步骤按 `3.A → 3.B → 3.C → 3.D → 3.E（仅遇到适用协议问题时提议）` 顺序执行提问/澄清；收集到交互回答（或演练预置回答）后，调用确定性归一入口生成标准化 `lazypack-answers/1`（禁止覆盖原始输入）：
 
 ```bash
 node <lazypack-setup目录>/scripts/setup_helper.mjs normalize-answers --cwd <目标仓> --answers <raw.json> [--facts <facts.json>] [--readback <readback.json>] --out <answers.json>
 ```
 
-合法性校验、多选/自由文本解析与冲突保底 `pending`、正交维度的 `decisions-only` 与 `暂不配置`（`unconfigured`）区分、`raw_qa` 仓外别名 `bound`/`unbound` 与仓内私有路径 6 项守门、`repo-visibility` 默认 `public-repo`、全拒绝（`hookManager=none`）、`3.C` 非空目录冲突、`3.D` 装配开关、重跑读回零提问标记与「来自预置文件」标记全部由 `normalize-answers` 固化，详见 [references/setup-pipeline.md](references/setup-pipeline.md) §4。AI 在对话中承担以下交互与确认职责：
+合法性校验、多选/自由文本解析与冲突保底 `pending`、正交维度的 `decisions-only` 与 `暂不配置`（`unconfigured`）区分、`raw_qa` 仓外别名 `bound`/`unbound` 与仓内私有路径 6 项守门、`repo-visibility` 默认 `public-repo`、全拒绝（`hookManager=none`）、`3.C` 非空目录冲突、`3.D` / `3.E` 装配开关、重跑读回零提问标记与「来自预置文件」标记全部由 `normalize-answers` 固化，详见 [references/setup-pipeline.md](references/setup-pipeline.md) §4。AI 在对话中承担以下交互与确认职责：
 
 ---
 
@@ -116,6 +116,12 @@ node <lazypack-setup目录>/scripts/setup_helper.mjs normalize-answers --cwd <�
 
 ---
 
+#### 3.E 有限协议模型（按需）
+
+若存在难测的并发交错、状态机或协议边界，询问是否按[形式化验证配方](recipes/formal-verification.md)播种；明确接受才记 `3.E.formal_verification: accepted` 并展示三项种子，未采纳零写入。不改常驻入口，不装 Java，不运行 TLC。
+
+---
+
 ### 第 4 步：生成拟写入草案与整体确认 (Overall Confirmation)
 
 **托管产物写前基线**：复用第 2 步在任何写入前采集的基线；如本轮新增目标路径，应在展示和确认草案前为尚未写过的路径另建基线，保留此前基线，最终逐份核验。显式文件列表、基线与写入 spec 均放系统临时目录，按 [managed-blocks.md §5.3.1](references/managed-blocks.md#531-确定性写入与最终核验) 操作；不得用实时文件刷新原基线来掩盖并发变化。草案渲染与最终写盘使用同一份已展开模板。
@@ -124,6 +130,7 @@ node <lazypack-setup目录>/scripts/setup_helper.mjs normalize-answers --cwd <�
 - 若 3.B 已执行（配置了质量门禁）：展示完整草案（通用纪律产物 + 质量门禁产物）
 - 若 3.B 被跳过（用户选择"暂不配置"或空仓未配置门禁）：仅展示通用纪律产物，不展示 Hook 文件、依赖安装计划、门禁接线清单等质量门禁相关内容
 - 若 3.C 采纳 Recipe 5：无论 3.B 是否执行，都额外展示"UI 装配产物"（完整复制清单、`npm ci` 副作用、复验命令与哈希核对）
+- 若 3.E 明确接受：展示三个非受管种子及离线静态核验；不预装 Java/JAR，不运行 TLC。
 - 若 3.D 采纳 `execution-playbooks`：在确认清单中展示 17 项非受管种子复制/原位保留动作、常驻入口 +0 字节声明及 `check_playbooks.mjs` 只读核验说明
 
 在对话中一次性展示完整变更草案，供用户统览与决策：

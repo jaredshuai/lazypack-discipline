@@ -1052,9 +1052,10 @@ export function renderHonestyReport({ results, plans = [], preflight = null, rol
   lines.push('| 核验项 | 命令 | 期望退出码 | 实际退出码 | 已运行 | 状态 | 未运行原因 / 诊断 |', '|---|---|---|---|---|---|---|');
   for (const c of model.checks) {
     const statusText = c.ran ? c.status : '未运行 (not-run)';
-    const noteText = c.ran
+    let noteText = c.ran
       ? (c.failures?.length ? c.failures.map((f) => `${f.code ?? 'FAIL'}: ${f.reason ?? f.message ?? ''}`).join('; ') : (c.detail ?? '-'))
       : (c.reason ?? '未运行');
+    if (c.contractCommand) noteText += `；契约期望：${c.contractCommand}`;
     lines.push(`| \`${c.id}\` | \`${c.command}\` | ${c.expectExit} | ${c.exit ?? 'null'} | ${c.ran ? '是' : '否'} | ${statusText} | ${String(noteText).replaceAll('|', '\\|').replace(/\r?\n/g, ' ')} |`);
   }
 

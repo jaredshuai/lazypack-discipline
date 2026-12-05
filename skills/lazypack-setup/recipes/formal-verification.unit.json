@@ -1,0 +1,23 @@
+{
+  "schema": "lazypack-unit/1",
+  "id": "formal-verification",
+  "version": "1.0.0",
+  "kind": "recipe",
+  "card": "formal-verification.md",
+  "applies_when": [{ "probe": "command-exists", "command": "node" }],
+  "provides": ["formal-verification"],
+  "files": [
+    { "source": "assets/formal-verification/formal/README.md", "target": "formal/README.md", "mode": "0644", "managed": false },
+    { "source": "assets/formal-verification/scripts/formal/check-models.mjs", "target": "scripts/formal/check-models.mjs", "mode": "0644", "managed": false },
+    { "source": "assets/formal-verification/scripts/formal/run-model.mjs", "target": "scripts/formal/run-model.mjs", "mode": "0644", "managed": false }
+  ],
+  "verify": [
+    { "command": "node scripts/formal/check-models.mjs --allow-unmodeled", "expect_exit": 0, "cwd": "target-root" },
+    { "command": "node scripts/formal/check-models.mjs --check-invalid-fixture", "expect_exit": 1, "cwd": "target-root" }
+  ],
+  "evidence": [
+    {"kind": "fixture-test", "platform": "windows", "environment": "Windows 11, Node 24, Java 21, TLC2 2.19 (v1.7.4), Orca", "date": "2026-12-04", "unit_version": "1.0.0", "scope": "玩具模型两组基线、两个 reach、两条指定性质变异与负例拦截；非业务试点。", "source": "https://github.com/jaredshuai/lazypack-discipline/issues/136#issuecomment-7413862698"},
+    {"kind": "fixture-test", "platform": "windows", "environment": "Windows 11, Node 24, Java 21, TLC2 2.19 (v1.7.4), Orca", "date": "2026-12-05", "unit_version": "1.0.0", "scope": "本单元 Windows 夹具：两次基线、两个 reach、两次变异及安全/动作/初态 PROPERTY 与提前中止回归。出处另列的两项外部预打包业务试点未跑本单元文件，不计入平台 host-acceptance。", "source": "https://github.com/jaredshuai/lazypack-discipline/pull/149#issuecomment-7421593395"}
+  ],
+  "rules": ["formal-verification.md §1", "formal-verification.md §2", "formal-verification.md §3"]
+}

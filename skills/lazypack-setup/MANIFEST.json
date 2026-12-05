@@ -3,7 +3,7 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "14c0556d3e942b43955e614a1accc1996805b7948a8f1ecee609e023d93b9c5e"
+      "sha256": "deacda6d638a68cf555284ce21934a6a5f5aec2c7a297d8160e54a9e403f35a6"
     },
     {
       "path": "assets/execution-playbooks/.agents/playbooks/autonomous-run.md",
@@ -72,6 +72,18 @@
     {
       "path": "assets/execution-playbooks/scripts/check_playbooks.mjs",
       "sha256": "0568d220c961b2a928dc78e60788a24442de9edffa0b9822fe93b8d366f23936"
+    },
+    {
+      "path": "assets/formal-verification/formal/README.md",
+      "sha256": "a4ba4865f68d743b8162786448928c296ed14016d5149caae6d37c626641b0c8"
+    },
+    {
+      "path": "assets/formal-verification/scripts/formal/check-models.mjs",
+      "sha256": "96c6cd47a433084971050c243ce126e3cbed4780e88c1d987d084c15cd5acb70"
+    },
+    {
+      "path": "assets/formal-verification/scripts/formal/run-model.mjs",
+      "sha256": "65f804e7ff02816c094076038bd6c8f14a7b1f0d8960cc59af05fb8dc3a05f99"
     },
     {
       "path": "assets/mutation/config/crontab.example",
@@ -306,6 +318,14 @@
       "sha256": "9643a9929dafe396e224e5b5bc2cdad3aaa8d37301a38cf1c6221b6744846129"
     },
     {
+      "path": "recipes/formal-verification.md",
+      "sha256": "6f07e31b0d7745f1d30581c1c53ef7cac7218c37c8c013ff04cb3e56bf7c063a"
+    },
+    {
+      "path": "recipes/formal-verification.unit.json",
+      "sha256": "82d26c72b8d236704a3816f35fd6d5f13ea03007d917932569a57ddd823cc70e"
+    },
+    {
       "path": "recipes/mutation-testing.md",
       "sha256": "b7757601180beec1f1ef20828e0be9ec8617d121957203434d8b24e9b3b21a6f"
     },
@@ -343,11 +363,11 @@
     },
     {
       "path": "references/setup-pipeline.md",
-      "sha256": "cca52e47f54c8a2f0d556b6a80f567197ef499323285590d141c87415a4f511f"
+      "sha256": "43ab4ccdfa5c30317eb2cbfda8bbd47d8e47a7fd4db7bad45ff9946a06fc6bf1"
     },
     {
       "path": "references/unit-matrix.md",
-      "sha256": "a2f54f2cd1a8ab84e683adb92c01140989890b0ac857ac8faf10cc1623981dd6"
+      "sha256": "bac68c4f87e2cfd7b0d378828f3cf338fcf42c70ef35a813abd7ccde16ac94e7"
     },
     {
       "path": "references/verification.md",
@@ -383,7 +403,7 @@
     },
     {
       "path": "scripts/setup_helper.mjs",
-      "sha256": "7fc3d2129222d442132bb2c144b38c46a65e26e75ee632977f5dc43587b43b53"
+      "sha256": "b0bb4fe291046ccda28a0513158c5d74475947c91887778c5151e51f139db13c"
     },
     {
       "path": "scripts/setup_probe.mjs",
@@ -391,11 +411,11 @@
     },
     {
       "path": "scripts/setup_register.mjs",
-      "sha256": "04e203e3d4f327aaf2ce4ac74e8dae0f38121edbe6084b18231eb4491dce5bee"
+      "sha256": "1e76cbccbb638f0e9c9e953d734580cf64162243b7cdbc66a6c1ce498ffde913"
     },
     {
       "path": "scripts/setup_restore_report.mjs",
-      "sha256": "1a48c93a3c8e3cdd11da33df16baf640074d9bdc2e7eb9d34f3f019ee80ce60c"
+      "sha256": "79c8449aa04956011dfa1e54c96cfc2af60717392bd65f5c14923a303a92edaa"
     },
     {
       "path": "scripts/unit_contracts.mjs",
@@ -449,6 +469,14 @@
   "tools": [
     {
       "path": "assets/execution-playbooks/scripts/check_playbooks.mjs",
+      "version": "1.0.0"
+    },
+    {
+      "path": "assets/formal-verification/scripts/formal/check-models.mjs",
+      "version": "1.0.0"
+    },
+    {
+      "path": "assets/formal-verification/scripts/formal/run-model.mjs",
       "version": "1.0.0"
     },
     {

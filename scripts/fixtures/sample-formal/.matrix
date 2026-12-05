@@ -1,0 +1,2 @@
+single Reservation.tla Limit1.cfg reach Full
+pair Reservation.tla Limit2.cfg reach Full
