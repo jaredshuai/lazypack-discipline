@@ -1,0 +1,1 @@
+{"schema":"property-suite/1","invariant":"An unavailable withdrawal is rejected without changing stock.","fast":["stock.test.js"],"slow":["stock.nightly.js"],"regression":["empty.test.js"]}

@@ -21,6 +21,7 @@
 | `docs/agents/handoff-verification.md` | 多 Agent 跨阶段交接清单与核验指引 |
 | `docs/agents/doc-pairs.md` | 本仓文档关系声明：来源、目标范围、检查方式、处理权限 |
 | `docs/agents/freshness-check.md` | 本仓开工与收尾的文档防腐检查；写明流程不等于自动维护已交付 |
+| [属性与状态机生成式验证](docs/quality-gates/property-testing.md) | 候选门禁：从普通单测到有限模型之间的选择、快慢分层与反例回归 |
 | `docs/quality-gates/mutation-testing.md` | 变异测试运营手册：阈值冻结、等价变异体豁免、胶水代码边界定义（含 Stryker/mutmut 配置示例） |
 | `docs/quality-gates/nightly-mutation-loop.md` | 夜跑变异测试闭环运营指引：GitHub Actions / 本地 cron / VS Code 三种触发面设置、基线管理、等价变异体豁免流程、agent 集成与故障排查 |
 | `docs/formats/` | 夜跑闭环数据契约四份：统一变异体报告、基线文件、等价变异体豁免、补测 issue 模板 |

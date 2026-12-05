@@ -585,11 +585,17 @@ function normalizeOptionalRecipeChoice(raw, { declineTag }) {
   throw new CliError(EXIT.ERROR, `配方回答含未知取值：${JSON.stringify(val)}`);
 }
 
-export function formalRecipeChoice(raw) {
-  const normalize = value => normalizeOptionalRecipeChoice(value, { declineTag: 'formal-recipe-declined' });
+// Both normalization and planning consult the same explicit answer, never the old recipe list.
+export const explicitRecipeSteps = Object.freeze([
+  { id: 'formal-verification', key: '3.E.formal_verification', declineTag: 'formal-recipe-declined' },
+  { id: 'property-testing', key: '3.F.property_testing', declineTag: 'property-recipe-declined' }
+]);
+
+export function explicitRecipeChoice(raw, {key, declineTag}) {
+  const normalize = value => normalizeOptionalRecipeChoice(value, { declineTag });
   if (isPlainObject(raw) && Object.hasOwn(raw,'answer') && Object.hasOwn(raw,'status')) {
     if (typeof raw.answer !== 'string' || typeof raw.status !== 'string' || normalize(raw.answer).status !== normalize(raw.status).status) {
-      throw new CliError(EXIT.ERROR, '3.E.formal_verification: answer 与 status 冲突');
+      throw new CliError(EXIT.ERROR, `${key}: answer 与 status 冲突`);
     }
     if (raw.pending !== true && raw.asked !== false) return normalize(raw.answer);
   }
@@ -775,9 +781,13 @@ export function normalizeAnswersFile({ cwd, rawAnswers, factsFile = null, readba
 
   const recipeSet = new Set(Array.isArray(existingSetup.recipes) ? existingSetup.recipes : []);
   if (playbooksNorm.status === 'accepted') recipeSet.add('execution-playbooks');
-  const formal = formalRecipeChoice(srcAnswers['3.E.formal_verification']);
-  if (formal.status === 'accepted') recipeSet.add('formal-verification');
-  else recipeSet.delete('formal-verification');
+  const normalizedAnswers = { ...srcAnswers };
+  for (const step of explicitRecipeSteps) {
+    const choice = explicitRecipeChoice(srcAnswers[step.key], step);
+    normalizedAnswers[step.key] = choice.answer;
+    if (choice.status === 'accepted') recipeSet.add(step.id);
+    else recipeSet.delete(step.id);
+  }
   const recipes = [...recipeSet];
 
   let artifactsConfig = existingSetup.artifacts;
@@ -789,7 +799,6 @@ export function normalizeAnswersFile({ cwd, rawAnswers, factsFile = null, readba
     };
   }
 
-  const normalizedAnswers = { ...srcAnswers };
   delete normalizedAnswers.setup;
   normalizedAnswers['3.A.retention'] = retentionNorm.answer;
   normalizedAnswers['3.A.document_homes'] = docHomesNorm.answer;
@@ -802,7 +811,6 @@ export function normalizeAnswersFile({ cwd, rawAnswers, factsFile = null, readba
     ? { answer: 'ui-recipe-declined', conflict: '目录非空，退出 UI 配方' }
     : uiNorm.answer;
   normalizedAnswers['3.D.execution_playbooks'] = playbooksNorm.answer;
-  normalizedAnswers['3.E.formal_verification'] = formal.answer;
 
   const setup = {
     residentEntry,

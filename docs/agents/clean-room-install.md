@@ -75,7 +75,7 @@ node scripts/run_tests.mjs test_clean_room_install
 - **预置**：没有执行，结论直接取自 `answers.json` 或夹具的形状。
 - **未覆盖**：没有执行，也没有替代。
 
-一个步骤可以占多行。第一列是 `SKILL.md` 的步骤编号：第 3 步按 3.A–3.E 小节，第 5 步按 0–9 编号条目。
+一个步骤可以占多行。第一列是 `SKILL.md` 的步骤编号：第 3 步按 3.A–3.F 小节，第 5 步按 0–9 编号条目。
 
 | 步骤 | 环节 | 覆盖情况 | 说明 |
 |---|---|---|---|
@@ -91,6 +91,7 @@ node scripts/run_tests.mjs test_clean_room_install
 | 3.C | UI 配方 | 预置 | 预置为拒绝。采纳与非空目录冲突分支由 `test_setup_helper_answers_register.mjs` 覆盖 |
 | 3.D | 执行方法层按需配方 | 入口 + 预置 | 经 `normalize-answers` 归一；四份基础夹具未传 `recipes`（默认未启用）；专项 `execution-playbooks` 净室用例走完 `plan → render → execute → verify`（含 `playbooks-static`、常驻 +0 字节与二次重跑零改动） |
 | 3.E | 有限模型按需配方 | 入口 + 预置 | 净室默认不选。接受 3.E 后的三项种子、常驻 +0 字节和无效模型阻断由独立的 `scripts/test_execution_playbooks.mjs` 覆盖；运行 `node scripts/run_tests.mjs test_execution_playbooks` 复现。TLC 实跑另用仓外 JAR，不属于 setup。 |
+| 3.F | 属性与状态机测试（候选） | 入口 + 预置 | 净室默认不选。单独的 `scripts/test_property_testing.mjs` 覆盖回答冲突、仅播种非受管文件、保留既有文件、常驻 +0 与包内静态检查；Linux real-toolchains 单独打开真实 Vitest/fast-check，不属于 setup。 |
 | 4 | 草案展示与整体确认 | 入口 + 未覆盖 | 调用 `setup_helper.mjs render --plan` 生成固定确认清单（含 Step 5.1–5.4 动作、条件分支预览与生效动作；第二遍验证输出空串）；无人交互确认 |
 | 5.0 | 受控迁移与文档登记 | 未覆盖 | #109 不测迁移。`doc_helper.mjs execute` 有入口 |
 | 5.1 | 最小新仓配置与清单补缺 | 入口 | `setup_helper.mjs plan/execute/verify` 执行 `manifest-init`（TS 新仓 Phase 0 创建 `src`、`pyproject.toml` 仅 `preserve`）与无损按字段补缺 `manifest-patch`（保留既有字段与大整数精度，建单包防护 `pnpm-workspace.yaml`） |

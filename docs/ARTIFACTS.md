@@ -124,6 +124,8 @@
 | [research/recipe-interaction-patterns.md](research/recipe-interaction-patterns.md) | 给 agent 的按需说明 | current | setup 配方交互模式对照研究笔记，横向比对两个随包 preset（v0.1.0 快照）。随附研究材料，正文未声明交付票 |
 | [../skills/lazypack-setup/recipes/react-vite-app-shell.md](../skills/lazypack-setup/recipes/react-vite-app-shell.md) | setup 配方 | current | #72 首个可复现 UI 标准装配配方（v1.0.1）：App Shell 1 加 shadcn Base Nova。只在记录的环境与起始副本实测，不外推 |
 | [../skills/lazypack-setup/assets/react-vite-app-shell-1/](../skills/lazypack-setup/assets/react-vite-app-shell-1/) | 官方起始模板 | current | #72 起始副本（0.1.0）：任务目录页加 App Shell 1，`SHA256SUMS` 固定关键文件。按钮、路由、API 均未接线 |
+| [属性测试配方](../skills/lazypack-setup/recipes/property-testing.md) / [契约](../skills/lazypack-setup/recipes/property-testing.unit.json) / [种子](../skills/lazypack-setup/assets/property-testing/) | setup 按需配方 | current | #138 试点候选；显式接受后播种，不接入 Hook 或业务依赖 |
+| [属性测试运营手册](quality-gates/property-testing.md) / [夹具](../scripts/fixtures/sample-property/) / [回归](../scripts/test_property_testing.mjs) | 本仓运营与回归 | current | 工具选择、快慢层和反例固化；验证记录以单元矩阵为准 |
 | [形式化验证配方](../skills/lazypack-setup/recipes/formal-verification.md) / [契约](../skills/lazypack-setup/recipes/formal-verification.unit.json) / [资产](../skills/lazypack-setup/assets/formal-verification/) | setup 配方与工具 | current | #136 有限状态模型、可达性与规格变异；设定范围内的证据见单元矩阵 |
 | [运行手册](quality-gates/formal-verification.md) / [玩具夹具](../scripts/fixtures/sample-formal/) / [回归测试](../scripts/test_formal_verification.mjs) | 本仓运营与回归 | current | 打包前独立业务试点的脱敏出处、手动/夜跑边界、三平台静态检查与可选 TLC 实跑；不分发 JAR |
 | [../skills/lazypack-setup/recipes/execution-playbooks.md](../skills/lazypack-setup/recipes/execution-playbooks.md) | setup 配方 | current | #135 执行方法层按需配方（1.0.0）：10 份 Playbook、24 条原则叶、子代理契约与校验模板。常驻 +0 字节，真仓未验收 |
