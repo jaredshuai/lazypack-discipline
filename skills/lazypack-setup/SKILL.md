@@ -118,7 +118,7 @@ node <lazypack-setup目录>/scripts/setup_helper.mjs normalize-answers --cwd <�
 
 #### 3.E 有限协议模型（按需）
 
-若存在难测的并发交错、状态机或协议边界，询问是否按[形式化验证配方](recipes/formal-verification.md)播种；明确接受才记 `3.E.formal_verification: accepted` 并展示三项种子，未采纳零写入。不改常驻入口，不装 Java，不运行 TLC。
+若存在难测的并发交错、状态机或协议边界，询问是否按[形式化验证配方](recipes/formal-verification.md)播种；明确接受才记 `3.E.formal_verification: accepted` 并展示契约所列种子，未采纳零写入。不改常驻入口，不装 Java，不运行 TLC。
 
 ---
 

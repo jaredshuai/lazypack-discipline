@@ -375,7 +375,7 @@ test('setup_helper with execution-playbooks keeps resident AGENTS.md +0 bytes, p
 
   // 常驻 AGENTS.md 受管块及整文件字节数增量严格为 +0 字节
   const agentsWithout = fs.readFileSync(path.join(wsWithout.repo, 'AGENTS.md'));
-  await t.test('formal-verification opt-in seeds only three project-owned files and leaves resident bytes unchanged', t2 => {
+  await t.test('formal-verification opt-in seeds only four project-owned files and leaves resident bytes unchanged', t2 => {
     const ws = makePipelineWorkspace(t2, { withRecipe: false });
     const answers = JSON.parse(fs.readFileSync(ws.answersPath, 'utf8'));
     answers.answers.setup.recipes = ['formal-verification'];
@@ -396,7 +396,7 @@ test('setup_helper with execution-playbooks keeps resident AGENTS.md +0 bytes, p
     assert.equal(pass.verify.status, 0, pass.verify.out);
     assert.ok(fs.readFileSync(path.join(ws.repo, 'AGENTS.md')).equals(agentsWithout));
     assert.deepEqual(pass.plan.actions.filter(a => a.source?.startsWith('assets/formal-verification/')).map(a => a.path).sort(),
-      ['formal/README.md', 'scripts/formal/check-models.mjs', 'scripts/formal/run-model.mjs']);
+      ['formal/README.md', 'scripts/formal/baseline.mjs', 'scripts/formal/check-models.mjs', 'scripts/formal/run-model.mjs']);
     const check = pass.result.checks.find(c => c.id === 'formal-static');
     assert.match(check.detail, /UNMODELED/);
     const unitPath = path.join(ws.skill, 'recipes', 'formal-verification.unit.json');
@@ -416,7 +416,7 @@ test('setup_helper with execution-playbooks keeps resident AGENTS.md +0 bytes, p
     const swapped = runSetupPass(ws, 'formal-contract').result.checks.find(c => c.id === 'formal-static');
     assert.equal(swapped.contractCommand,check.contractCommand); assert.equal(swapped.expectExit,0);
     assert.notEqual(swapped.exit,0); assert.equal(swapped.status,'failed');
-    for (const verify of [[unit.verify[0]], [{...unit.verify[1],expect_exit:1}]]) {
+    for (const verify of [[unit.verify[0]], [{...unit.verify.find(v => v.command === check.contractCommand),expect_exit:1}]]) {
       fs.writeFileSync(unitPath,JSON.stringify({...unit,verify}));
       const invalid = run(process.execPath,[helper,'verify','--cwd',ws.repo,'--plan',pass.planPath,'--baseline',pass.execResult.baselinePath],{cwd:ws.repo});
       assert.notEqual(invalid.status,0); assert.match(invalid.out,/invalid bundled verify command/);
