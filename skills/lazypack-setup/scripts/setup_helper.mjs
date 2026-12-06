@@ -4035,6 +4035,9 @@ export function renderPlan(plan) {
       }
     } else if (action.action === 'seed-copy-if-absent') {
       lines.push(`- 缺省种子 ${action.path} <- ${action.source}（${action.effect === 'preserve' ? '已存在将保留' : '新建'}）`);
+      if (action.effect === 'preserve' && action.source === 'assets/formal-verification/scripts/formal/check-models.mjs') {
+        lines.push('  基线兼容性未核验：setup 不执行项目自有检查器；如为 1.0 版，须先人工审查并迁移，再使用 record / compare。');
+      }
     } else if (action.action === 'directory-create-if-absent') {
       lines.push(`- 缺省目录 ${action.path}（${action.effect === 'preserve' ? '已存在将保留' : '新建'}）`);
     } else if (action.action === 'changelog-init-if-absent') {

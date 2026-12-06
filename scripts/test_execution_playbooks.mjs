@@ -407,6 +407,20 @@ test('setup_helper with execution-playbooks keeps resident AGENTS.md +0 bytes, p
     const line = report.stdout.split('\n').find(v => v.startsWith('| `formal-static` |'));
     assert.ok(line.includes('(bundled) assets/formal-verification/scripts/formal/check-models.mjs'));
     assert.ok(line.includes('契约期望：'+check.contractCommand));
+    // A previous installation owns its checker. Warn before approval, even if the bundled static check passes.
+    const installedChecker = path.join(ws.repo, 'scripts/formal/check-models.mjs');
+    const installedBaseline = path.join(ws.repo, 'scripts/formal/baseline.mjs');
+    const legacy = 'export function loadSuite() {} export function modelRoot() {} export const reachWitness="FormalReachWitness";';
+    fs.writeFileSync(installedChecker, legacy); fs.unlinkSync(installedBaseline);
+    const upgrade = runSetupPass(ws, 'formal-upgrade');
+    assert.equal(upgrade.verify.status, 0, upgrade.verify.out);
+    assert.match(upgrade.render.stdout, /基线兼容性未核验.*1\.0.*迁移/);
+    assert.doesNotMatch(pass.render.stdout, /基线兼容性未核验/);
+    assert.equal(fs.readFileSync(installedChecker, 'utf8'), legacy);
+    for (const mode of ['record', 'compare']) {
+      const blocked = run(process.execPath, [installedBaseline, mode], {cwd:ws.repo, expect:[2]});
+      assert.match(blocked.out, /incompatible.*review and migrate/);
+    }
     fs.writeFileSync(path.join(ws.repo, 'formal', '.matrix'), 'broken');
     const bad = runSetupPass(ws, 'formal-invalid');
     assert.notEqual(bad.verify.status, 0);

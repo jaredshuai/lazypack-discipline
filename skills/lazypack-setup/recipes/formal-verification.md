@@ -14,7 +14,7 @@ config_owner: project
 
 ## 2. 装配与核验
 
-`3.E.formal_verification` 明确接受才把 `formal-verification` 写入 `answers.setup.recipes`。整体确认清单按[单元契约](formal-verification.unit.json)列出项目自有的 `seed-copy-if-absent`；重跑保留既有文件，拒绝或跳过不写此配方。常驻入口 +0 字节，不接 Hook、依赖安装或定时任务。setup 使用包内校验器检查目标 `formal/`，不执行目标仓脚本。
+`3.E.formal_verification` 明确接受才把 `formal-verification` 写入 `answers.setup.recipes`。整体确认清单按[单元契约](formal-verification.unit.json)列出项目自有的 `seed-copy-if-absent`；重跑保留既有文件，拒绝或跳过不写此配方。从 1.0 升级时，保留的旧 `check-models.mjs` 不具备新接口；基线工具会报 `ERROR`（2）。须先人工比对并迁移检查器，不能以 setup 静态通过代替兼容性证明。常驻入口 +0 字节，不接 Hook、依赖安装或定时任务。setup 使用包内校验器检查目标 `formal/`，不执行目标仓脚本。
 
 ## 3. 验证边界
 

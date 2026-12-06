@@ -250,3 +250,19 @@ test('one compare reports every changed dimension; a deliberate valid re-record 
   const before=fs.readFileSync(path.join(root,'.baseline.json'));
   record(root); assert.deepEqual(fs.readFileSync(path.join(root,'.baseline.json')),before);
 });
+
+test('a fairness premise cannot be neutralized while retaining its literal clause',t => {
+  const root=copy(t); record(root);
+  edit(root,'Reservation.tla','/\\ WF_used(Next)','/\\ (TRUE \\/ WF_used(Next))');
+  baseline(root,'compare',1,/fairness - Reservation.tla: Spec:/);
+});
+test('preserved 1.0 checker blocks baseline with migration guidance and never overwrites either file',t => {
+  const root=copy(t), checker=path.join(root,'check-models.mjs'), script=path.join(root,'baseline.mjs');
+  const legacy='export function loadSuite() {} export function modelRoot() {} export const reachWitness="FormalReachWitness";';
+  fs.writeFileSync(checker,legacy); fs.copyFileSync(fileURLToPath(new URL('baseline.mjs',tools)),script);
+  for (const mode of ['record','compare']) {
+    const r=spawnSync(process.execPath,[script,mode,'--root',root],{encoding:'utf8',windowsHide:true});
+    assert.equal(r.status,2,r.stderr); assert.match(r.stderr,/ERROR: incompatible.*review and migrate/);
+  }
+  assert.equal(fs.readFileSync(checker,'utf8'),legacy); assert.ok(!fs.existsSync(path.join(root,'.baseline.json')));
+});

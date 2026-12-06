@@ -1,11 +1,12 @@
 /**
- * @version 1.0.0
+ * @version 1.0.1
  * Freeze selected review surfaces of a small flat TLC suite, never execute it.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import {createHash, randomUUID} from 'node:crypto';
-import {maskComments, modelRoot, parseConfig, readInputs, validateInputs} from './check-models.mjs';
+import * as checker from './check-models.mjs';
+const {maskComments, modelRoot, parseConfig, readInputs, validateInputs} = checker;
 
 const schema = 'formal-baseline/1';
 const dimensions = ['matrix','config','definition','fairness','mutation'];
@@ -91,7 +92,13 @@ function snapshot(input, recording = false) {
   for (const [model,text] of input.models) {
     const found = new Set();
     for (const {name,parts,scope} of operators(text,model)) {
-      for (const clause of new Set(fairness(parts))) sets.fairness.push(`${model}: ${scope ? scope+'!' : ''}${name}: ${clause}`);
+      // A clause under a disjunction, negation or changed guard is not the same premise.
+      // Lock its enclosing body too; independent operators remain outside this hash.
+      const clauses = new Set(fairness(parts));
+      if (clauses.size) {
+        const owner = digest(parts);
+        for (const clause of clauses) sets.fairness.push(`${model}: ${scope ? scope+'!' : ''}${name}: ${clause} (context ${owner})`);
+      }
       if (scope || !checked.get(model)?.has(name)) continue;
       if (found.has(name)) throw Error(`${model}: ambiguous definition ${name}`);
       found.add(name);
@@ -125,6 +132,9 @@ function changes(before,after) {
 }
 function main([mode,...args]) {
   if (!['record','compare'].includes(mode)) throw Error('usage: baseline.mjs record|compare [--root MODEL_DIRECTORY]');
+  if (![maskComments, modelRoot, parseConfig, readInputs, validateInputs].every(fn => typeof fn === 'function')) {
+    throw Error('incompatible project-owned check-models.mjs; review and migrate the checker from recipe 1.1.0+ before using baseline');
+  }
   const root = modelRoot(args), file = path.join(root,'.baseline.json');
   const input = readInputs(root);
   if (mode === 'record') {
