@@ -375,7 +375,7 @@ test('setup_helper with execution-playbooks keeps resident AGENTS.md +0 bytes, p
 
   // 常驻 AGENTS.md 受管块及整文件字节数增量严格为 +0 字节
   const agentsWithout = fs.readFileSync(path.join(wsWithout.repo, 'AGENTS.md'));
-  await t.test('formal-verification opt-in seeds only three project-owned files and leaves resident bytes unchanged', t2 => {
+  await t.test('formal-verification opt-in seeds only four project-owned files and leaves resident bytes unchanged', t2 => {
     const ws = makePipelineWorkspace(t2, { withRecipe: false });
     const answers = JSON.parse(fs.readFileSync(ws.answersPath, 'utf8'));
     answers.answers.setup.recipes = ['formal-verification'];
@@ -396,7 +396,7 @@ test('setup_helper with execution-playbooks keeps resident AGENTS.md +0 bytes, p
     assert.equal(pass.verify.status, 0, pass.verify.out);
     assert.ok(fs.readFileSync(path.join(ws.repo, 'AGENTS.md')).equals(agentsWithout));
     assert.deepEqual(pass.plan.actions.filter(a => a.source?.startsWith('assets/formal-verification/')).map(a => a.path).sort(),
-      ['formal/README.md', 'scripts/formal/check-models.mjs', 'scripts/formal/run-model.mjs']);
+      ['formal/README.md', 'scripts/formal/baseline.mjs', 'scripts/formal/check-models.mjs', 'scripts/formal/run-model.mjs']);
     const check = pass.result.checks.find(c => c.id === 'formal-static');
     assert.match(check.detail, /UNMODELED/);
     const unitPath = path.join(ws.skill, 'recipes', 'formal-verification.unit.json');
@@ -407,6 +407,20 @@ test('setup_helper with execution-playbooks keeps resident AGENTS.md +0 bytes, p
     const line = report.stdout.split('\n').find(v => v.startsWith('| `formal-static` |'));
     assert.ok(line.includes('(bundled) assets/formal-verification/scripts/formal/check-models.mjs'));
     assert.ok(line.includes('契约期望：'+check.contractCommand));
+    // A previous installation owns its checker. Warn before approval, even if the bundled static check passes.
+    const installedChecker = path.join(ws.repo, 'scripts/formal/check-models.mjs');
+    const installedBaseline = path.join(ws.repo, 'scripts/formal/baseline.mjs');
+    const legacy = 'export function loadSuite() {} export function modelRoot() {} export const reachWitness="FormalReachWitness";';
+    fs.writeFileSync(installedChecker, legacy); fs.unlinkSync(installedBaseline);
+    const upgrade = runSetupPass(ws, 'formal-upgrade');
+    assert.equal(upgrade.verify.status, 0, upgrade.verify.out);
+    assert.match(upgrade.render.stdout, /基线兼容性未核验.*1\.0.*迁移/);
+    assert.doesNotMatch(pass.render.stdout, /基线兼容性未核验/);
+    assert.equal(fs.readFileSync(installedChecker, 'utf8'), legacy);
+    for (const mode of ['record', 'compare']) {
+      const blocked = run(process.execPath, [installedBaseline, mode], {cwd:ws.repo, expect:[2]});
+      assert.match(blocked.out, /incompatible.*review and migrate/);
+    }
     fs.writeFileSync(path.join(ws.repo, 'formal', '.matrix'), 'broken');
     const bad = runSetupPass(ws, 'formal-invalid');
     assert.notEqual(bad.verify.status, 0);
@@ -416,7 +430,7 @@ test('setup_helper with execution-playbooks keeps resident AGENTS.md +0 bytes, p
     const swapped = runSetupPass(ws, 'formal-contract').result.checks.find(c => c.id === 'formal-static');
     assert.equal(swapped.contractCommand,check.contractCommand); assert.equal(swapped.expectExit,0);
     assert.notEqual(swapped.exit,0); assert.equal(swapped.status,'failed');
-    for (const verify of [[unit.verify[0]], [{...unit.verify[1],expect_exit:1}]]) {
+    for (const verify of [[unit.verify[0]], [{...unit.verify.find(v => v.command === check.contractCommand),expect_exit:1}]]) {
       fs.writeFileSync(unitPath,JSON.stringify({...unit,verify}));
       const invalid = run(process.execPath,[helper,'verify','--cwd',ws.repo,'--plan',pass.planPath,'--baseline',pass.execResult.baselinePath],{cwd:ws.repo});
       assert.notEqual(invalid.status,0); assert.match(invalid.out,/invalid bundled verify command/);

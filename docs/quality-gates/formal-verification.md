@@ -26,3 +26,9 @@ node skills/lazypack-setup/assets/formal-verification/scripts/formal/run-model.m
 Windows 原生 Java 21 实跑时，TLC 的 `-tool` 消息行以 CRLF 结束（运行器按原始 stdout 报 `crlf=true`）；按 LF 直接匹配消息边界会漏判。静态输入归一化 CRLF，运行器在判读前显式移除 `\r`；呈现层也须走相同归一化。可复核范围见[验证矩阵](../../skills/lazypack-setup/references/unit-matrix.md)。
 
 若需面向操作者呈现最短反例路径，可单独评估 MIT `statechart` 的 TLA+ 呈现部分并生成 Mermaid；不随本配方分发，不替代 TLC 判定。引入前核实版本与许可、保留版权/NOTICE、裁剪无关测试语料并复验 Windows 正反例。运行器及模板原创，未复制或分发 GPL 工具实现。
+
+## 规格防削弱与代码同步
+
+目标项目首次评审后运行 `node scripts/formal/baseline.mjs record` 并提交基线；以后运行 `node scripts/formal/baseline.mjs compare`。`UNCHANGED` (0) 只说明冻结项一致；`CHANGED` (1) 按维度列差异；`ERROR` (2) 要先恢复可信输入。不要在 CI 中自动重录。机械检查防静默改动，无法判定有意变更合理；人工审查后显式重录，在独立提交说明理由。
+
+从代码更新模型，不从运行结果倒推。对照实现后记录 `in sync`（无需改）、`updated`（模型已校准）、`bug`（发现缺陷）或 `blocked`（写明缺的证据）；允许 `updated` + `bug`。不能为了转绿放宽不变量、公平性或缩减矩阵。验证件与产品修复分提交或分 PR；更新通过后，故意破坏对应实现或运行 `.mutations`，确认指定性质仍能抓红。操作者的步骤与冻结边界见[项目模板](../../skills/lazypack-setup/assets/formal-verification/formal/README.md)。

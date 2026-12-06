@@ -1,5 +1,5 @@
 /**
- * @version 1.0.0
+ * @version 1.1.0
  * Offline contract for small, self-contained TLC models. Never evaluates model code.
  */
 import fs from 'node:fs';
@@ -20,13 +20,13 @@ const configKeywords = new Set(('CONSTANT CONSTANTS CONSTRAINT CONSTRAINTS ACTIO
 export const reachWitness = 'FormalReachWitness';
 
 // Keep UTF-16 offsets and line breaks so inspection and insertion see the same tokens.
-function maskComments(text) {
+export function maskComments(text, keepStrings = false) {
   let depth = 0, quoted = false, code = '';
   for (let i = 0; i < text.length; i++) {
     const c = text[i], pair = text.slice(i, i + 2);
     if (quoted) {
-      code += c === '\n' ? c : ' ';
-      if (c === '\\' && i + 1 < text.length) { code += text[++i] === '\n' ? '\n' : ' '; }
+      code += keepStrings || c === '\n' ? c : ' ';
+      if (c === '\\' && i + 1 < text.length) { const next = text[++i]; code += keepStrings || next === '\n' ? next : ' '; }
       else if (c === '"') quoted = false;
     } else if (pair === '(*') { depth++; code += '  '; i++; }
     else if (depth && pair === '*)') { depth--; code += '  '; i++; }
@@ -34,12 +34,12 @@ function maskComments(text) {
     else if (pair === '\\*') {
       while (i < text.length && text[i] !== '\n') { code += ' '; i++; }
       i--;
-    } else { quoted = c === '"'; code += quoted ? ' ' : c; }
+    } else { quoted = c === '"'; code += quoted && !keepStrings ? ' ' : c; }
   }
   return code;
 }
 
-function moduleEnd(code, name) {
+export function moduleEnd(code, name) {
   let depth = 0;
   for (const m of code.matchAll(/-{4,}[ \t]+MODULE\b|(={4,})/g)) {
     if (!m[1]) depth++;
@@ -62,7 +62,7 @@ function header(name, text) {
 
 // Deliberately narrow grammar: isolating one property for a witness must not
 // accidentally retain another property (especially for unnamed liveness errors).
-function parseConfig(text, file) {
+export function parseConfig(text, file, checkCompleteness = true) {
   const properties = new Map(), setup = [];
   for (let line of lines(text)) {
     line = line.split('\\*')[0].trim();
@@ -80,6 +80,7 @@ function parseConfig(text, file) {
       setup.push(line);
     }
   }
+  if (!checkCompleteness) return {setup, properties};
   const count = key => setup.filter(line => line.startsWith(key + ' ')).length;
   requireThat((count('SPECIFICATION') === 1 && !count('INIT') && !count('NEXT')) ||
     (!count('SPECIFICATION') && count('INIT') === 1 && count('NEXT') === 1), `${file}: expected SPECIFICATION or INIT + NEXT`);
@@ -89,24 +90,47 @@ function parseConfig(text, file) {
 }
 
 // Read only direct, ordinary files. No subdirectories, redirects, or shell paths.
-export function loadSuite(root, allowEmpty = false) {
+export function readInputs(root, allowEmpty = false) {
   requireThat(fs.lstatSync(root).isDirectory(), 'model root must be an ordinary directory');
   const names = fs.readdirSync(root);
-  if (allowEmpty && names.every(n => placeholders.has(n) && fs.lstatSync(path.join(root,n)).isFile())) return {rows: [], mutations: []};
+  if (allowEmpty && names.every(n => placeholders.has(n) && fs.lstatSync(path.join(root,n)).isFile())) return null;
   const read = name => {
     const file = path.join(root, name);
     requireThat(fs.lstatSync(file).isFile(), `${name}: expected an ordinary file`);
     return lines(fs.readFileSync(file, 'utf8')).join('\n');
   };
-  const rows = [], cases = new Set(), models = new Set(), configs = new Set();
-  for (const line of records(read('.matrix'))) {
+  const matrix = records(read('.matrix')).map(line => {
     const match = /^(\w+) (\w+\.tla) (\w+\.cfg) reach (\w+)$/.exec(line);
     requireThat(match, `.matrix: expected CASE MODULE.tla INSTANCE.cfg reach OPERATOR: ${line}`);
     const [,id,model,config,reach] = match;
     requireThat([id,model.slice(0,-4),config.slice(0,-4),reach].every(v => identifier.test(v)), `.matrix: invalid identifier: ${line}`);
+    return {id,model,config,reach};
+  });
+  const mutations = records(read('.mutations')).map(line => {
+    let m; try { m = JSON.parse(line); } catch { throw new Error('.mutations: invalid JSON line'); }
+    requireThat(m && Object.keys(m).sort().join(',') === 'case,from,id,property,to' && Object.values(m).every(v => typeof v === 'string' && v.length), '.mutations: expected id,case,property,from,to strings');
+    return m;
+  });
+  const models = new Map(), configs = new Map();
+  for (const name of names) {
+    if (/\.tla$/i.test(name)) models.set(name,read(name));
+    if (/\.cfg$/i.test(name)) configs.set(name,read(name));
+  }
+  for (const {model,config} of matrix) requireThat(models.has(model) && configs.has(config), `.matrix: missing file ${model} or ${config}`);
+  return {matrix,models,configs,mutations};
+}
+
+export function loadSuite(root, allowEmpty = false) {
+  const input = readInputs(root, allowEmpty);
+  return input ? validateInputs(input) : {rows: [], mutations: []};
+}
+
+export function validateInputs(input) {
+  const rows = [], cases = new Set(), models = new Set(), configs = new Set();
+  for (const {id,model,config,reach} of input.matrix) {
     requireThat(!cases.has(id), `.matrix: duplicate case ${id}`); cases.add(id);
-    const text = read(model); header(model,text);
-    const cfg = parseConfig(read(config), config);
+    const text = input.models.get(model); header(model,text);
+    const cfg = parseConfig(input.configs.get(config), config);
     // Mask comments before checking declarations; TLC remains the syntax authority.
     const code = maskComments(text);
     const end = moduleEnd(code, model);
@@ -117,13 +141,11 @@ export function loadSuite(root, allowEmpty = false) {
     rows.push({id,model,reach,text,code,end,...cfg}); models.add(model); configs.add(config);
   }
   requireThat(rows.length, '.matrix: empty matrix');
-  for (const name of names) {
-    if (/\.(tla|cfg)$/i.test(name)) requireThat(models.has(name) || configs.has(name), `.matrix: unlisted file ${name}`);
+  for (const name of [...input.models.keys(), ...input.configs.keys()]) {
+    requireThat(models.has(name) || configs.has(name), `.matrix: unlisted file ${name}`);
   }
   const mutations = [], ids = new Set();
-  for (const line of records(read('.mutations'))) {
-    let m; try { m = JSON.parse(line); } catch { throw new Error('.mutations: invalid JSON line'); }
-    requireThat(m && Object.keys(m).sort().join(',') === 'case,from,id,property,to' && Object.values(m).every(v => typeof v === 'string' && v.length), '.mutations: expected id,case,property,from,to strings');
+  for (const m of input.mutations) {
     const row = rows.find(r => r.id === m.case);
     requireThat(identifier.test(m.id) && !ids.has(m.id), `.mutations: invalid or duplicate id ${m.id}`); ids.add(m.id);
     requireThat(row?.properties.has(m.property), `${m.id}: property not checked by case ${m.case}`);

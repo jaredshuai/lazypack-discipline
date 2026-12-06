@@ -188,3 +188,81 @@ test('real TLC safety PROPERTY, isolated state/action checks and early shutdown'
   const cutoff=cli('run-model.mjs',args); assert.equal(cutoff.status,1,cutoff.stdout+cutoff.stderr);
   assert.match(cutoff.stdout,/FAIL baseline\/single exit=0/); assert.match(cutoff.stdout,/[1-9]\d* states left on queue/);
 });
+
+// Exercise the distributed CLI, including its exit-code contract; no Java or network.
+function baseline(root,mode,status,pattern) {
+  const r=cli('baseline.mjs',[mode,'--root',root],{...process.env,PATH:''});
+  const out=r.stdout+r.stderr;
+  assert.equal(r.status,status,out); assert.match(out,pattern); return out;
+}
+const record = root => baseline(root,'record',0,/^RECORDED /);
+for (const [title,file,from,to,expected] of [
+  ['invariant body','Reservation.tla','used <= Limit','used <= Limit + 1',/definition - Reservation.tla: WithinLimit:/],
+  ['temporal property','Reservation.tla','<>Full','[]Full',/definition - Reservation.tla: EventuallyFull:/],
+  ['fairness','Reservation.tla','/\\ WF_used(Next)','/\\ SF_used(Next)',/fairness \+ Reservation.tla: Spec: SF_used/],
+  ['matrix row','.matrix','single Reservation.tla Limit1.cfg reach Full','',/matrix - single Reservation.tla Limit1.cfg reach Full/],
+  ['reach target','.matrix','reach Full','reach Init',/matrix \+ single Reservation.tla Limit1.cfg reach Init/],
+  ['configured invariant','Limit2.cfg','INVARIANT WithinLimit','',/config - Limit2.cfg: INVARIANT WithinLimit/],
+  ['configured constant','Limit1.cfg','Limit = 1','Limit = 3',/config \+ Limit1.cfg: CONSTANT Limit = 3/],
+  ['deadlock switch','Limit1.cfg','SPECIFICATION Spec','SPECIFICATION Spec\nCHECK_DEADLOCK FALSE',/config \+ Limit1.cfg: CHECK_DEADLOCK FALSE/],
+  ['mutation coverage','.mutations','{"id":"DoubleReserve","case":"single","property":"WithinLimit","from":"used + 1","to":"used + 2"}','',/mutation - DoubleReserve single WithinLimit/],
+]) test('baseline reports changed '+title,t => {
+  const root=copy(t); record(root); edit(root,file,from,to);
+  assert.match(baseline(root,'compare',1,/^CHANGED\n/),expected);
+});
+test('baseline ignores order, implementation steps, comments and formatting but preserves quoted payloads',t => {
+  const root=copy(t); decorate(root);
+  edit(root,'Reservation.tla','used <= Limit',String.raw`LET S == "a (* b"
+               IN used <= Limit`);
+  record(root); assert.equal(cli('check-models.mjs',['--root',root]).status,0);
+  baseline(root,'compare',0,/^UNCHANGED\s*$/);
+  edit(root,'Reservation.tla','ELSE UNCHANGED used','ELSE used\' = used');
+  edit(root,'Reservation.tla','used <= Limit','used (* fake SF_used(Init) (* nested *) *)\n                 <=    Limit');
+  edit(root,'Reservation.tla','WF_used(Next)\nWithinLimit','WF_used(\n Next )\nWithinLimit');
+  const mat=path.join(root,'.matrix'); fs.writeFileSync(mat,fs.readFileSync(mat,'utf8').trim().split(/\r?\n/).reverse().join('\r\n'));
+  baseline(root,'compare',0,/^UNCHANGED\s*$/);
+  edit(root,'Reservation.tla','"a (* b"','"a (*  b"'); baseline(root,'compare',1,/definition - Reservation.tla: WithinLimit:/);
+});
+test('invalid recording preserves the old baseline; missing, corrupt or redirected inputs fail closed',t => {
+  const root=copy(t),file=path.join(root,'.baseline.json');
+  baseline(root,'compare',2,/ERROR/); record(root); const old=fs.readFileSync(file);
+  edit(root,'.mutations','used + 1','absent'); baseline(root,'record',2,/ERROR.*exactly one/);
+  assert.deepEqual(fs.readFileSync(file),old);
+  for (const invalid of ['{','{}','null']) {fs.writeFileSync(file,invalid); baseline(root,'compare',2,/ERROR/);}
+  fs.writeFileSync(file,old); edit(root,'.matrix','Limit1.cfg','../Limit1.cfg');
+  baseline(root,'compare',2,/ERROR.*matrix/); baseline(root,'record',2,/ERROR.*matrix/);
+  edit(root,'.matrix','../Limit1.cfg','Limit1.cfg'); fs.unlinkSync(path.join(root,'Limit1.cfg'));
+  baseline(root,'compare',2,/ERROR.*missing file/);
+  const other=copy(t), outside=copy(t); fs.symlinkSync(outside,path.join(other,'.baseline.json'),'junction');
+  baseline(other,'record',2,/ERROR.*ordinary file/); baseline(other,'compare',2,/ERROR.*ordinary file/);
+});
+
+test('one compare reports every changed dimension; a deliberate valid re-record freezes the new suite',t => {
+  const root=copy(t); record(root);
+  edit(root,'Reservation.tla','/\\ WF_used(Next)','/\\ SF_<<used>>(\n  Next /\\ (used = used))');
+  edit(root,'Reservation.tla','used <= Limit','used < Limit + 1');
+  edit(root,'Limit1.cfg','SPECIFICATION Spec','INIT Init\nNEXT Next');
+  edit(root,'.matrix','reach Full','reach Init'); edit(root,'.mutations','DoubleReserve','DoubleReserveAgain');
+  const diff=baseline(root,'compare',1,/^CHANGED/);
+  for (const key of ['matrix','definition','fairness','config','mutation']) assert.match(diff,new RegExp('^'+key+' [-+]','m'));
+  assert.match(diff,/fairness \+ .*SF_ << used >> \( Next .* used = used \) \)/);
+  record(root); baseline(root,'compare',0,/^UNCHANGED\s*$/);
+  const before=fs.readFileSync(path.join(root,'.baseline.json'));
+  record(root); assert.deepEqual(fs.readFileSync(path.join(root,'.baseline.json')),before);
+});
+
+test('a fairness premise cannot be neutralized while retaining its literal clause',t => {
+  const root=copy(t); record(root);
+  edit(root,'Reservation.tla','/\\ WF_used(Next)','/\\ (TRUE \\/ WF_used(Next))');
+  baseline(root,'compare',1,/fairness - Reservation.tla: Spec:/);
+});
+test('preserved 1.0 checker blocks baseline with migration guidance and never overwrites either file',t => {
+  const root=copy(t), checker=path.join(root,'check-models.mjs'), script=path.join(root,'baseline.mjs');
+  const legacy='export function loadSuite() {} export function modelRoot() {} export const reachWitness="FormalReachWitness";';
+  fs.writeFileSync(checker,legacy); fs.copyFileSync(fileURLToPath(new URL('baseline.mjs',tools)),script);
+  for (const mode of ['record','compare']) {
+    const r=spawnSync(process.execPath,[script,mode,'--root',root],{encoding:'utf8',windowsHide:true});
+    assert.equal(r.status,2,r.stderr); assert.match(r.stderr,/ERROR: incompatible.*review and migrate/);
+  }
+  assert.equal(fs.readFileSync(checker,'utf8'),legacy); assert.ok(!fs.existsSync(path.join(root,'.baseline.json')));
+});
