@@ -31,7 +31,7 @@ MUTATION_TYPE_ENUM = frozenset([
     'NumberLiteral', 'ObjectLiteral', 'OptionalChaining', 'Regex',
     'StringLiteral', 'SwitchStatement', 'UnaryOperator', 'UpdateOperator',
     'BreakContinue', 'ComparisonOperator', 'DecoratorRemoval',
-    'KeywordArgument', 'KeywordLiteral', 'Unknown'
+    'KeywordArgument', 'KeywordLiteral', 'StatementDeletion', 'Unknown'
 ])
 
 TIMESTAMP_RE = re.compile(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$')
@@ -1130,6 +1130,200 @@ def case_old_native_id_consumer_rejected(base):
                 '错误应要求协同升级消费者：%s' % cli['stderr'])
 
 
+def case_pure_deletion_hunks_and_pure_insertion_rejected(base):
+    """Issue #148 #2: 兼容纯删除 unified diff（装饰器/语句），同时仍拒绝纯插入。"""
+    dir_path = make_case_dir(base, 'pure-deletion')
+    show_text = '\n'.join([
+        '# mutant 201',
+        '--- src/app/cache.py',
+        '+++ src/app/cache.py',
+        '@@ -10,4 +10,3 @@',
+        ' ',
+        '-@lru_cache(maxsize=64)',
+        ' def compute(x):',
+        '     return x * 2',
+        '',
+        '# mutant 202',
+        '--- src/app/retry.py',
+        '+++ src/app/retry.py',
+        '@@ -5,5 +5,2 @@',
+        '-@retry(',
+        '-    max_attempts=3,',
+        '-)',
+        ' def fetch():',
+        '     return True',
+        '',
+        '# mutant 203',
+        '--- src/app/worker.py',
+        '+++ src/app/worker.py',
+        '@@ -18,3 +18,2 @@',
+        '-    audit_log("done")',
+        '     return result',
+        '',
+        '# mutant 204',
+        '--- src/app/assign.py',
+        '+++ src/app/assign.py',
+        '@@ -7,3 +7,2 @@',
+        '-    flag = True',
+        '     return flag',
+        ''
+    ]) + '\n'
+    show_path = write_text(dir_path, 'show.txt', show_text)
+    cli = run_cli(['--input', show_path])
+    report = parse_stdout_json(cli, '纯删除 show diff')
+    assert_case(cli['stderr'] == '', '纯删除 hunk 不应产生 Unknown 警告，实际：%r' % cli['stderr'])
+    by_file = {m['file']: m for m in report['mutants']}
+    assert_case(len(by_file) == 4, '应保留全部 4 条纯删除变异体，实际 %d' % len(by_file))
+
+    dec1 = by_file['src/app/cache.py']
+    assert_case(dec1['mutationType'] == 'DecoratorRemoval' and dec1['mutated'] == ''
+                and dec1['original'] == '@lru_cache(maxsize=64)' and dec1['column'] == 1
+                and dec1['line'] == 11 and dec1.get('nativeId') == '201',
+                '单行装饰器纯删除解析不符：%r' % dec1)
+
+    dec2 = by_file['src/app/retry.py']
+    assert_case(dec2['mutationType'] == 'DecoratorRemoval' and dec2['mutated'] == ''
+                and dec2['original'] == '@retry(\n    max_attempts=3,\n)' and dec2['column'] == 1,
+                '多行装饰器纯删除解析不符：%r' % dec2)
+
+    stmt1 = by_file['src/app/worker.py']
+    assert_case(stmt1['mutationType'] == 'StatementDeletion' and stmt1['mutated'] == ''
+                and stmt1['original'] == '    audit_log("done")' and stmt1['column'] == 1,
+                '语句纯删除应归类 StatementDeletion：%r' % stmt1)
+
+    stmt2 = by_file['src/app/assign.py']
+    assert_case(stmt2['mutationType'] == 'StatementDeletion' and stmt2['mutated'] == '',
+                '赋值语句纯删除应归类 StatementDeletion 而非 KeywordArgument：%r' % stmt2)
+
+    # 缓存 + --show 混合纯删除与常规替换：整条流水线必须正常退出 0
+    cache_files = [('src/app/cache.py', 'h1'), ('src/domain/pricing.py', 'h2')]
+    cache_lines = [('src/app/cache.py', 10, '@lru_cache(maxsize=64)'), ('src/domain/pricing.py', 3, '    if total <= 0:')]
+    cache_mutants = [('src/app/cache.py', 10, 0, 'bad_survived'), ('src/domain/pricing.py', 3, 0, 'bad_survived')]
+    cache_path = write_cache(dir_path, '.mutmut-cache', cache_files, cache_lines, cache_mutants)
+    mixed_show = write_text(dir_path, 'mixed-show.txt', '\n'.join([
+        '# mutant 1',
+        '--- src/app/cache.py',
+        '+++ src/app/cache.py',
+        '@@ -10,3 +10,2 @@',
+        ' ',
+        '-@lru_cache(maxsize=64)',
+        ' def compute(x):',
+        '',
+        '# mutant 2',
+        '--- src/domain/pricing.py',
+        '+++ src/domain/pricing.py',
+        '@@ -4 +4 @@',
+        '-    if total <= 0:',
+        '+    if total < 0:',
+        ''
+    ]) + '\n')
+    mixed_cli = run_cli(['--input', cache_path, '--show', mixed_show])
+    mixed_report = parse_stdout_json(mixed_cli, '缓存混合纯删除')
+    assert_case(len(mixed_report['mutants']) == 2, '混合纯删除与常规变异应产出 2 条')
+
+    # 负例：纯插入（只有 + 行，没有 - 行）仍必须退出码 1
+    pure_insert = write_text(dir_path, 'pure-insert.txt', '\n'.join([
+        '# mutant 301',
+        '--- src/app/cache.py',
+        '+++ src/app/cache.py',
+        '@@ -10,2 +10,3 @@',
+        ' def compute(x):',
+        '+    x += 1',
+        '     return x',
+        ''
+    ]) + '\n')
+    insert_cli = run_cli(['--input', pure_insert])
+    assert_case(insert_cli['status'] == 1, '纯插入 diff 必须拒绝（退出码 1），实际 %s' % insert_cli['status'])
+    assert_case('pure insertion' in insert_cli['stderr'],
+                '纯插入报错应说明 pure insertion，实际：%s' % insert_cli['stderr'])
+
+
+def case_not_removal_classification_and_negatives(base):
+    """Issue #148 #3: 补齐删除 not 的两类真实样本归类，并验证负例不误判。"""
+    dir_path = make_case_dir(base, 'not-removal')
+    positive_samples = [
+        ('src/n01.py', '    if x is not None:', '    if x is  None:'),
+        ('src/n02.py', '    if not cond:', '    if  cond:'),
+        ('src/n03.py', '    if a and not b:', '    if a and  b:'),
+        ('src/n04.py', '    if any(not is_ready(item) for item in items):', '    if any( is_ready(item) for item in items):'),
+        ('src/n05.py', '    ok = all(not check(v) for v in values)', '    ok = all( check(v) for v in values)'),
+        ('src/n06.py', '    if not a and not b:', '    if not a and  b:'),
+        ('src/n07.py', '    return (not flag)', '    return ( flag)')
+    ]
+    diff_lines = []
+    for idx, (fpath, old_line, new_line) in enumerate(positive_samples, 1):
+        diff_lines.extend([
+            '# mutant %d' % idx,
+            '--- %s' % fpath,
+            '+++ %s' % fpath,
+            '@@ -1 +1 @@',
+            '-' + old_line,
+            '+' + new_line,
+            ''
+        ])
+    pos_path = write_text(dir_path, 'pos.txt', '\n'.join(diff_lines) + '\n')
+    pos_cli = run_cli(['--input', pos_path])
+    pos_report = parse_stdout_json(pos_cli, '删除 not 正例')
+    assert_case(pos_cli['stderr'] == '', '删除 not 正例不应产生 Unknown 警告，实际：%r' % pos_cli['stderr'])
+    by_file = {m['file']: m for m in pos_report['mutants']}
+    for fpath, old_line, new_line in positive_samples:
+        mutant = by_file[fpath]
+        assert_case(mutant['mutationType'] == 'NegateCondition',
+                    '%s (%r -> %r) 应归类 NegateCondition，实际 %s' % (fpath, old_line, new_line, mutant['mutationType']))
+
+    # 负例：含 not 子串的标识符不得误判为 NegateCondition；字符串仍为 StringLiteral；is/is not 仍为 EqualityOperator
+    neg_export = {
+        'survived': [
+            {'file': 'src/neg1.py', 'line': 1, 'original': 'nothing', 'mutated': 'hing'},
+            {'file': 'src/neg2.py', 'line': 2, 'original': 'not_ready', 'mutated': '_ready'},
+            {'file': 'src/neg3.py', 'line': 3, 'original': 'cannot', 'mutated': 'can'},
+            {'file': 'src/neg4.py', 'line': 4, 'original': '"not found"', 'mutated': '" found"'},
+            {'file': 'src/neg5.py', 'line': 5, 'original': 'is', 'mutated': 'is not'},
+            {'file': 'src/neg6.py', 'line': 6, 'original': 'in', 'mutated': 'not in'}
+        ]
+    }
+    neg_path = write_json(dir_path, 'neg.json', neg_export)
+    neg_cli = run_cli(['--input', neg_path])
+    neg_report = parse_stdout_json(neg_cli, '删除 not 负例')
+    neg_by_file = {m['file']: m['mutationType'] for m in neg_report['mutants']}
+    for fpath, expected in [
+        ('src/neg1.py', 'Unknown'),
+        ('src/neg2.py', 'Unknown'),
+        ('src/neg3.py', 'Unknown'),
+        ('src/neg4.py', 'StringLiteral'),
+        ('src/neg5.py', 'EqualityOperator'),
+        ('src/neg6.py', 'EqualityOperator')
+    ]:
+        assert_case(neg_by_file[fpath] == expected,
+                    '%s 应归类为 %s，实际 %s' % (fpath, expected, neg_by_file[fpath]))
+
+
+def case_pure_deletion_consumer_version_guard(base):
+    """纯删除 / StatementDeletion 报告要求同目录 create-mutation-issues.mjs >=1.2.0。"""
+    dir_path = make_case_dir(base, 'pure-deletion-consumer')
+    scripts_dir = make_case_dir(dir_path, 'scripts')
+    parser_copy = os.path.join(scripts_dir, 'parse_mutmut_report.py')
+    shutil.copyfile(CLI, parser_copy)
+    write_text(scripts_dir, 'create-mutation-issues.mjs', '/**\n * @version 1.1.0\n */\n')
+    input_path = write_text(dir_path, 'del.txt', '\n'.join([
+        '# mutant 1',
+        '--- src/app/cache.py',
+        '+++ src/app/cache.py',
+        '@@ -4,2 +4,1 @@',
+        '-@cached',
+        ' def f(): pass',
+        ''
+    ]) + '\n')
+    cli = run_cli(['--input', input_path], cli_path=parser_copy)
+    assert_case(cli['status'] == 1, '1.1.0 消费者必须拒绝纯删除报告，实际 %s' % cli['status'])
+    assert_case('>=1.2.0' in cli['stderr'] and 'Upgrade' in cli['stderr'],
+                '错误应要求升级消费者至 >=1.2.0：%s' % cli['stderr'])
+
+    write_text(scripts_dir, 'create-mutation-issues.mjs', '/**\n * @version 1.2.0\n */\n')
+    ok_cli = run_cli(['--input', input_path], cli_path=parser_copy)
+    assert_case(ok_cli['status'] == 0, '1.2.0 消费者应放行纯删除报告，实际 %s: %s' % (ok_cli['status'], ok_cli['stderr']))
+
+
 def case_syntax_compat(base):
     """VAL-MUTMUT-012：源码可编译，无高版本语法。"""
     py_compile.compile(CLI, cfile=os.path.join(base, 'parse_mutmut_report.pyc'), doraise=True)
@@ -1183,6 +1377,9 @@ def main():
         case_same_line_native_pairing,
         case_unicode_keyword_identifier,
         case_old_native_id_consumer_rejected,
+        case_pure_deletion_hunks_and_pure_insertion_rejected,
+        case_not_removal_classification_and_negatives,
+        case_pure_deletion_consumer_version_guard,
         case_syntax_compat
     ]
     try:

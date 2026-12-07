@@ -107,15 +107,15 @@
     },
     {
       "path": "assets/mutation/scripts/create-mutation-issues.mjs",
-      "sha256": "ddb0460467bc75ce6f687c8fcc40ef558abc46c13e6e183118d9118cf6f12d48"
+      "sha256": "42c84a64451f9885a47cb6c161ff5287139af8aa2404cead221ba8885a24ac14"
     },
     {
       "path": "assets/mutation/scripts/mutation-baseline.mjs",
-      "sha256": "b3e617c0b950f0057dd5ba6d67bff616b803222fdb917ba783d2c1811326f13d"
+      "sha256": "2732b23ab0a41abc9b7ce4c81d229f217e3040fe640143caaaafae03826d32de"
     },
     {
       "path": "assets/mutation/scripts/mutmut_nightly.py",
-      "sha256": "3fd670c4d6858ba3e1d4f450613a6dd9cc03e863b03a29894b4e7c0a4f7a1d4e"
+      "sha256": "57c5e0eb84ac285d25dbbd0c504f4ef0ff6fe0715765c89b3dd8829ddf105507"
     },
     {
       "path": "assets/mutation/scripts/nightly-mutation-runner.sh",
@@ -123,15 +123,15 @@
     },
     {
       "path": "assets/mutation/scripts/parse-stryker-report.mjs",
-      "sha256": "8379db35ac330266a4ec400d9676ab43ee3af4ba5b55909704ec7924c9f810b7"
+      "sha256": "d77ead5c345f50ba74960abd0d4469fc75ed38ba29221d4d786b87f96d3d1ba2"
     },
     {
       "path": "assets/mutation/scripts/parse_mutmut_report.py",
-      "sha256": "ea65b54222462af5fcd37186dc36490d5d27dc0f2f9f550952b7c4fbca8b7c9e"
+      "sha256": "2b5a802d2af93f1e084f81c10c079f454d40aac670d1cc8272218170f910ff3c"
     },
     {
       "path": "assets/mutation/workflows/nightly-mutation-py.yml",
-      "sha256": "1c5a2686ae8ab87aa9218323f91e775ea71008732f14e77ea88ed843484c5109"
+      "sha256": "11a30f1aeba73a010d03869cc80157b14467af0223e359f2fd5a1f7d7fb0b1fc"
     },
     {
       "path": "assets/mutation/workflows/nightly-mutation-ts.yml",
@@ -343,11 +343,11 @@
     },
     {
       "path": "recipes/mutation-testing.md",
-      "sha256": "b7757601180beec1f1ef20828e0be9ec8617d121957203434d8b24e9b3b21a6f"
+      "sha256": "5eada465b02a4e1e8a0c060ed824d24ddfcdf69cd89dd7668747c10bb3f4427c"
     },
     {
       "path": "recipes/mutation-testing.unit.json",
-      "sha256": "1cb965e5b8c60f9a41925796d8f7cdc489828a34c50bc5267386a001adf93d78"
+      "sha256": "b79030cf4bf703beeef9e845fa4011f18b1317c605a175137776af4d3a7f90f6"
     },
     {
       "path": "recipes/property-testing.md",
@@ -391,7 +391,7 @@
     },
     {
       "path": "references/unit-matrix.md",
-      "sha256": "7442d13f94e13c65cc62d08eaab146394f59644b988a88311ed94dcfaa63413f"
+      "sha256": "008901d57e6baf9e30bda734b08afd70da422fcc94de761cef146acddcf348f1"
     },
     {
       "path": "references/verification.md",
@@ -509,23 +509,23 @@
     },
     {
       "path": "assets/mutation/scripts/create-mutation-issues.mjs",
-      "version": "1.1.0"
+      "version": "1.2.0"
     },
     {
       "path": "assets/mutation/scripts/mutation-baseline.mjs",
-      "version": "1.1.0"
+      "version": "1.2.0"
     },
     {
       "path": "assets/mutation/scripts/mutmut_nightly.py",
-      "version": "1.1.0"
+      "version": "1.2.0"
     },
     {
       "path": "assets/mutation/scripts/parse-stryker-report.mjs",
-      "version": "1.1.0"
+      "version": "1.2.0"
     },
     {
       "path": "assets/mutation/scripts/parse_mutmut_report.py",
-      "version": "1.1.0"
+      "version": "1.2.0"
     }
   ]
 }

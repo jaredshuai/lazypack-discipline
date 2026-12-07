@@ -1,7 +1,7 @@
 {
   "schema": "lazypack-unit/1",
   "id": "mutation-testing",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "kind": "recipe",
   "card": "mutation-testing.md",
   "applies_when": [],

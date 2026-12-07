@@ -500,10 +500,14 @@ function assertUnifiedReport(data, expectedTool, filePath) {
   for (const mutant of data.mutants) {
     for (const field of ['id', 'file', 'line', 'column', 'mutationType', 'original', 'mutated', 'status']) {
       assertCase(
-        mutant[field] !== undefined && mutant[field] !== null && mutant[field] !== '',
+        mutant[field] !== undefined && mutant[field] !== null && (field === 'mutated' || mutant[field] !== ''),
         `${filePath}: mutant 缺字段 ${field}`
       );
     }
+    assertCase(
+      typeof mutant.mutated === 'string' && mutant.mutated !== mutant.original,
+      `${filePath}: mutant.mutated 应为字符串且不同于 original`
+    );
     assertCase(mutant.status === 'Survived', `${filePath}: 统一报告只应含存活变异体`);
   }
   return { score: data.score, mutants: data.mutants };

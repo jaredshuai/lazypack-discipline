@@ -1,6 +1,6 @@
 ---
 id: mutation-testing
-version: 1.1.0
+version: 1.2.0
 name: "Mutation Testing (Stryker / mutmut)"
 description: "Supplementary mutation testing quality gate for TypeScript and Python projects, integrating with existing test frameworks."
 config_owner: tool-or-user
@@ -12,7 +12,7 @@ multi_language_priority: 0
 本文件是 `/lazypack-setup` 消费的变异测试配方数据卡（只读源）。声明 Stryker（TypeScript）与 mutmut（Python）的探测、安装、工具脚本分发与触发面接线策略。
 
 - **ID**: `mutation-testing`
-- **Version**: `1.1.0`
+- **Version**: `1.2.0`
 - **Platform**: `generic`
 - **Multi-language Priority**: `0`（可与 TypeScript / Python 基线配方并存的补充质检层）
 - **适用场景**: 为已有测试套件的 TypeScript 或 Python 项目添加变异测试能力，支持夜跑闭环与 Agent 集成。
@@ -22,7 +22,7 @@ multi_language_priority: 0
 ## 1. 元数据与配置所有权 (Metadata & Ownership)
 
 - **配方标识 (`id`)**：`mutation-testing`
-- **配方版本 (`version`)**：`1.1.0`
+- **配方版本 (`version`)**：`1.2.0`
 - **多语言优先级 (`multi_language_priority`)**：`0`（最高优先级，可与任何语言配方共存）
 - **配置所有权 (`config_owner`)**：`tool-or-user`
 - **零配置写入原则**：
@@ -118,8 +118,9 @@ multi_language_priority: 0
 
 由于 setup 坚持零外部配置写入原则（由项目在 `setup.cfg` `[mutmut]` 或 `pyproject.toml` `[tool.mutmut]` 中管理），配置与运营 mutmut 2.x 时务必遵守以下已实证约束：
 
-1. **pytest `runner` 必加 `--continue-on-collection-errors`**：mutmut 2.x 的 `tests_pass` 仅将退出码 `1` 视为测试失败；import 期崩溃会引发 pytest 收集错误（退出码 `2`），被 mutmut 2.x 误记为 `Survived`。推荐：
-   `runner = python -m pytest -x --assert=plain --continue-on-collection-errors`
+1. **pytest `runner` 退出码归一（防止退出码 `4` 误判假存活）**：mutmut 2.x 的 `tests_pass` 仅将退出码 `1` 视为测试失败；测试收集期崩溃会返回退出码 `2`（可用 `--continue-on-collection-errors` 转为 `1`），但当变异破坏模块顶层导入或装饰器导致 `conftest.py` 导入期崩溃时，pytest 在收集之前即返回退出码 `4`，单靠 `--continue-on-collection-errors` 无法兜住，会被 mutmut 2.x 误记为 `Survived`（假存活）。推荐用随包分发的 `mutmut_nightly.py run-tests` 将所有非零退出码统一归一为 `1`（零 Docker，Python 项目遵循 `uv run` 约定）：
+   - `uv` 项目：`runner = uv run python scripts/mutmut_nightly.py run-tests -- -x --assert=plain --continue-on-collection-errors`
+   - 普通 venv / CI：`runner = python scripts/mutmut_nightly.py run-tests -- -x --assert=plain --continue-on-collection-errors`
 2. **`test_time_multiplier` 与 `test_time_base` 陷阱**：mutmut 2.x 仅在 CLI 参数取假值时才回退读配置文件，而 CLI 默认 `--test-time-multiplier=2.0` 恒真，导致写在配置里的 `test_time_multiplier` 被静默忽略；`setup.cfg` 中写 `test_time_base` 还会被 `ConfigParser` 读成字符串触发 `TypeError`。必须改用 CLI 参数或通过 `MUTMUT_TEST_TIME_MULTIPLIER` / `MUTMUT_TEST_TIME_BASE` 环境变量经 `nightly-mutation-runner.sh` / workflow 传参。
 3. **`paths_to_mutate` 与 `runner` 必须单行**：`ConfigParser` 会保留多行续行值中的 `\n`，导致路径拆分异常或命令失效；多路径请写在同一行并用逗号分隔（如 `paths_to_mutate = src/domain/,src/services/`）。
 4. **不存在的路径会被静默丢弃**：mutmut 2.x 按路径存在性过滤 `paths_to_mutate`，写错目录名不会报错而是静默跳过。首次配置后须核对 `mutmut results` 或 `.mutmut-cache` 实际纳入的文件列表。
@@ -136,13 +137,13 @@ multi_language_priority: 0
 
 | 脚本文件 | 语言 | 用途 | 版本标记位置 |
 |---|---|---|---|
-| `mutation-baseline.mjs` | JavaScript | 基线管理（init / check / update），支持 TS + Python | 文件头部 `@version 1.1.0` |
-| `parse-stryker-report.mjs` | JavaScript | Stryker JSON 报告解析器，输出统一报告格式 | 文件头部 `@version 1.1.0` |
-| `parse_mutmut_report.py` | Python | mutmut 缓存解析器，输出统一报告格式（含可选 `nativeId`） | docstring `@version 1.1.0` |
-| `mutmut_nightly.py` | Python | runner/workflow 共享的 mutmut 版本、参数、缓存范围/完成校验与结果导出 | docstring `@version 1.1.0` |
-| `create-mutation-issues.mjs` | JavaScript | GitHub issue 创建工具（按文件分组、行区间聚类、自定义标签、自动豁免与阈值） | 文件头部 `@version 1.1.0` |
+| `mutation-baseline.mjs` | JavaScript | 基线管理（init / check / update），支持 TS + Python | 文件头部 `@version 1.2.0` |
+| `parse-stryker-report.mjs` | JavaScript | Stryker JSON 报告解析器，输出统一报告格式 | 文件头部 `@version 1.2.0` |
+| `parse_mutmut_report.py` | Python | mutmut 缓存解析器，输出统一报告格式 v1.3（含可选 `nativeId`、纯删除 `DecoratorRemoval`/`StatementDeletion` 与 `not` 取反归类） | docstring `@version 1.2.0` |
+| `mutmut_nightly.py` | Python | runner/workflow 共享的 mutmut 版本、参数、缓存范围/完成校验、结果导出与 `run-tests` 退出码归一 | docstring `@version 1.2.0` |
+| `create-mutation-issues.mjs` | JavaScript | GitHub issue 创建工具（按文件分组、行区间聚类、自定义标签、自动豁免、阈值与纯删除变异体兼容） | 文件头部 `@version 1.2.0` |
 
-**版本策略**：5 个脚本共享统一版本号（`1.1.0`），避免组合兼容性问题。
+**版本策略**：5 个脚本共享统一版本号（`1.2.0`），避免组合兼容性问题。
 
 ### 4.2 分发触发时机与机制
 
@@ -154,7 +155,7 @@ multi_language_priority: 0
 - 直接文件复制，保留原始内容和注释
 - **不添加 lazypack 托管标记**（这些是独立工具，不是托管配置）
 - 已有脚本处理：跳过复制，保留现有文件（遵循 V08=FINGERPRINT 保护原则）
-- **消费者协同升级**：1.0 版 `create-mutation-issues.mjs` 不允许可选 `nativeId`；带该字段的 v1.2 报告必须配 >=1.1.0 消费者。解析器发现同目录旧消费者时会拒绝输出，setup 不得把“保留旧文件”解释成允许新旧混跑
+- **消费者协同升级**：1.0 版 `create-mutation-issues.mjs` 不允许可选 `nativeId`（须 >=1.1.0）；1.1 版不允许纯删除空串 `mutated: ""` 或 `StatementDeletion`（须 >=1.2.0）。解析器发现同目录旧消费者时会拒绝输出，setup 不得把“保留旧文件”解释成允许新旧混跑
 
 ### 4.3 版本检测与提取
 
@@ -177,7 +178,7 @@ multi_language_priority: 0
 用户选择"启用变异测试" 
 → 探测 scripts/ 目录
 → 不存在 5 个脚本：从 lazypack-discipline 复制全部 5 个脚本到目标项目 scripts/
-→ 提示：✓ 已安装变异测试工具脚本 (v1.1.0)
+→ 提示：✓ 已安装变异测试工具脚本 (v1.2.0)
 → 继续其他 setup 流程（触发面接线等）
 ```
 
@@ -185,20 +186,20 @@ multi_language_priority: 0
 ```
 用户选择"启用变异测试"
 → 探测到 scripts/ 下已有 5 个脚本
-→ 提取版本号：全部为 1.1.0
-→ 源仓库版本：1.1.0
+→ 提取版本号：全部为 1.2.0
+→ 源仓库版本：1.2.0
 → 版本一致，无提示
 → 继续其他 setup 流程
 ```
 
-**重跑（历史存量示例：已有脚本 1.0.0，低于当前源 1.1.0）**：
+**重跑（历史存量示例：已有脚本 1.1.0，低于当前源 1.2.0）**：
 ```
 用户选择"启用变异测试"
 → 探测到 scripts/ 下已有 5 个脚本
-→ 提取版本号：全部为 1.0.0
-→ 源仓库版本：1.1.0
+→ 提取版本号：全部为 1.1.0
+→ 源仓库版本：1.2.0
 → 提示：
-  ℹ️ 变异测试工具有新版本可用：1.0.0 → 1.1.0
+  ℹ️ 变异测试工具有新版本可用：1.1.0 → 1.2.0
      要升级：删除 scripts/ 下的这 5 个脚本后重跑 setup
 → 继续其他 setup 流程
 ```
@@ -209,11 +210,11 @@ multi_language_priority: 0
 → 探测到 scripts/ 下已有 5 个脚本
 → 提取版本号并发现不一致：
   ⚠️ 变异测试工具脚本版本不一致：
-     scripts/mutation-baseline.mjs: 1.0.0
-     scripts/parse-stryker-report.mjs: 1.0.0
-     scripts/parse_mutmut_report.py: 1.1.0  ← 版本不匹配
-     scripts/mutmut_nightly.py: 1.1.0  ← 版本不匹配
-     scripts/create-mutation-issues.mjs: 1.0.0
+     scripts/mutation-baseline.mjs: 1.1.0
+     scripts/parse-stryker-report.mjs: 1.1.0
+     scripts/parse_mutmut_report.py: 1.2.0  ← 版本不匹配
+     scripts/mutmut_nightly.py: 1.2.0  ← 版本不匹配
+     scripts/create-mutation-issues.mjs: 1.1.0
   
   建议：删除 scripts/ 下的这 5 个脚本后重跑 setup，或手动统一版本。
 → 继续其他 setup 流程
@@ -656,6 +657,6 @@ mutmut version
 
 ---
 
-**配方版本**：1.1.0
-**最后更新**：2026-12-02
+**配方版本**：1.2.0
+**最后更新**：2026-12-07
 **维护者**：lazypack-discipline 团队

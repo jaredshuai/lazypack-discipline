@@ -42,7 +42,7 @@ mutmut version   # 核验可用性；注意 2.x 中 mutmut --version 会退出�
 
 > 说明：本仓工具链、解析器与夜跑模板按 mutmut 2.x（`.mutmut-cache`）设计；mutmut 3.x 改用 `mutants/` 目录并弃用了 `setup.cfg [mutmut]` 旧键，与本仓夜跑链路不兼容。
 
-2. 最小运行（自动探测 `tests/` 或 `test/` 与 `src/`，或在 `setup.cfg [mutmut]` 显式配置；注意 `runner` 必加 `--continue-on-collection-errors`，见 §3.6）：
+2. 最小运行（自动探测 `tests/` 或 `test/` 与 `src/`，或在 `setup.cfg [mutmut]` 显式配置；注意 `runner` 须经 `mutmut_nightly.py run-tests` 归一退出码并保留 `--continue-on-collection-errors`，见 §3.6）：
 
 ```bash
 mutmut run
@@ -377,11 +377,13 @@ def main(argv: list[str]) -> int:
 paths_to_mutate = src/domain/,src/services/
 tests_dir = tests/
 paths_to_exclude = *__init__.py,adapters
-runner = python -m pytest -x --assert=plain --continue-on-collection-errors
+runner = uv run python scripts/mutmut_nightly.py run-tests -- -x --assert=plain --continue-on-collection-errors
 ```
 
+（若项目使用普通 virtualenv 或 CI 默认 Python，可将 `uv run python` 替换为 `python`。）
+
 - `paths_to_mutate`：只列逻辑层目录，适配层不列入即为结构性豁免；**必须单行逗号/冒号分隔**（`ConfigParser` 会保留续行里的 `\n`，导致路径拆分失败）。
-- `runner`：**必加 `--continue-on-collection-errors`**（同时须单行）。`mutmut 2.x` 的 `tests_pass` 仅把 pytest 退出码 `1` 视为测试失败；当变异触发 import 期崩溃时 pytest 以收集错误（退出码 `2`）结束，若不加该参数会被误标为 `Survived`。
+- `runner`：**须经 `mutmut_nightly.py run-tests` 归一非零退出码并保留 `--continue-on-collection-errors`**（同时须单行）。`mutmut 2.x` 的 `tests_pass` 仅把退出码 `1` 视为测试失败；测试收集期崩溃返回退出码 `2`（可由 `--continue-on-collection-errors` 转为 `1`），但当变异破坏模块顶层导入或装饰器导致 `conftest.py` 导入期崩溃时，pytest 在收集之前即返回退出码 `4`，单靠 `--continue-on-collection-errors` 无法兜住，会被误标为假存活 `Survived`。`mutmut_nightly.py run-tests` 将 pytest 所有非零退出码统一归一为 `1`，彻底消除假存活（零 Docker，Python 项目遵循 `uv run` 约定）。
 - `paths_to_exclude`：mutmut 2.5.1 对遍历到的目录名与文件名 basename 分别应用 `fnmatch`，不匹配项目相对路径；例如 `adapters` 排除同名目录，`*__init__.py` 排除对应文件，`src/adapters/*` 不会排除该目录。它只能做文件/目录级排除，不能排除某个操作符；操作符级需求使用行级 pragma 或 `mutmut_config.py` 的 `pre_mutation(context)` 设置 `context.skip = True`。
 - 使用 `pyproject.toml` 时，`mutmut 2.5.1` 读取 `[tool.mutmut]` 段中的同名 2.x 键（`paths_to_mutate`、`tests_dir`、`paths_to_exclude`、`runner`），且优先级高于 `setup.cfg`；请勿写入 3.x 的 `source_paths`、`pytest_add_cli_args_test_selection` 等未知键。
 

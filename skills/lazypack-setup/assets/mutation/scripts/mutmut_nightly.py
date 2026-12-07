@@ -2,14 +2,19 @@
 # -*- coding: utf-8 -*-
 """
 scripts/mutmut_nightly.py
-@version 1.1.0
+@version 1.2.0
 
 mutmut 2.x 夜跑共享辅助器：本地 runner 与 GitHub Actions 共用同一套最低版本
-检查、超时参数组装、缓存完成/范围校验和六类结果导出。只用 Python 标准库。
+检查、超时参数组装、缓存完成/范围校验、六类结果导出，以及面向 mutmut 2.x
+runner 的测试退出码归一（将 pytest 退出码 2/3/4/5 等所有非零码统一归一为 1，
+防止 conftest.py 导入期崩溃退出码 4 被 mutmut 2.x 误判为 Survived）。只用
+Python 标准库。
 
 用法：
     python scripts/mutmut_nightly.py run
     python scripts/mutmut_nightly.py export
+    uv run python scripts/mutmut_nightly.py run-tests -- -x --assert=plain --continue-on-collection-errors
+    python scripts/mutmut_nightly.py run-tests [--exec <cmd> [args...]]
 """
 
 import ast
@@ -373,12 +378,78 @@ def export_results():
     return 0
 
 
-def main(argv):
-    if len(argv) != 1 or argv[0] not in ('run', 'export'):
-        write_err('Usage: python scripts/mutmut_nightly.py <run|export>')
-        return 1
+def normalize_test_exit_code(returncode):
+    """mutmut 2.x tests_pass 仅将退出码 1 视作失败，所有非零退出码统一归一为 1。"""
+    return 0 if returncode == 0 else 1
+
+
+def run_tests(argv):
+    """包装测试命令并归一非零退出码为 1（防止 pytest 退出码 4 等被误判为 Survived）。
+
+    默认执行当前解释器的 `python -m pytest [args...]`（可先写 `--` 分隔符）；
+    传入 `--exec <cmd> [args...]` 时直接执行指定测试命令。
+    """
+    args = list(argv)
+    if args and args[0] == '--exec':
+        args = args[1:]
+        if args and args[0] == '--':
+            args = args[1:]
+        if not args:
+            raise CliError('run-tests --exec 需要至少一个命令参数')
+        command = args
+    else:
+        if args and args[0] == '--':
+            args = args[1:]
+        command = [sys.executable, '-m', 'pytest'] + args
+
     try:
-        return run_mutmut() if argv[0] == 'run' else export_results()
+        proc = subprocess.run(command)
+    except OSError as err:
+        write_err('mutmut_nightly: 无法执行测试命令（%s）：%s' % (shlex.join(command), err))
+        return 1
+    except KeyboardInterrupt:
+        write_err('mutmut_nightly: 测试命令被中断；归一为退出码 1')
+        return 1
+
+    normalized = normalize_test_exit_code(proc.returncode)
+    if proc.returncode not in (0, 1):
+        write_err('mutmut_nightly: test command exited %d; normalized to 1 for mutmut 2.x' % proc.returncode)
+    return normalized
+
+
+def print_help():
+    write_out('\n'.join([
+        'Usage:',
+        '  python scripts/mutmut_nightly.py run',
+        '  python scripts/mutmut_nightly.py export',
+        '  uv run python scripts/mutmut_nightly.py run-tests -- -x --assert=plain --continue-on-collection-errors',
+        '  python scripts/mutmut_nightly.py run-tests [--exec <cmd> [args...]]',
+        '',
+        'Subcommands:',
+        '  run        Check mutmut 2.x version/scope, run mutmut, validate cache.',
+        '  export     Export six mutmut result-ids categories to mutmut-results-export.json.',
+        '  run-tests  Run pytest (or --exec command) and normalize any non-zero exit code',
+        '             (including pytest exit 4 on conftest import crash) to 1 for mutmut 2.x.'
+    ]))
+
+
+def main(argv):
+    if not argv:
+        write_err('Usage: python scripts/mutmut_nightly.py <run|export|run-tests> [args...]')
+        return 1
+    if argv[0] in ('-h', '--help'):
+        print_help()
+        return 0
+    subcommand = argv[0]
+    try:
+        if subcommand == 'run' and len(argv) == 1:
+            return run_mutmut()
+        if subcommand == 'export' and len(argv) == 1:
+            return export_results()
+        if subcommand == 'run-tests':
+            return run_tests(argv[1:])
+        write_err('Usage: python scripts/mutmut_nightly.py <run|export|run-tests> [args...]')
+        return 1
     except CliError as err:
         write_err('Error: ' + str(err))
         return err.exit_code

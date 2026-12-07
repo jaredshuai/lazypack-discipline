@@ -81,7 +81,7 @@ const ISO_UTC_PATTERN = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z
 
 /**
  * 统一报告 mutationType 闭合枚举（docs/formats/unified-mutation-report.md §4：
- * 19 个 StrykerJS mutator 名 + 5 个 Python 通用类别 + Unknown 兜底）。
+ * 19 个 StrykerJS mutator 名 + 6 个 Python 通用类别 + Unknown 兜底）。
  */
 const MUTATION_TYPES = new Set([
   'ArithmeticOperator', 'ArrayDeclaration', 'ArrowFunction', 'Block',
@@ -90,7 +90,7 @@ const MUTATION_TYPES = new Set([
   'ObjectLiteral', 'OptionalChaining', 'Regex', 'StringLiteral',
   'SwitchStatement', 'UnaryOperator', 'UpdateOperator', 'BreakContinue',
   'ComparisonOperator', 'DecoratorRemoval', 'KeywordArgument', 'KeywordLiteral',
-  'Unknown'
+  'StatementDeletion', 'Unknown'
 ]);
 
 /** 统一报告顶层允许的字段（契约 §1；score 为 1.1 起可选，旧消费者可忽略）。 */
@@ -460,8 +460,9 @@ function hasAtMost2Decimals(value) {
 }
 
 /**
- * 校验单个 mutant 对象的契约（docs/formats/unified-mutation-report.md §2 v1.2）：
- * 闭合字段集（additionalProperties:false，允许可选 nativeId）、八个必填字段存在且非空、
+ * 校验单个 mutant 对象的契约（docs/formats/unified-mutation-report.md §2 v1.3）：
+ * 闭合字段集（additionalProperties:false，允许可选 nativeId）、八个必填字段存在
+ * （纯删除变异体允许 mutated 为空串 ""，其余字段非空）、
  * 可选 nativeId 为非空无空白字符串（\S+）、id 词形/前缀/唯一性、
  * file 为项目根相对 POSIX 路径、line/column 为 >=1 整数、
  * mutationType 在 §4 闭合枚举内、original/mutated 为字符串且不相等、
@@ -471,7 +472,7 @@ function assertMutantObject(mutant, filePath, expectedTool, seenIds) {
   assertNoUnknownFields(mutant, MUTANT_ALLOWED_KEYS, filePath, 'mutant');
   for (const field of MUTANT_KEYS) {
     assertCase(
-      mutant[field] !== undefined && mutant[field] !== null && mutant[field] !== '',
+      mutant[field] !== undefined && mutant[field] !== null && (field === 'mutated' || mutant[field] !== ''),
       `${filePath}: mutant 缺字段 ${field}：${JSON.stringify(mutant)}`
     );
   }

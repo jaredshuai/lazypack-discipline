@@ -20,7 +20,7 @@
 | `ts-biome-vitest` | `preset` | 0.1.0 | 夹具测试 [2026-11-30](https://github.com/jaredshuai/lazypack-discipline/actions/runs/46389825240/job/141749191340) | 未验证 | 未验证 |
 | `execution-playbooks` | `recipe` | 1.1.0 | 未验证 | 未验证 | 未验证 |
 | `formal-verification` | `recipe` | 1.1.0 | 未验证 | 夹具测试 [2026-12-06](https://github.com/jaredshuai/lazypack-discipline/issues/136#issuecomment-7445321413)<br>夹具测试 [2026-12-05](https://github.com/jaredshuai/lazypack-discipline/pull/149#issuecomment-7421593395)（旧版 1.0.0）<br>夹具测试 [2026-12-04](https://github.com/jaredshuai/lazypack-discipline/issues/136#issuecomment-7413862698)（旧版 1.0.0） | 未验证 |
-| `mutation-testing` | `recipe` | 1.1.0 | 夹具测试 [2026-11-11](https://github.com/jaredshuai/lazypack-discipline/actions/runs/42965978337/job/130343195368)（旧版 1.0.0） | 未验证 | 未验证 |
+| `mutation-testing` | `recipe` | 1.2.0 | 夹具测试 [2026-11-11](https://github.com/jaredshuai/lazypack-discipline/actions/runs/42965978337/job/130343195368)（旧版 1.0.0） | 未验证 | 未验证 |
 | `property-testing` | `recipe` | 0.1.0 | 未验证 | 夹具测试 [2026-12-05](https://github.com/jaredshuai/lazypack-discipline/issues/138#issuecomment-7433033941) | 未验证 |
 | `react-vite-app-shell` | `recipe` | 1.0.1 | 宿主验收 [2026-11-10](https://github.com/jaredshuai/lazypack-discipline/pull/103#issuecomment-6758462755) | 宿主验收 [2026-11-10](https://github.com/jaredshuai/lazypack-discipline/pull/103#issuecomment-6760385015) | 未验证 |
 

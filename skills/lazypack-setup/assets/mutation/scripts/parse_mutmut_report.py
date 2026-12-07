@@ -2,21 +2,24 @@
 # -*- coding: utf-8 -*-
 """
 scripts/parse_mutmut_report.py
-@version 1.1.0
+@version 1.2.0
 
 mutmut 结果解析器（夜跑闭环 M2）：读取 mutmut 的运行输出文本捕获、结果导出
 JSON 或原生 .mutmut-cache（SQLite），提取 Survived / Suspicious 两类变异体，
-转换为统一变异体报告格式（docs/formats/unified-mutation-report.md，契约 v1.2）：
+转换为统一变异体报告格式（docs/formats/unified-mutation-report.md，契约 v1.3）：
     { tool: 'mutmut', timestamp, mutants: [...], score? }
 mutant 字段 id/file/line/column/mutationType/original/mutated/status 按契约
 §2/§3 归一化，有明确来源时附加可选 nativeId（对应 mutmut show/apply 的原生
 mutant ID）：id 仍保留 mutmut-<序号>（按 §3.5 排序后从 1 起数）以向后兼容；
-mutmut 原生数据缺列号时按 diff 行内差异位置计算，整行/多行片段回退填 1；
-original 取 mutmut show diff 的 - 行、mutated 取 + 行（剥离 diff 前缀），
+mutmut 原生数据缺列号时按 diff 行内差异位置计算，整行/多行/纯删除片段回退填 1；
+original 取 mutmut show diff 的 - 行、mutated 取 + 行（剥离 diff 前缀；
+纯删除 hunk 如装饰器/语句删除无 + 行时 mutated 置为空串 ""）；
 单行对按词法记号求最小替换片段（对齐契约 §7.2 示例口径），无法求出时回退整行；
 mutationType 按 §4.2 映射表从 diff 文本归类（覆盖 mutmut 2.x 的 XX...XX
 字符串/f-string、实参/赋值/下标/lambda 替换为 None、位运算与类型注解 |<->&、
-复合赋值、~ 一元运算、dict 关键字 XX 与 deepcopy->copy），归类不了写 Unknown
+复合赋值、~ 一元运算、dict 关键字 XX、deepcopy->copy、纯删除装饰器
+DecoratorRemoval 与其余纯删除语句 StatementDeletion、以及删除 not 留双空格/
+括号后前导空格的 NegateCondition），归类不了写 Unknown
 并向 stderr 打警告；路径仅归一分隔符与 ./ 前缀，大小写逐字保留；mutants 按
 file/line/column 升序。
 分数：导出 JSON 显式分数（metrics.mutationScore → mutationScore → score）
@@ -24,7 +27,7 @@ file/line/column 升序。
 检出、Suspicious 不计入，与 mutation-baseline.mjs 同口径）；文本捕获的分数
 统计以节标题计数（如 "Killed (9) Survived (1)"）为权威口径，逐行条目仅在
 节标题无计数时回退参与统计；变异范围为空记 100；纯 show diff 捕获无运行
-统计，省略 score 字段（契约 v1.2 可选）。
+统计，省略 score 字段（契约 v1.3 可选）。
 输入形态（自动识别，详见 --help）：(1) mutmut 文本捕获 = `mutmut results`
 输出（状态节 + path:line 条目，进度噪声行忽略）+ `mutmut show` 的 unified
 diff 块，survived/suspicious 条目必须有配对 diff，否则报错退出；
@@ -113,7 +116,7 @@ MUTATION_TYPES = frozenset([
     'NumberLiteral', 'ObjectLiteral', 'OptionalChaining', 'Regex',
     'StringLiteral', 'SwitchStatement', 'UnaryOperator', 'UpdateOperator',
     'BreakContinue', 'ComparisonOperator', 'DecoratorRemoval',
-    'KeywordArgument', 'KeywordLiteral', 'Unknown'
+    'KeywordArgument', 'KeywordLiteral', 'StatementDeletion', 'Unknown'
 ])
 
 # 文本 results 节标题（mutmut 会附 emoji 与计数，余下内容忽略）。
@@ -311,11 +314,27 @@ def _diff_cores(old, new):
     return old[start:end_old], new[start:end_new]
 
 
-def _without_not(text):
-    stripped = re.sub(r'(?<![\w])not\s+', '', text, count=1)
-    if stripped != text:
-        return stripped
-    return re.sub(r'\s+not(?![\w])', '', text, count=1)
+NOT_WORD_RE = re.compile(r'(?<![\w])not(?![\w])')
+
+
+def _matches_removing_not(source, target):
+    """判断把 source 中任意一个独立单词 `not`（含或不含相邻水平空白）删除后是否等于 target。"""
+    for match in NOT_WORD_RE.finditer(source):
+        start, end = match.span()
+        prefix = source[:start]
+        suffix = source[end:]
+        if prefix + suffix == target:
+            return True
+        if suffix and suffix[0] in (' ', '\t') and prefix + suffix.lstrip(' \t') == target:
+            return True
+        if prefix and prefix[-1] in (' ', '\t') and prefix.rstrip(' \t') + suffix == target:
+            return True
+    return False
+
+
+def _is_not_toggle(left, right):
+    """识别删除或插入独立关键字 `not`（含 `' not '` -> `'  '`、`(not fn)` -> `( fn)`）。"""
+    return _matches_removing_not(left, right) or _matches_removing_not(right, left)
 
 
 def _is_number(text):
@@ -345,7 +364,7 @@ def _is_mutmut_string_wrap(raw_old, raw_new):
     return raw_new == 'XX' + raw_old + 'XX' or raw_old == 'XX' + raw_new + 'XX'
 
 
-def _classify_tokens(old, new):
+def _classify_tokens(old, new, check_not=True):
     """契约 §4.2 映射表的记号级匹配；命中返回类型，未命中返回 None。"""
     if old == new:
         return None
@@ -355,7 +374,9 @@ def _classify_tokens(old, new):
         return 'ComparisonOperator'
     if old in LOGIC_TOKENS and new in LOGIC_TOKENS:
         return 'LogicalOperator'
-    if _without_not(old) == new or _without_not(new) == old:
+    if _is_string_literal_pair(old, new) or _is_mutmut_string_wrap(old, new):
+        return 'StringLiteral'
+    if check_not and _is_not_toggle(old, new):
         return 'NegateCondition'
     if old in ARITH_TOKENS and new in ARITH_TOKENS:
         return 'ArithmeticOperator'
@@ -374,8 +395,6 @@ def _classify_tokens(old, new):
         return 'UnaryOperator'
     if _is_number(old) and _is_number(new):
         return 'NumberLiteral'
-    if _is_string_literal_pair(old, new) or _is_mutmut_string_wrap(old, new):
-        return 'StringLiteral'
     if old in ('break', 'continue') and new in ('break', 'continue'):
         return 'BreakContinue'
     if old in KEYWORD_LITERALS and new in KEYWORD_LITERALS:
@@ -408,21 +427,31 @@ def _classify_heuristics(old, new):
 
 
 def classify_mutation(original, mutated):
-    """归一化 mutationType（§4.2）：先判未剥空白的 XX 字符串包裹，再过记号级与启发式。"""
+    """归一化 mutationType（§4.2）：先判纯删除与 XX 字符串包裹，再过记号级与启发式。"""
+    old = original.strip()
+    new = mutated.strip()
+    if mutated == '':
+        if old == '':
+            return 'Unknown'
+        if old.startswith('@'):
+            return 'DecoratorRemoval'
+        if old == 'not':
+            return 'NegateCondition'
+        if old in ('+', '-', '~'):
+            return 'UnaryOperator'
+        return 'StatementDeletion'
     raw_core_old, raw_core_new = _diff_cores(original, mutated)
     if _is_mutmut_string_wrap(original, mutated) or _is_mutmut_string_wrap(raw_core_old, raw_core_new):
         return 'StringLiteral'
-    old = original.strip()
-    new = mutated.strip()
     if old == new:
         return 'Unknown'
     core_old = raw_core_old.strip()
     core_new = raw_core_new.strip()
-    result = _classify_tokens(old, new)
+    result = _classify_tokens(old, new, check_not=True)
     if result is not None:
         return result
     if (core_old, core_new) != (old, new):
-        result = _classify_tokens(core_old, core_new)
+        result = _classify_tokens(core_old, core_new, check_not=False)
         if result is not None:
             return result
     result = _classify_heuristics(old, new)
@@ -456,8 +485,8 @@ def build_mutant(file_path, line, column, original, mutated, status, source_path
         raise CliError('mutant column must be an integer >= 1, got %r for "%s" (%s)' % (column, file_path, source_path))
     if not isinstance(original, str) or original == '':
         raise CliError('mutant original must be a non-empty string for "%s:%s" (%s)' % (file_path, line, source_path))
-    if not isinstance(mutated, str) or mutated == '':
-        raise CliError('mutant produces an empty replacement for "%s:%s"; the unified format requires non-empty original and mutated (%s)' % (file_path, line, source_path))
+    if not isinstance(mutated, str):
+        raise CliError('mutant mutated must be a string for "%s:%s" (%s)' % (file_path, line, source_path))
     if original == mutated:
         raise CliError('mutant replacement is identical to the original fragment %r for "%s:%s" (%s)' % (original, file_path, line, source_path))
     if status not in EXTRACTED_STATUSES:
@@ -490,11 +519,16 @@ def finalize_diff_block(block, source_path):
     new_file = normalize_path(block['new_path'], source_path)
     if old_file != new_file:
         raise CliError('diff block headers disagree: "--- %s" vs "+++ %s" (%s)' % (block['path'], block['new_path'], source_path))
-    if block['line'] is None:
+    if not block.get('has_hunk'):
         raise CliError('diff block for "%s" has no @@ hunk header (%s)' % (old_file, source_path))
-    if not block['deleted'] or not block['added']:
-        raise CliError('diff block for "%s:%s" is a pure insertion or deletion; the unified format requires non-empty original and mutated (%s)' % (old_file, block['line'], source_path))
-    if len(block['deleted']) == 1 and len(block['added']) == 1:
+    if not block['deleted']:
+        line_hint = block['line'] if block['line'] is not None else block['old_cursor']
+        raise CliError('diff block for "%s:%s" is a pure insertion or empty hunk; the unified format requires non-empty original (%s)' % (old_file, line_hint, source_path))
+    if not block['added']:
+        original = '\n'.join(block['deleted'])
+        mutated = ''
+        column = 1
+    elif len(block['deleted']) == 1 and len(block['added']) == 1:
         original, mutated, column = extract_fragment_pair(block['deleted'][0], block['added'][0])
     else:
         original = '\n'.join(block['deleted'])
@@ -535,7 +569,7 @@ def parse_diff_blocks(text, source_path, collect_markers=False):
             if block is not None:
                 finish(block)
             block = {'path': old_match.group('path'), 'new_path': None, 'line': None,
-                     'deleted': [], 'added': [], 'in_hunk': False, 'old_cursor': 0,
+                     'deleted': [], 'added': [], 'in_hunk': False, 'has_hunk': False, 'old_cursor': 0,
                      'marker': pending_marker}
             pending_marker = None
             continue
@@ -550,6 +584,7 @@ def parse_diff_blocks(text, source_path, collect_markers=False):
             if block['line'] is None:
                 block['old_cursor'] = int(hunk_match.group('line'))
             block['in_hunk'] = True
+            block['has_hunk'] = True
             continue
         if block['new_path'] is not None and block['in_hunk']:
             if SHOW_FILE_HEADER_RE.match(line):
@@ -1005,7 +1040,7 @@ def print_help():
         'Parse mutmut output (text capture, results-export JSON, or the native',
         '.mutmut-cache SQLite file), keep the mutants with status Survived or',
         'Suspicious, and convert them to the unified mutation report format',
-        '(docs/formats/unified-mutation-report.md, contract v1.2).',
+        '(docs/formats/unified-mutation-report.md, contract v1.3).',
         '',
         'Options:',
         '  --input <path>     Path to the mutmut capture, results-export JSON, or',
@@ -1081,23 +1116,38 @@ def print_help():
 
 
 def assert_native_id_consumer(report):
-    """带 nativeId 的报告要求同目录 issue 消费者 >=1.1.0，拒绝旧八字段白名单。"""
-    if not any('nativeId' in mutant for mutant in report['mutants']):
+    """校验同目录 issue 消费者版本与统一报告特性兼容（nativeId >=1.1.0；纯删除/StatementDeletion >=1.2.0）。"""
+    needs_v12 = any(
+        mutant.get('mutated') == '' or mutant.get('mutationType') == 'StatementDeletion'
+        for mutant in report['mutants']
+    )
+    needs_v11 = any('nativeId' in mutant for mutant in report['mutants'])
+    if needs_v12:
+        min_version = (1, 2, 0)
+        feature = 'pure-deletion mutants (mutated="" / StatementDeletion)'
+        contract_ver = 'v1.3'
+    elif needs_v11:
+        min_version = (1, 1, 0)
+        feature = 'nativeId'
+        contract_ver = 'v1.2'
+    else:
         return
+    min_str = '%d.%d.%d' % min_version
     consumer = Path(__file__).resolve().with_name('create-mutation-issues.mjs')
     if not consumer.is_file():
         return
     try:
         head = '\n'.join(consumer.read_text(encoding='utf-8-sig').splitlines()[:30])
     except OSError as err:
-        raise CliError('failed to read nativeId consumer %s: %s' % (consumer, err))
+        raise CliError('failed to read consumer %s: %s' % (consumer, err))
     match = re.search(r'@version\s+(\d+)\.(\d+)\.(\d+)', head)
     if not match:
-        raise CliError('cannot verify nativeId consumer version in %s; upgrade create-mutation-issues.mjs to >=1.1.0' % consumer)
+        raise CliError('cannot verify consumer version in %s; upgrade create-mutation-issues.mjs to >=%s' % (consumer, min_str))
     version = tuple(int(part) for part in match.groups())
-    if version < (1, 1, 0):
-        raise CliError('nativeId requires create-mutation-issues.mjs >=1.1.0; found %d.%d.%d. '
-                       'Upgrade the consumer before emitting unified report v1.2 native IDs' % version)
+    if version < min_version:
+        raise CliError('%s requires create-mutation-issues.mjs >=%s; found %d.%d.%d. '
+                       'Upgrade the consumer before emitting unified report %s features' % (
+                           feature, min_str, version[0], version[1], version[2], contract_ver))
 
 
 def main(argv):

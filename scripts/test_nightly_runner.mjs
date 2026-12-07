@@ -715,6 +715,114 @@ function casePyLeadingZeroThresholdUsesConsumerValidation(base, bashExe, pythonE
     '02 应按消费者的数值 2 处理并生成队列');
 }
 
+function caseMutmutNightlyRunTestsExitCodeNormalization(base, _bashExe, pythonExe) {
+  const dir = path.join(base, 'run-tests-exit-normalization');
+  const fakePytestDir = path.join(dir, 'fake-pytest-pkg', 'pytest');
+  fs.mkdirSync(fakePytestDir, { recursive: true });
+  const argsLog = path.join(dir, 'pytest-args.json');
+
+  fs.writeFileSync(path.join(fakePytestDir, '__init__.py'), '', 'utf8');
+  fs.writeFileSync(
+    path.join(fakePytestDir, '__main__.py'),
+    [
+      'import json, os, sys',
+      'log_path = os.environ.get("FAKE_PYTEST_ARGS_LOG")',
+      'if log_path:',
+      '    with open(log_path, "w", encoding="utf-8") as handle:',
+      '        json.dump(sys.argv[1:], handle)',
+      'sys.exit(int(os.environ.get("FAKE_PYTEST_RC", "0")))'
+    ].join('\n') + '\n',
+    'utf8'
+  );
+
+  const nightlyScript = path.join(MUTATION_SCRIPTS_DIR, 'mutmut_nightly.py');
+  const pythonPathBase = path.dirname(fakePytestDir);
+  const runSub = (subArgs, extraEnv = {}) => {
+    const env = { ...process.env, ...extraEnv };
+    return spawnSync(pythonExe, [nightlyScript, ...subArgs], {
+      cwd: dir,
+      env,
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: RUNNER_TIMEOUT_MS
+    });
+  };
+
+  // --help 正常退出 0 且包含 run-tests 说明
+  const helpRes = runSub(['--help']);
+  assertCase(helpRes.status === 0 && helpRes.stdout.includes('run-tests'),
+    `mutmut_nightly.py --help 应退出 0 并列出 run-tests，实际 ${helpRes.status}: ${helpRes.stdout}${helpRes.stderr}`);
+
+  // 模拟 pytest 返回 0/1/2/3/4/5：仅 0 保持 0，其余全部归一为 1（含 conftest 崩溃退出码 4）
+  for (const [rc, expected] of [['0', 0], ['1', 1], ['2', 1], ['3', 1], ['4', 1], ['5', 1]]) {
+    const res = runSub(
+      ['run-tests', '--', '-x', '--assert=plain', '--continue-on-collection-errors'],
+      {
+        PYTHONPATH: pythonPathBase,
+        FAKE_PYTEST_RC: rc,
+        FAKE_PYTEST_ARGS_LOG: argsLog
+      }
+    );
+    assertCase(
+      res.status === expected,
+      `run-tests 遇到 pytest 退出码 ${rc} 应归一为 ${expected}，实际 ${res.status}（stderr=${res.stderr}）`
+    );
+    if (rc === '4') {
+      assertCase(
+        res.stderr.includes('exited 4') && res.stderr.includes('normalized to 1'),
+        `退出码 4 归一时应在 stderr 说明来源退出码，实际：${res.stderr}`
+      );
+      const forwarded = JSON.parse(fs.readFileSync(argsLog, 'utf8'));
+      assertCase(
+        JSON.stringify(forwarded) === JSON.stringify(['-x', '--assert=plain', '--continue-on-collection-errors']),
+        `run-tests 应原样透传 pytest 参数，实际：${JSON.stringify(forwarded)}`
+      );
+    }
+  }
+
+  // --exec 模式：任意命令非零退出码同样归一为 1，缺命令参数报错退出 1
+  const execZero = runSub(['run-tests', '--exec', pythonExe, '-c', 'import sys; sys.exit(0)']);
+  assertCase(execZero.status === 0, `run-tests --exec 退出码 0 应保持 0，实际 ${execZero.status}`);
+  const execFour = runSub(['run-tests', '--exec', pythonExe, '-c', 'import sys; sys.exit(4)']);
+  assertCase(execFour.status === 1, `run-tests --exec 退出码 4 应归一为 1，实际 ${execFour.status}`);
+  const execEmpty = runSub(['run-tests', '--exec']);
+  assertCase(execEmpty.status === 1, `run-tests --exec 缺命令应退出 1，实际 ${execEmpty.status}`);
+
+  // 若当前 Python 解释器安装了真实 pytest，额外验证真实 conftest.py 导入崩溃（原生退出 4 → 包装后退出 1）
+  const hasRealPytest = spawnSync(pythonExe, ['-m', 'pytest', '--version'], {
+    cwd: dir,
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 15_000
+  });
+  if (hasRealPytest.status === 0) {
+    const crashDir = path.join(dir, 'real-conftest-crash');
+    fs.mkdirSync(crashDir, { recursive: true });
+    fs.writeFileSync(path.join(crashDir, 'conftest.py'), 'import nonexistent_synthetic_dep_148\n', 'utf8');
+    fs.writeFileSync(path.join(crashDir, 'test_dummy.py'), 'def test_ok():\n    assert True\n', 'utf8');
+
+    const rawPytest = spawnSync(
+      pythonExe,
+      ['-m', 'pytest', '-x', '--assert=plain', '--continue-on-collection-errors'],
+      { cwd: crashDir, encoding: 'utf8', windowsHide: true, timeout: 30_000 }
+    );
+    assertCase(
+      rawPytest.status === 4,
+      `基线验证：conftest.py 导入期崩溃时原始 pytest 应返回退出码 4，实际 ${rawPytest.status}`
+    );
+
+    const wrapped = spawnSync(
+      pythonExe,
+      [nightlyScript, 'run-tests', '--', '-x', '--assert=plain', '--continue-on-collection-errors'],
+      { cwd: crashDir, encoding: 'utf8', windowsHide: true, timeout: 30_000 }
+    );
+    assertCase(
+      wrapped.status === 1,
+      `经 mutmut_nightly.py run-tests 包装后，conftest.py 导入崩溃应归一为 1，实际 ${wrapped.status}`
+    );
+  }
+}
+
 function main() {
   const runnerBytes = fs.readFileSync(RUNNER_SRC);
   assertCase(!runnerBytes.includes(13), 'nightly-mutation-runner.sh 必须保持 LF，不得包含 CR 字节');
@@ -771,6 +879,10 @@ function main() {
     [
       'casePyLeadingZeroThresholdUsesConsumerValidation',
       () => casePyLeadingZeroThresholdUsesConsumerValidation(base, bashExe, pythonExe)
+    ],
+    [
+      'caseMutmutNightlyRunTestsExitCodeNormalization',
+      () => caseMutmutNightlyRunTestsExitCodeNormalization(base, bashExe, pythonExe)
     ]
   ];
 

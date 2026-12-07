@@ -2,7 +2,7 @@
 
 本文档定义夜跑变异测试闭环中「统一变异体报告」的 JSON 契约。它是 Stryker 解析器（`scripts/parse-stryker-report.mjs`）与 mutmut 解析器（`scripts/parse_mutmut_report.py`）的**输出规范**，也是 baseline 检查、豁免过滤与 issue 创建脚本的**输入规范**。两个解析器产出同一结构，下游工具只通过 `tool` 字段感知原始报告来自哪个工具。
 
-**契约版本**：1.2（演进规则见 §9；1.1 新增可选顶层 `score` 字段；1.2 新增 mutant 可选 `nativeId` 字段与 mutmut 2.x 扩展 `mutationType` 映射，旧消费者可忽略）。
+**契约版本**：1.3（演进规则见 §9；1.1 新增可选顶层 `score` 字段；1.2 新增 mutant 可选 `nativeId` 字段与 mutmut 2.x 扩展 `mutationType` 映射；1.3 新增 `StatementDeletion` 枚举值并允许纯删除变异体 `mutated` 为空串 `""`，带此类记录的报告须配 >=1.2.0 消费者）。
 
 **状态与边界**：本文档先于实现冻结契约。文中提到的解析器与消费脚本属夜跑闭环后续施工范围，落地之前本文档只是契约，不表示任何脚本已存在或闭环可运行。本仓不运行夜跑闭环，也不安装 Stryker 或 mutmut；两个工具的接入与配置方法见[变异测试运营手册](../quality-gates/mutation-testing.md)。配套格式文档：基线文件 `.mutation-baseline.json` 与豁免文件 `.equivalent-mutants.json` 的细化定义同属夜跑闭环后续施工，落点 `docs/formats/`（现有雏形见运营手册 §1.3 与 §2）。
 
@@ -77,7 +77,7 @@
 | `column` | integer | 是 | ≥ 1 | `original` 首字符所在列，1-based（§3.3） |
 | `mutationType` | string | 是 | 闭合枚举（§4） | 归一化后的变异类型 |
 | `original` | string | 是 | 非空 | 被替换的原始源码片段 |
-| `mutated` | string | 是 | 非空，且不等于 `original` | 替换后的源码片段 |
+| `mutated` | string | 是 | 字符串（纯删除变异体允许空串 `""`），且不等于 `original` | 替换后的源码片段 |
 | `status` | string | 是 | 闭合枚举（§5） | 归一化后的判定状态；夜跑管线当前恒为 `"Survived"` |
 
 - `original` 与 `mutated` 是语义配对：把 `original` 原位替换即得 `mutated`。提取规则见 §3.4。
@@ -110,7 +110,7 @@
 ### 3.4 文本片段（original / mutated）
 
 - `original`：源文件中真实存在、与坐标对应的**最小**被替换片段。禁止改写空白、禁止把整行截来当片段——除非工具原语本身就是整块（如 Stryker 的 `Block` 变异）。
-- `mutated`：工具替换后的文本。Stryker 取报告的 replacement 字段；mutmut 取 `mutmut show` diff 中 `+` 行的内容并剥离 diff 前缀。
+- `mutated`：工具替换后的文本。Stryker 取报告的 replacement 字段；mutmut 取 `mutmut show` diff 中 `+` 行的内容并剥离 diff 前缀。对于只有 `-` 行、没有 `+` 行的纯删除变异体（如 mutmut 2.x 删除装饰器或单条语句），`mutated` 置为空串 `""`、`column` 填 `1`。
 - 多行片段以 `\n` 连接，JSON 中按标准转义。
 - 解析器运行时不要求逐字节校验 `original` 与源文件一致（性能考虑），但解析器测试必须覆盖一致性样例。
 
@@ -120,7 +120,7 @@
 
 ## 4. mutationType 枚举
 
-闭合枚举，共 25 个值：StrykerJS 的 19 个 mutator 名称 + 为 Python 来源保留的 5 个通用类别 + `Unknown` 兜底。解析器不得自行发明新值。
+闭合枚举，共 26 个值：StrykerJS 的 19 个 mutator 名称 + 为 Python 来源保留的 6 个通用类别 + `Unknown` 兜底。解析器不得自行发明新值。
 
 | 统一值 | 来源与语义 |
 | --- | --- |
@@ -148,6 +148,7 @@
 | `DecoratorRemoval` | 装饰器删除（Python 来源） |
 | `KeywordArgument` | 参数默认值删除 / 关键字参数重排（Python 来源） |
 | `KeywordLiteral` | `None`/`True`/`False` 单值常量交换（Python 来源） |
+| `StatementDeletion` | 非装饰器的纯删除语句变异（仅有 `-` 行无 `+` 行，Python 来源） |
 | `Unknown` | 无法归类的变异。兜底值 |
 
 ### 4.1 Stryker 归一化映射
@@ -163,7 +164,7 @@ mutmut 没有公开稳定的机器可读变异类型标签，解析器按 `mutmu
 | `==` ↔ `!=`、`is` ↔ `is not`、`in` ↔ `not in` | `EqualityOperator` |
 | `<` ↔ `<=`、`>` ↔ `>=` | `ComparisonOperator` |
 | `and` ↔ `or` | `LogicalOperator` |
-| 删除 `not` | `NegateCondition` |
+| 删除 `not`（含 `' not '` → `'  '` 与 `any(not fn(...))` → `any( fn(...))`） | `NegateCondition` |
 | `+ - * / // % **`、位运算/类型注解 `& \| ^ << >>` 及复合赋值（`+=` ↔ `-=` / `=` 等）交换 | `ArithmeticOperator` |
 | 一元 `+` / `-` / `~` | `UnaryOperator` |
 | 数字字面量变化 | `NumberLiteral` |
@@ -172,7 +173,8 @@ mutmut 没有公开稳定的机器可读变异类型标签，解析器按 `mutmu
 | `None` ↔ `True` ↔ `False`、`None` ↔ `""`/`0`，及实参/下标/赋值/lambda 替换为 `None` | `KeywordLiteral` |
 | 删除默认参数 / 关键字参数重排 / `dict(a=b)` → `dict(aXX=b)` | `KeywordArgument` |
 | `deepcopy` → `copy` | `MethodName` |
-| 删除装饰器 | `DecoratorRemoval` |
+| 删除装饰器（含仅有 `-` 行、以 `@` 开头的纯删除 hunk） | `DecoratorRemoval` |
+| 其余纯删除语句（仅有 `-` 行无 `+` 行且非装饰器） | `StatementDeletion` |
 | 语句块清空（`pass` 注入等） | `Block` |
 | 其余 / 无法判定 | `Unknown` |
 
@@ -225,7 +227,7 @@ mutmut 没有公开稳定的机器可读变异类型标签，解析器按 `mutmu
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Unified Mutation Report",
-  "description": "夜跑变异测试闭环统一变异体报告契约 v1.2，正文见 docs/formats/unified-mutation-report.md",
+  "description": "夜跑变异测试闭环统一变异体报告契约 v1.3，正文见 docs/formats/unified-mutation-report.md",
   "type": "object",
   "additionalProperties": false,
   "required": ["tool", "timestamp", "mutants"],
@@ -314,6 +316,7 @@ mutmut 没有公开稳定的机器可读变异类型标签，解析器按 `mutmu
             "DecoratorRemoval",
             "KeywordArgument",
             "KeywordLiteral",
+            "StatementDeletion",
             "Unknown"
           ]
         },
@@ -324,8 +327,8 @@ mutmut 没有公开稳定的机器可读变异类型标签，解析器按 `mutmu
         },
         "mutated": {
           "type": "string",
-          "minLength": 1,
-          "description": "替换后的源码片段，必须与 original 不同"
+          "minLength": 0,
+          "description": "替换后的源码片段；纯删除变异体允许空串 \"\"，必须与 original 不同"
         },
         "status": {
           "type": "string",
@@ -460,7 +463,7 @@ mutmut 没有公开稳定的机器可读变异类型标签，解析器按 `mutmu
 2. 禁止重命名既有字段或改变其类型；需要不兼容变更时引入顶层版本字段、升大版本，并在本文档保留迁移说明。
 3. 新增来源工具（如 Stryker4s）：新增 `tool` 枚举值，并在 §3、§4、§5 各补一张归一化映射表，升 minor 版本。
 4. 本文档是格式的唯一权威；解析器、测试与示例与本文冲突时，改实现与示例，不改契约语义——语义变更走本节流程。
-5. **nativeId 消费者协同升级**：契约所称“旧消费者可忽略”要求其实现确实允许可选字段；1.0 版 `create-mutation-issues.mjs` 的八字段白名单不满足这一点。带 `nativeId` 的报告必须与 >=1.1.0 的建单消费者配套，解析器在同目录发现旧消费者时拒绝输出并提示升级；setup 保留旧脚本不等于允许新解析器与其混跑。
+5. **消费者协同升级**：契约所称“旧消费者可忽略”要求其实现确实允许对应扩展；1.0 版 `create-mutation-issues.mjs` 的八字段白名单不支持 `nativeId`，1.1 版不允许空串 `mutated: ""` 或 `StatementDeletion`。带 `nativeId` 的报告须配 >=1.1.0 消费者，带纯删除（`mutated: ""` / `StatementDeletion`）的报告须配 >=1.2.0 消费者；解析器在同目录发现旧消费者时拒绝输出并提示升级，setup 保留旧脚本不等于允许新旧混跑。
 
 ## 参考
 

@@ -1487,6 +1487,59 @@ function caseFilteredQueuesInvalidated(base) {
   assertCase(fs.existsSync(unrelated), '全豁免仍不得清理无关队列');
 }
 
+function casePureDeletionMutantsAcceptedAndRendered(base) {
+  const dir = makeCaseDir(base, 'pure-deletion-mutants');
+  const report = {
+    tool: 'mutmut',
+    timestamp: REPORT_TS,
+    score: 80.0,
+    mutants: [
+      mutant({
+        id: 'mutmut-1',
+        nativeId: '11',
+        file: 'src/app/cache.py',
+        line: 5,
+        column: 1,
+        mutationType: 'DecoratorRemoval',
+        original: '@lru_cache(maxsize=32)',
+        mutated: ''
+      }),
+      mutant({
+        id: 'mutmut-2',
+        nativeId: '12',
+        file: 'src/app/cache.py',
+        line: 14,
+        column: 1,
+        mutationType: 'StatementDeletion',
+        original: '    audit_log("done")',
+        mutated: ''
+      })
+    ]
+  };
+  const input = writeJson(dir, 'report.json', report);
+  const cli = runCli(['--input', input, '--dry-run'], dir);
+  assertCase(cli.status === 0, `纯删除变异体 dry-run 应退出 0，实际 ${cli.status}: ${cli.stderr}`);
+  const queue = JSON.parse(fs.readFileSync(queuePath(dir, 'src/app/cache.py'), 'utf8'));
+  assertCase(queue.mutants.length === 2, '队列应保留两条纯删除变异体');
+  assertCase(queue.mutants[0].mutated === '' && queue.mutants[0].mutationType === 'DecoratorRemoval',
+    'DecoratorRemoval 空串 mutated 应原样写入队列');
+  assertCase(queue.mutants[1].mutated === '' && queue.mutants[1].mutationType === 'StatementDeletion',
+    'StatementDeletion 空串 mutated 应原样写入队列');
+  const body = fs.readFileSync(previewPath(dir, 'src/app/cache.py'), 'utf8');
+  assertCase(body.includes('`DecoratorRemoval`') && body.includes('`StatementDeletion`'),
+    'body 预览应渲染两种纯删除变异类型');
+  assertCase(body.includes('mutated：\n\n```text\n\n```'), '空串 mutated 应渲染为空围栏代码块');
+
+  const badInput = writeJson(dir, 'bad-mutated.json', {
+    tool: 'mutmut',
+    timestamp: REPORT_TS,
+    mutants: [mutant({ id: 'mutmut-1', file: 'src/app/cache.py', mutated: null })]
+  });
+  const badCli = runCli(['--input', badInput, '--dry-run'], dir);
+  assertCase(badCli.status === 1 && /mutated/i.test(badCli.stderr),
+    `非字符串 mutated 仍应拒绝，实际 ${badCli.status}: ${badCli.stderr}`);
+}
+
 /* ------------------------------------------------------------------ */
 /* 主入口                                                              */
 /* ------------------------------------------------------------------ */
@@ -1540,7 +1593,8 @@ function main() {
     caseBuiltinNameAndOptionLikeLabels,
     caseOpaqueAndTableSafeNativeIds,
     caseIssueBodyBudget,
-    caseFilteredQueuesInvalidated
+    caseFilteredQueuesInvalidated,
+    casePureDeletionMutantsAcceptedAndRendered
   ];
   try {
     cases.forEach((runCase) => runCase(base));
