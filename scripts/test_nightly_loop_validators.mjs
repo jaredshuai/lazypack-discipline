@@ -238,6 +238,46 @@ function caseTinyFractionPrecisionRegression() {
   );
 }
 
+function caseMutantPureDeletionAndStatementDeletion() {
+  const decoratorDeletion = validMutant({
+    id: 'mutmut-1',
+    file: 'src/app/cache.py',
+    line: 12,
+    column: 1,
+    mutationType: 'DecoratorRemoval',
+    original: '@lru_cache(maxsize=32)',
+    mutated: ''
+  });
+  assertMutantObject(decoratorDeletion, 'r.json', 'mutmut', new Set());
+
+  const stmtDeletion = validMutant({
+    id: 'mutmut-2',
+    file: 'src/app/worker.py',
+    line: 20,
+    column: 1,
+    mutationType: 'StatementDeletion',
+    original: '    audit_log("done")',
+    mutated: ''
+  });
+  assertMutantObject(stmtDeletion, 'r.json', 'mutmut', new Set());
+
+  assertThrows(
+    () => assertMutantObject(validMutant({ mutated: null }), 'r.json', 'stryker', new Set()),
+    'mutated',
+    'mutated 为 null 应拒绝'
+  );
+  assertThrows(
+    () => assertMutantObject(validMutant({ original: '' }), 'r.json', 'stryker', new Set()),
+    'original',
+    'original 为空串应拒绝'
+  );
+  assertThrows(
+    () => assertMutantObject(validMutant({ mutated: 'a >= 1' }), 'r.json', 'stryker', new Set()),
+    'mutated',
+    'mutated 等于 original 应拒绝'
+  );
+}
+
 function caseKeyContractSanity() {
   assertCase(MUTANT_KEYS.length === 8, 'mutant 必填应恰八字段');
   assertCase(MUTANT_ALLOWED_KEYS.length === 9 && MUTANT_ALLOWED_KEYS.includes('nativeId'),
@@ -266,6 +306,7 @@ function main() {
     ['caseQueueFieldSet', caseQueueFieldSet],
     ['caseHasAtMost2DecimalsTable', caseHasAtMost2DecimalsTable],
     ['caseTinyFractionPrecisionRegression', caseTinyFractionPrecisionRegression],
+    ['caseMutantPureDeletionAndStatementDeletion', caseMutantPureDeletionAndStatementDeletion],
     ['caseKeyContractSanity', caseKeyContractSanity]
   ];
   let failed = 0;

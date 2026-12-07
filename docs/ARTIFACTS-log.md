@@ -9,6 +9,14 @@
 
 ## 每轮记录
 
+### 2026-12-07 #148：修复 `mutation-testing` v1.1.0 推广实测三处缺陷并升至 1.2.0（含 PR #155 审查返修）
+
+- 检查范围：P1–P5、P8–P11；人工对照 #148 三处缺陷及 PR #155 异构审查 1×P1 + 7×P2 返修项，核对变异测试配方、工具脚本、统一报告与豁免契约、质检手册、单元契约及清单。
+- 依据版本：起点 `9e9c263`，返修自 `ba4bcba`，收尾为 `fix/mutation-testing-148` 工作区；运行 `unit_contracts check`、`package_manifest check` 与 `check_doc_pairs`（9/9）。
+- 处理结果：已同步；`mutmut_nightly.py run-tests` 改为进程内 `pytest.main()`（移除 `--exec` 与子进程套壳，避免 POSIX 超时 PTY 孤儿残留）并将 pytest 非零退出码（含退出码 `4`）归一为 `1`；`parse_mutmut_report.py` 用 `tokenize` 排除字符串/注释中的 `not` 误判、校验纯删除 hunk 行数并在单 hunk 内保留被删除段夹带的上下文行（拒多 hunk 纯删除，移除重复 `has_hunk`）；`equivalent-mutants.md` 升至 v1.1（26 值含 `StatementDeletion`，兼容 `"1.0"`）；`unified-mutation-report.md` 升至 v1.3、`docs/ARTIFACTS.md` 同步登记、配方与质检手册补齐 `--no-sync`/直指 venv 说明、老用户升级步骤与脚本分发来源；重生成 `unit-matrix.md` 与 `MANIFEST.json`，固定层与常驻入口零改动。
+- 未覆盖范围：离线回归覆盖合成夹具、模拟与本地真实 pytest 退出码 `4` 及同 PID/强杀验证，不替代在真实业务仓重新执行全量夜跑与 GitHub Actions 定时触发。
+- 未决事项：待 PR #155 复审与维护者锁 SHA 合并。
+
 ### 2026-12-06 PR #152：冻结公平性上下文与旧检查器迁移提示
 
 - 检查范围：P1–P5、P8–P11；人工对照两条评审的复现场景、配方说明、种子保留和装配确认清单。

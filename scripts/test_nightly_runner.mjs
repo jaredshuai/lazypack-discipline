@@ -715,6 +715,262 @@ function casePyLeadingZeroThresholdUsesConsumerValidation(base, bashExe, pythonE
     '02 应按消费者的数值 2 处理并生成队列');
 }
 
+function caseMutmutNightlyRunTestsExitCodeNormalization(base, _bashExe, pythonExe) {
+  const dir = path.join(base, 'run-tests-exit-normalization');
+  const fakePytestDir = path.join(dir, 'fake-pytest-pkg', 'pytest');
+  const brokenPytestDir = path.join(dir, 'broken-pytest-pkg', 'pytest');
+  fs.mkdirSync(fakePytestDir, { recursive: true });
+  fs.mkdirSync(brokenPytestDir, { recursive: true });
+  const stateLog = path.join(dir, 'pytest-state.json');
+
+  // 进程内 fake pytest：验证 run-tests 直接调用 pytest.main() 且不派生子进程
+  fs.writeFileSync(
+    path.join(fakePytestDir, '__init__.py'),
+    [
+      'import json, os, sys, time',
+      'def main(args=None):',
+      '    log_path = os.environ.get("FAKE_PYTEST_STATE_LOG")',
+      '    if log_path:',
+      '        with open(log_path, "w", encoding="utf-8") as handle:',
+      '            json.dump({"pid": os.getpid(), "ppid": os.getppid(), "args": list(args or []), "argv": list(sys.argv), "path0": sys.path[0] if sys.path else None}, handle)',
+      '    mode = os.environ.get("FAKE_PYTEST_MODE", "return")',
+      '    if mode == "hang":',
+      '        sys.stdout.write("READY\\n")',
+      '        sys.stdout.flush()',
+      '        time.sleep(60)',
+      '        return 0',
+      '    if mode == "sysexit":',
+      '        raw = os.environ.get("FAKE_PYTEST_SYSEXIT", "4")',
+      '        raise SystemExit(None if raw == "none" else int(raw))',
+      '    if mode == "raise":',
+      '        raise RuntimeError("synthetic plugin crash")',
+      '    return int(os.environ.get("FAKE_PYTEST_RC", "0"))'
+    ].join('\n') + '\n',
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(brokenPytestDir, '__init__.py'),
+    'raise ImportError("synthetic missing pytest")\n',
+    'utf8'
+  );
+
+  const nightlyScript = path.join(MUTATION_SCRIPTS_DIR, 'mutmut_nightly.py');
+  const pythonPathBase = path.dirname(fakePytestDir);
+  const runSub = (subArgs, extraEnv = {}) => {
+    const env = { ...process.env, ...extraEnv };
+    return spawnSync(pythonExe, [nightlyScript, ...subArgs], {
+      cwd: dir,
+      env,
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: RUNNER_TIMEOUT_MS
+    });
+  };
+
+  // --help 正常退出 0，列出 run-tests 且不再暴露冗余 --exec
+  const helpRes = runSub(['--help']);
+  assertCase(helpRes.status === 0 && helpRes.stdout.includes('run-tests'),
+    `mutmut_nightly.py --help 应退出 0 并列出 run-tests，实际 ${helpRes.status}: ${helpRes.stdout}${helpRes.stderr}`);
+  assertCase(!helpRes.stdout.includes('--exec'),
+    `mutmut_nightly.py --help 不应残留冗余 --exec 选项，实际：${helpRes.stdout}`);
+
+  // 进程内 fake pytest 返回 0/1/2/3/4/5：仅 0 保持 0，其余全部归一为 1，且 PID 一致（零子进程）
+  for (const [rc, expected] of [['0', 0], ['1', 1], ['2', 1], ['3', 1], ['4', 1], ['5', 1]]) {
+    const res = runSub(
+      ['run-tests', '--', '-x', '--assert=plain', '--continue-on-collection-errors'],
+      {
+        PYTHONPATH: pythonPathBase,
+        FAKE_PYTEST_RC: rc,
+        FAKE_PYTEST_STATE_LOG: stateLog
+      }
+    );
+    assertCase(
+      res.status === expected,
+      `run-tests 遇到 pytest 退出码 ${rc} 应归一为 ${expected}，实际 ${res.status}（stderr=${res.stderr}）`
+    );
+    const state = JSON.parse(fs.readFileSync(stateLog, 'utf8'));
+    const sameProcess = process.platform === 'win32'
+      ? (state.pid === res.pid || state.ppid === res.pid)
+      : state.pid === res.pid;
+    assertCase(
+      sameProcess,
+      `pytest.main 应在 mutmut_nightly.py 同进程内执行（spawn pid=${res.pid}, pytest pid=${state.pid}, ppid=${state.ppid}）`
+    );
+    if (rc === '4') {
+      assertCase(
+        res.stderr.includes('exited 4') && res.stderr.includes('normalized to 1'),
+        `退出码 4 归一时应在 stderr 说明来源退出码，实际：${res.stderr}`
+      );
+      assertCase(
+        JSON.stringify(state.args) === JSON.stringify(['-x', '--assert=plain', '--continue-on-collection-errors']),
+        `run-tests 应原样透传 pytest 参数，实际：${JSON.stringify(state.args)}`
+      );
+      assertCase(
+        state.path0 === '',
+        `run-tests 应将 sys.path[0] 对齐为 cwd（""），实际：${JSON.stringify(state.path0)}`
+      );
+    }
+  }
+
+  // 严格同进程断言（绕开 Windows venvlauncher.exe 重定向器）：wrapper 自身 os.getpid() 必须等于 pytest.main 的 os.getpid()
+  // 使用 -B 禁止在 skills/lazypack-setup/assets/ 下生成 __pycache__ 污染包清单检查
+  const strictPidRes = spawnSync(
+    pythonExe,
+    [
+      '-B',
+      '-c',
+      'import importlib.util, os, sys; spec = importlib.util.spec_from_file_location("mn", sys.argv[1]); mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod); print(os.getpid()); sys.exit(mod.main(["run-tests", "--", "-q"]))',
+      nightlyScript
+    ],
+    {
+      cwd: dir,
+      env: { ...process.env, PYTHONPATH: pythonPathBase, FAKE_PYTEST_RC: '4', FAKE_PYTEST_STATE_LOG: stateLog },
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: RUNNER_TIMEOUT_MS
+    }
+  );
+  const strictState = JSON.parse(fs.readFileSync(stateLog, 'utf8'));
+  const strictWrapperPid = Number(strictPidRes.stdout.trim().split(/\r?\n/)[0]);
+  assertCase(
+    strictPidRes.status === 1 && strictState.pid === strictWrapperPid,
+    `run-tests 必须在同一 Python 进程内调用 pytest.main（wrapper=${strictWrapperPid}, pytest=${strictState.pid}, rc=${strictPidRes.status}）`
+  );
+
+  // SystemExit / 未捕获异常 / 导入 pytest 失败均正确归一
+  for (const [val, expected] of [['4', 1], ['0', 0], ['none', 0]]) {
+    const res = runSub(['run-tests'], {
+      PYTHONPATH: pythonPathBase,
+      FAKE_PYTEST_MODE: 'sysexit',
+      FAKE_PYTEST_SYSEXIT: val
+    });
+    assertCase(res.status === expected, `SystemExit(${val}) 应归一为 ${expected}，实际 ${res.status}`);
+  }
+  const crashRes = runSub(['run-tests'], {
+    PYTHONPATH: pythonPathBase,
+    FAKE_PYTEST_MODE: 'raise'
+  });
+  assertCase(crashRes.status === 1 && crashRes.stderr.includes('synthetic plugin crash'),
+    `pytest.main 未捕获异常应退出 1 并输出诊断，实际 ${crashRes.status}: ${crashRes.stderr}`);
+
+  const missingRes = runSub(['run-tests'], {
+    PYTHONPATH: path.dirname(brokenPytestDir)
+  });
+  assertCase(missingRes.status === 1 && missingRes.stderr.includes('无法导入 pytest'),
+    `缺少 pytest 时应退出 1 并输出清晰 stderr，实际 ${missingRes.status}: ${missingRes.stderr}`);
+
+  // 强杀直接 PID（模拟 mutmut 2.5.1 超时 kill()）：POSIX 下经 openpty 验证无孙进程持住 PTY/管道
+  const killCheck = spawnSync(
+    pythonExe,
+    [
+      '-c',
+      [
+        'import os, subprocess, sys, time',
+        'env = os.environ.copy()',
+        'env["PYTHONPATH"] = sys.argv[2]',
+        'env["FAKE_PYTEST_MODE"] = "hang"',
+        'cmd = [sys.executable, sys.argv[1], "run-tests"]',
+        'if os.name == "nt":',
+        '    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)',
+        '    line = p.stdout.readline()',
+        '    assert b"READY" in line, line',
+        '    t0 = time.monotonic()',
+        '    p.kill()',
+        '    rest = p.stdout.read()',
+        '    p.wait(timeout=5)',
+        '    assert time.monotonic() - t0 < 5, "stdout did not close promptly"',
+        'else:',
+        '    master, slave = os.openpty()',
+        '    p = subprocess.Popen(cmd, stdout=slave, stderr=slave, env=env)',
+        '    os.close(slave)',
+        '    buf = b""',
+        '    while b"READY" not in buf:',
+        '        buf += os.read(master, 64)',
+        '    t0 = time.monotonic()',
+        '    p.kill()',
+        '    try:',
+        '        while os.read(master, 64):',
+        '            pass',
+        '    except OSError:',
+        '        pass',
+        '    os.close(master)',
+        '    p.wait(timeout=5)',
+        '    assert time.monotonic() - t0 < 5, "PTY did not close promptly"'
+      ].join('\n'),
+      nightlyScript,
+      pythonPathBase
+    ],
+    { cwd: dir, encoding: 'utf8', windowsHide: true, timeout: 15_000 }
+  );
+  assertCase(
+    killCheck.status === 0,
+    `强杀 run-tests PID 后应立即关闭 PTY/stdout 且无孙进程残留，实际 ${killCheck.status}: ${killCheck.stderr}`
+  );
+
+  // 若当前 Python 解释器安装了真实 pytest，验证真实 exit 0 / exit 1 / exit 4（conftest 崩溃）及同 PID
+  const hasRealPytest = spawnSync(pythonExe, ['-m', 'pytest', '--version'], {
+    cwd: dir,
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 15_000
+  });
+  if (hasRealPytest.status === 0) {
+    const passDir = path.join(dir, 'real-pass');
+    fs.mkdirSync(passDir, { recursive: true });
+    const realPidFile = path.join(passDir, 'real.pid');
+    fs.writeFileSync(
+      path.join(passDir, 'test_pass.py'),
+      `import json, os\ndef test_ok():\n    with open(${JSON.stringify(realPidFile)}, 'w', encoding='utf-8') as f:\n        json.dump({"pid": os.getpid(), "ppid": os.getppid()}, f)\n    assert True\n`,
+      'utf8'
+    );
+    const realPass = spawnSync(pythonExe, [nightlyScript, 'run-tests', '--', '-q'], {
+      cwd: passDir, encoding: 'utf8', windowsHide: true, timeout: 30_000
+    });
+    assertCase(realPass.status === 0, `真实 pytest 全通过应返回 0，实际 ${realPass.status}: ${realPass.stderr}`);
+    const realInfo = JSON.parse(fs.readFileSync(realPidFile, 'utf8'));
+    const realSameProcess = process.platform === 'win32'
+      ? (realInfo.pid === realPass.pid || realInfo.ppid === realPass.pid)
+      : realInfo.pid === realPass.pid;
+    assertCase(
+      realSameProcess,
+      `真实 pytest 应在同进程内执行（spawn pid=${realPass.pid}, pytest pid=${realInfo.pid}, ppid=${realInfo.ppid}）`
+    );
+
+    const failDir = path.join(dir, 'real-fail');
+    fs.mkdirSync(failDir, { recursive: true });
+    fs.writeFileSync(path.join(failDir, 'test_fail.py'), 'def test_bad():\n    assert 1 == 2\n', 'utf8');
+    const realFail = spawnSync(pythonExe, [nightlyScript, 'run-tests', '--', '-q'], {
+      cwd: failDir, encoding: 'utf8', windowsHide: true, timeout: 30_000
+    });
+    assertCase(realFail.status === 1, `真实 pytest 用例失败应返回 1，实际 ${realFail.status}`);
+
+    const crashDir = path.join(dir, 'real-conftest-crash');
+    fs.mkdirSync(crashDir, { recursive: true });
+    fs.writeFileSync(path.join(crashDir, 'conftest.py'), 'import nonexistent_synthetic_dep_148\n', 'utf8');
+    fs.writeFileSync(path.join(crashDir, 'test_dummy.py'), 'def test_ok():\n    assert True\n', 'utf8');
+
+    const rawPytest = spawnSync(
+      pythonExe,
+      ['-m', 'pytest', '-x', '--assert=plain', '--continue-on-collection-errors'],
+      { cwd: crashDir, encoding: 'utf8', windowsHide: true, timeout: 30_000 }
+    );
+    assertCase(
+      rawPytest.status === 4,
+      `基线验证：conftest.py 导入期崩溃时原始 pytest 应返回退出码 4，实际 ${rawPytest.status}`
+    );
+
+    const wrapped = spawnSync(
+      pythonExe,
+      [nightlyScript, 'run-tests', '--', '-x', '--assert=plain', '--continue-on-collection-errors'],
+      { cwd: crashDir, encoding: 'utf8', windowsHide: true, timeout: 30_000 }
+    );
+    assertCase(
+      wrapped.status === 1,
+      `经 mutmut_nightly.py run-tests 包装后，conftest.py 导入崩溃应归一为 1，实际 ${wrapped.status}`
+    );
+  }
+}
+
 function main() {
   const runnerBytes = fs.readFileSync(RUNNER_SRC);
   assertCase(!runnerBytes.includes(13), 'nightly-mutation-runner.sh 必须保持 LF，不得包含 CR 字节');
@@ -771,6 +1027,10 @@ function main() {
     [
       'casePyLeadingZeroThresholdUsesConsumerValidation',
       () => casePyLeadingZeroThresholdUsesConsumerValidation(base, bashExe, pythonExe)
+    ],
+    [
+      'caseMutmutNightlyRunTestsExitCodeNormalization',
+      () => caseMutmutNightlyRunTestsExitCodeNormalization(base, bashExe, pythonExe)
     ]
   ];
 
