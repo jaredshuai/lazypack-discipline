@@ -53,12 +53,14 @@ ok_suspicious/skipped/untested）、源文件路径与 0 基行号（输出统�
 """
 
 import errno
+import io
 import json
 import math
 import os
 import re
 import sqlite3
 import sys
+import tokenize
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -141,7 +143,9 @@ ENTRY_RE = re.compile(
 # mutmut show 的 unified diff 头与 hunk 头。
 DIFF_OLD_RE = re.compile(r'^--- (?:a/)?(?P<path>.+?)\s*$')
 DIFF_NEW_RE = re.compile(r'^\+\+\+ (?:b/)?(?P<path>.+?)\s*$')
-HUNK_RE = re.compile(r'^@@ -(?P<line>\d+)(?:,\d+)? \+\d+(?:,\d+)? @@')
+HUNK_RE = re.compile(
+    r'^@@ -(?P<line>\d+)(?:,(?P<old_count>\d+))? \+\d+(?:,(?P<new_count>\d+))? @@'
+)
 
 # mutmut show all 在每个 diff 前打印的 mutant id 标记。
 SHOW_MARKER_RE = re.compile(r'^#\s*mutant\s+(\d+)\s*$', re.IGNORECASE)
@@ -314,13 +318,36 @@ def _diff_cores(old, new):
     return old[start:end_old], new[start:end_new]
 
 
-NOT_WORD_RE = re.compile(r'(?<![\w])not(?![\w])')
+def _code_not_spans(source):
+    """用 Python 词法分析提取真实代码区（排除字符串与注释）中关键字 `not` 的字符跨度。"""
+    if 'not' not in source:
+        return []
+    line_offsets = []
+    offset = 0
+    for part in source.splitlines(keepends=True):
+        line_offsets.append(offset)
+        offset += len(part)
+    spans = []
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(source).readline):
+            if tok.type == tokenize.NAME and tok.string == 'not':
+                start_row, start_col = tok.start
+                end_row, end_col = tok.end
+                spans.append((line_offsets[start_row - 1] + start_col,
+                              line_offsets[end_row - 1] + end_col))
+    except tokenize.TokenError as err:
+        message = err.args[0] if err.args else ''
+        if 'multi-line statement' in message:
+            return spans
+        return []
+    except IndentationError:
+        return []
+    return spans
 
 
 def _matches_removing_not(source, target):
-    """判断把 source 中任意一个独立单词 `not`（含或不含相邻水平空白）删除后是否等于 target。"""
-    for match in NOT_WORD_RE.finditer(source):
-        start, end = match.span()
+    """判断把 source 中任意一个真实代码关键字 `not`（含或不含相邻水平空白）删除后是否等于 target。"""
+    for start, end in _code_not_spans(source):
         prefix = source[:start]
         suffix = source[end:]
         if prefix + suffix == target:
@@ -333,7 +360,7 @@ def _matches_removing_not(source, target):
 
 
 def _is_not_toggle(left, right):
-    """识别删除或插入独立关键字 `not`（含 `' not '` -> `'  '`、`(not fn)` -> `( fn)`）。"""
+    """识别删除或插入真实代码关键字 `not`（含 `' not '` -> `'  '`、`(not fn)` -> `( fn)`）。"""
     return _matches_removing_not(left, right) or _matches_removing_not(right, left)
 
 
@@ -364,7 +391,7 @@ def _is_mutmut_string_wrap(raw_old, raw_new):
     return raw_new == 'XX' + raw_old + 'XX' or raw_old == 'XX' + raw_new + 'XX'
 
 
-def _classify_tokens(old, new, check_not=True):
+def _classify_tokens(old, new, check_not=True, not_context=None):
     """契约 §4.2 映射表的记号级匹配；命中返回类型，未命中返回 None。"""
     if old == new:
         return None
@@ -376,8 +403,10 @@ def _classify_tokens(old, new, check_not=True):
         return 'LogicalOperator'
     if _is_string_literal_pair(old, new) or _is_mutmut_string_wrap(old, new):
         return 'StringLiteral'
-    if check_not and _is_not_toggle(old, new):
-        return 'NegateCondition'
+    if check_not:
+        ctx_old, ctx_new = not_context if not_context is not None else (old, new)
+        if _is_not_toggle(ctx_old, ctx_new):
+            return 'NegateCondition'
     if old in ARITH_TOKENS and new in ARITH_TOKENS:
         return 'ArithmeticOperator'
     if old in BITWISE_TOKENS and new in BITWISE_TOKENS:
@@ -426,18 +455,18 @@ def _classify_heuristics(old, new):
     return None
 
 
-def classify_mutation(original, mutated):
+def classify_mutation(original, mutated, context_pair=None, pure_deletion=False):
     """归一化 mutationType（§4.2）：先判纯删除与 XX 字符串包裹，再过记号级与启发式。"""
     old = original.strip()
     new = mutated.strip()
-    if mutated == '':
+    if mutated == '' or pure_deletion:
         if old == '':
             return 'Unknown'
         if old.startswith('@'):
             return 'DecoratorRemoval'
-        if old == 'not':
+        if mutated == '' and old == 'not':
             return 'NegateCondition'
-        if old in ('+', '-', '~'):
+        if mutated == '' and old in ('+', '-', '~'):
             return 'UnaryOperator'
         return 'StatementDeletion'
     raw_core_old, raw_core_new = _diff_cores(original, mutated)
@@ -447,7 +476,8 @@ def classify_mutation(original, mutated):
         return 'Unknown'
     core_old = raw_core_old.strip()
     core_new = raw_core_new.strip()
-    result = _classify_tokens(old, new, check_not=True)
+    not_context = (context_pair[0].strip(), context_pair[1].strip()) if context_pair is not None else None
+    result = _classify_tokens(old, new, check_not=True, not_context=not_context)
     if result is not None:
         return result
     if (core_old, core_new) != (old, new):
@@ -477,7 +507,8 @@ def normalize_native_id(raw_value, source_path):
     raise CliError('mutmut nativeId must be an integer or string, got %r (%s)' % (raw_value, source_path))
 
 
-def build_mutant(file_path, line, column, original, mutated, status, source_path, native_id=None):
+def build_mutant(file_path, line, column, original, mutated, status, source_path,
+                 native_id=None, context_pair=None, pure_deletion=False):
     """构造契约 §2 的 mutant 对象并校验字段约束（id 在排序后统一编号，可选保留 nativeId）。"""
     if not isinstance(line, int) or isinstance(line, bool) or line < 1:
         raise CliError('mutant line must be an integer >= 1, got %r for "%s" (%s)' % (line, file_path, source_path))
@@ -491,7 +522,7 @@ def build_mutant(file_path, line, column, original, mutated, status, source_path
         raise CliError('mutant replacement is identical to the original fragment %r for "%s:%s" (%s)' % (original, file_path, line, source_path))
     if status not in EXTRACTED_STATUSES:
         raise CliError('unexpected extracted status %r for "%s:%s" (%s)' % (status, file_path, line, source_path))
-    mutation_type = classify_mutation(original, mutated)
+    mutation_type = classify_mutation(original, mutated, context_pair=context_pair, pure_deletion=pure_deletion)
     if mutation_type == 'Unknown':
         warn('could not classify mutation %r -> %r at %s:%s, using Unknown' % (original, mutated, file_path, line))
     mutant = {
@@ -510,7 +541,7 @@ def build_mutant(file_path, line, column, original, mutated, status, source_path
 
 
 def finalize_diff_block(block, source_path):
-    """收束一个 show diff 块：校验头/行号并提取 -/+ 片段与坐标。"""
+    """收束一个 show diff 块：校验头/hunk 行数并提取 -/+ 片段与坐标。"""
     if block['new_path'] is None and not block['deleted'] and not block['added']:
         return None
     if block['new_path'] is None:
@@ -519,22 +550,52 @@ def finalize_diff_block(block, source_path):
     new_file = normalize_path(block['new_path'], source_path)
     if old_file != new_file:
         raise CliError('diff block headers disagree: "--- %s" vs "+++ %s" (%s)' % (block['path'], block['new_path'], source_path))
-    if not block.get('has_hunk'):
+    if not block['in_hunk']:
         raise CliError('diff block for "%s" has no @@ hunk header (%s)' % (old_file, source_path))
     if not block['deleted']:
         line_hint = block['line'] if block['line'] is not None else block['old_cursor']
         raise CliError('diff block for "%s:%s" is a pure insertion or empty hunk; the unified format requires non-empty original (%s)' % (old_file, line_hint, source_path))
+    context_pair = None
+    pure_deletion = False
     if not block['added']:
-        original = '\n'.join(block['deleted'])
-        mutated = ''
+        for hunk in block['hunks']:
+            if hunk['old_seen'] != hunk['old_count'] or hunk['new_seen'] != hunk['new_count']:
+                raise CliError(
+                    'diff block for "%s:%s" has truncated or mismatched hunk line counts '
+                    '(declared -%d +%d, got -%d +%d) (%s)' % (
+                        old_file, hunk['start_line'],
+                        hunk['old_count'], hunk['new_count'],
+                        hunk['old_seen'], hunk['new_seen'], source_path
+                    )
+                )
+        active_hunks = [h for h in block['hunks'] if any(kind == '-' for kind, _ in h['ops'])]
+        if len(active_hunks) != 1:
+            raise CliError(
+                'diff block for "%s:%s" spans multiple deletion hunks and cannot be represented faithfully (%s)'
+                % (old_file, block['line'], source_path)
+            )
+        ops = active_hunks[0]['ops']
+        del_indices = [idx for idx, (kind, _) in enumerate(ops) if kind == '-']
+        span = ops[del_indices[0]:del_indices[-1] + 1]
+        original = '\n'.join(text for kind, text in span if kind in ('-', ' '))
+        mutated = '\n'.join(text for kind, text in span if kind == ' ')
         column = 1
+        pure_deletion = True
     elif len(block['deleted']) == 1 and len(block['added']) == 1:
-        original, mutated, column = extract_fragment_pair(block['deleted'][0], block['added'][0])
+        old_line = block['deleted'][0]
+        new_line = block['added'][0]
+        original, mutated, column = extract_fragment_pair(old_line, new_line)
+        context_pair = (old_line, new_line)
     else:
         original = '\n'.join(block['deleted'])
         mutated = '\n'.join(block['added'])
         column = 1
-    return {'file': old_file, 'line': block['line'], 'original': original, 'mutated': mutated, 'column': column}
+    result = {'file': old_file, 'line': block['line'], 'original': original, 'mutated': mutated, 'column': column}
+    if context_pair is not None:
+        result['context_pair'] = context_pair
+    if pure_deletion:
+        result['pure_deletion'] = True
+    return result
 
 
 def parse_diff_blocks(text, source_path, collect_markers=False):
@@ -569,8 +630,8 @@ def parse_diff_blocks(text, source_path, collect_markers=False):
             if block is not None:
                 finish(block)
             block = {'path': old_match.group('path'), 'new_path': None, 'line': None,
-                     'deleted': [], 'added': [], 'in_hunk': False, 'has_hunk': False, 'old_cursor': 0,
-                     'marker': pending_marker}
+                     'deleted': [], 'added': [], 'in_hunk': False, 'hunks': [],
+                     'old_cursor': 0, 'marker': pending_marker}
             pending_marker = None
             continue
         if block is None:
@@ -581,10 +642,21 @@ def parse_diff_blocks(text, source_path, collect_markers=False):
             continue
         hunk_match = HUNK_RE.match(line)
         if hunk_match and block['new_path'] is not None:
-            if block['line'] is None:
-                block['old_cursor'] = int(hunk_match.group('line'))
+            start_line = int(hunk_match.group('line'))
+            raw_old_count = hunk_match.group('old_count')
+            raw_new_count = hunk_match.group('new_count')
+            old_count = int(raw_old_count) if raw_old_count is not None else 1
+            new_count = int(raw_new_count) if raw_new_count is not None else 1
+            block['old_cursor'] = start_line
             block['in_hunk'] = True
-            block['has_hunk'] = True
+            block['hunks'].append({
+                'start_line': start_line,
+                'old_count': old_count,
+                'new_count': new_count,
+                'old_seen': 0,
+                'new_seen': 0,
+                'ops': []
+            })
             continue
         if block['new_path'] is not None and block['in_hunk']:
             if SHOW_FILE_HEADER_RE.match(line):
@@ -592,17 +664,32 @@ def parse_diff_blocks(text, source_path, collect_markers=False):
                 finish(block)
                 block = None
                 continue
+            current_hunk = block['hunks'][-1]
+            if line.startswith('\\'):
+                # unified diff 的 "\ No newline at end of file" 标记行不计入行数。
+                continue
             if line.startswith('+'):
                 block['added'].append(line[1:])
+                current_hunk['new_seen'] += 1
+                current_hunk['ops'].append(('+', line[1:]))
                 continue
             if line.startswith('-'):
                 if block['line'] is None:
                     block['line'] = block['old_cursor']
                 block['deleted'].append(line[1:])
                 block['old_cursor'] += 1
+                current_hunk['old_seen'] += 1
+                current_hunk['ops'].append(('-', line[1:]))
                 continue
-            # 上下文行（含空行）推进旧侧行号。
-            block['old_cursor'] += 1
+            if line.startswith(' '):
+                if (current_hunk['old_seen'] < current_hunk['old_count']
+                        or current_hunk['new_seen'] < current_hunk['new_count']):
+                    current_hunk['old_seen'] += 1
+                    current_hunk['new_seen'] += 1
+                    current_hunk['ops'].append((' ', line[1:]))
+                    block['old_cursor'] += 1
+                continue
+            # 块间空行或其他噪声行不计入 hunk 行数。
     if block is not None:
         finish(block)
     return blocks
@@ -654,7 +741,9 @@ def parse_results_entries(text, source_path):
 
 def mutant_from_block(block, status, source_path, native_id=None):
     return build_mutant(block['file'], block['line'], block['column'],
-                        block['original'], block['mutated'], status, source_path, native_id=native_id)
+                        block['original'], block['mutated'], status, source_path,
+                        native_id=native_id, context_pair=block.get('context_pair'),
+                        pure_deletion=block.get('pure_deletion', False))
 
 
 def parse_text_capture(text, source_path):
@@ -939,7 +1028,9 @@ def build_export_candidate(item, status, source_path):
         if block['file'] != file_path:
             warn('export entry file %s disagrees with diff header %s; using the entry file' % (file_path, block['file']))
         return build_mutant(file_path, line if line is not None else block['line'], block['column'],
-                            block['original'], block['mutated'], status, source_path, native_id=raw_native)
+                            block['original'], block['mutated'], status, source_path,
+                            native_id=raw_native, context_pair=block.get('context_pair'),
+                            pure_deletion=block.get('pure_deletion', False))
     raise CliError('survived/suspicious export entry for "%s" needs "original"+"mutated" or "diff" fields (%s)'
                    % (file_path, source_path))
 

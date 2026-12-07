@@ -163,7 +163,7 @@ cp skills/lazypack-setup/assets/mutation/workflows/nightly-mutation-py.yml \
   run: python scripts/mutmut_nightly.py run
 ```
 
-> **mutmut 2.x 配置提醒**：`setup.cfg [mutmut]` 的 `runner` 推荐经 `mutmut_nightly.py run-tests` 包装（`uv run python scripts/mutmut_nightly.py run-tests -- -x --assert=plain --continue-on-collection-errors`，普通 venv/CI 用 `python scripts/mutmut_nightly.py run-tests ...`），把 `conftest.py` 导入期崩溃的 pytest 退出码 `4` 等非零码统一归一为 `1`，避免被误记为 `Survived`（且 `paths_to_mutate` / `runner` 必须单行）；请勿依赖配置文件写 `test_time_multiplier` 或 `test_time_base`，改用上述仓库变量经 CLI 传入（详见 [mutation-testing.md §3.6](mutation-testing.md#36-mutmut-2x-配置示例python)）。
+> **mutmut 2.x 配置提醒**：`setup.cfg [mutmut]` 的 `runner` 推荐经 `mutmut_nightly.py run-tests` 进程内调用 `pytest.main()`（`uv` 项目先 `uv sync` 后优先直指 `.venv/bin/python scripts/mutmut_nightly.py run-tests -- -x --assert=plain --continue-on-collection-errors`，已激活 venv/CI 用 `python`，若确需 `uv run` 须带 `--no-sync`），把 `conftest.py` 导入期崩溃的 pytest 退出码 `4` 等非零码统一归一为 `1` 且不引入额外子进程（且 `paths_to_mutate` / `runner` 必须单行）；请勿依赖配置文件写 `test_time_multiplier` 或 `test_time_base`，改用上述仓库变量经 CLI 传入（详见 [mutation-testing.md §3.6](mutation-testing.md#36-mutmut-2x-配置示例python)）。
 
 3. **导出基线输入并解析统一报告**（runner 与 workflow 共用 `mutmut_nightly.py`，不维护第二份内联导出逻辑）：
 
@@ -1001,7 +1001,7 @@ pip install "mutmut>=2.5.1,<3"
 ```
 
 3. **确认 runner 与配置文件口径**（见 [mutation-testing.md §3.6](mutation-testing.md#36-mutmut-2x-配置示例python)）：
-   - `setup.cfg [mutmut]` 的 `runner` 须经 `mutmut_nightly.py run-tests` 包装（如 `uv run python scripts/mutmut_nightly.py run-tests -- -x --assert=plain --continue-on-collection-errors`），避免测试收集错误（退出码 `2`）或 `conftest.py` 导入期崩溃（退出码 `4`，单靠 `--continue-on-collection-errors` 无法兜住）被 mutmut 2.x 误记为 `Survived`；
+   - `setup.cfg [mutmut]` 的 `runner` 须经 `mutmut_nightly.py run-tests` 进程内包装（优先 `.venv/bin/python scripts/mutmut_nightly.py run-tests -- -x --assert=plain --continue-on-collection-errors` 或已激活 venv 的 `python`，若经 `uv run` 须带 `--no-sync`），避免测试收集错误（退出码 `2`）或 `conftest.py` 导入期崩溃（退出码 `4`，单靠 `--continue-on-collection-errors` 无法兜住）被 mutmut 2.x 误记为 `Survived`；
    - `paths_to_mutate` 与 `runner` 必须写为单行；不存在的路径会被静默丢弃；改 `runner` 后须手动删除 `.mutmut-cache` 再重跑；
    - 请勿在配置文件写 `test_time_multiplier`（会被 2.x CLI 默认值 `2.0` 静默覆盖）或 `test_time_base`（`setup.cfg` 中会被读作字符串触发 `TypeError`），改用 CLI 或环境变量 `MUTMUT_TEST_TIME_MULTIPLIER` / `MUTMUT_TEST_TIME_BASE` 传参；
    - `from __future__ import annotations` 下的 `str | None` → `str & None` 仅在确认注解不被运行时解析时才可豁免；`typing.get_type_hints()` 会对 `str & None` 抛出 `TypeError`，存在该路径时必须补测试，不得用 pragma 或 `.equivalent-mutants.json` 隐藏它。

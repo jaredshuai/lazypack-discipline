@@ -1156,16 +1156,44 @@ def case_pure_deletion_hunks_and_pure_insertion_rejected(base):
         '# mutant 203',
         '--- src/app/worker.py',
         '+++ src/app/worker.py',
-        '@@ -18,3 +18,2 @@',
+        '@@ -18,2 +18,1 @@',
         '-    audit_log("done")',
         '     return result',
         '',
         '# mutant 204',
         '--- src/app/assign.py',
         '+++ src/app/assign.py',
-        '@@ -7,3 +7,2 @@',
+        '@@ -7,2 +7,1 @@',
         '-    flag = True',
         '     return flag',
+        '',
+        '# mutant 206',
+        '--- src/app/single.py',
+        '+++ src/app/single.py',
+        '@@ -1,1 +0,0 @@',
+        '-@cached',
+        '',
+        '# mutant 207',
+        '--- src/app/blank_dec.py',
+        '+++ src/app/blank_dec.py',
+        '@@ -1,7 +1,4 @@',
+        '-@retry(',
+        ' ',
+        '-    max_attempts=3,',
+        '-)',
+        ' def fetch():',
+        '     return 1',
+        ' ',
+        '',
+        '# mutant 208',
+        '--- src/app/interleaved.py',
+        '+++ src/app/interleaved.py',
+        '@@ -1,5 +1,3 @@',
+        '-    stmt_a()',
+        '     keep()',
+        '-    stmt_b()',
+        '     return 1',
+        ' ',
         ''
     ]) + '\n'
     show_path = write_text(dir_path, 'show.txt', show_text)
@@ -1173,7 +1201,7 @@ def case_pure_deletion_hunks_and_pure_insertion_rejected(base):
     report = parse_stdout_json(cli, '纯删除 show diff')
     assert_case(cli['stderr'] == '', '纯删除 hunk 不应产生 Unknown 警告，实际：%r' % cli['stderr'])
     by_file = {m['file']: m for m in report['mutants']}
-    assert_case(len(by_file) == 4, '应保留全部 4 条纯删除变异体，实际 %d' % len(by_file))
+    assert_case(len(by_file) == 7, '应保留全部 7 条纯删除变异体，实际 %d' % len(by_file))
 
     dec1 = by_file['src/app/cache.py']
     assert_case(dec1['mutationType'] == 'DecoratorRemoval' and dec1['mutated'] == ''
@@ -1194,6 +1222,28 @@ def case_pure_deletion_hunks_and_pure_insertion_rejected(base):
     stmt2 = by_file['src/app/assign.py']
     assert_case(stmt2['mutationType'] == 'StatementDeletion' and stmt2['mutated'] == '',
                 '赋值语句纯删除应归类 StatementDeletion 而非 KeywordArgument：%r' % stmt2)
+
+    single = by_file['src/app/single.py']
+    assert_case(single['mutationType'] == 'DecoratorRemoval' and single['mutated'] == '',
+                '零上下文单行删除应归类 DecoratorRemoval：%r' % single)
+
+    # 真实 mutmut 2.5.1 含内部空行的多行装饰器删除：original 须保留内部空行以便原位重放
+    blank_src = '@retry(\n\n    max_attempts=3,\n)\ndef fetch():\n    return 1\n'
+    blank_dec = by_file['src/app/blank_dec.py']
+    assert_case(blank_dec['mutationType'] == 'DecoratorRemoval'
+                and blank_dec['original'] == '@retry(\n\n    max_attempts=3,\n)'
+                and blank_dec['mutated'] == ''
+                and blank_src.replace(blank_dec['original'], blank_dec['mutated'], 1) == '\ndef fetch():\n    return 1\n',
+                '含内部空行的装饰器纯删除应保留空行上下文且可精确重放：%r' % blank_dec)
+
+    # 单 hunk 中夹带保留上下文行的删除：两端均保留中间上下文行且归类 StatementDeletion
+    inter_src = '    stmt_a()\n    keep()\n    stmt_b()\n    return 1\n'
+    inter = by_file['src/app/interleaved.py']
+    assert_case(inter['mutationType'] == 'StatementDeletion'
+                and inter['original'] == '    stmt_a()\n    keep()\n    stmt_b()'
+                and inter['mutated'] == '    keep()'
+                and inter_src.replace(inter['original'], inter['mutated'], 1) == '    keep()\n    return 1\n',
+                '夹带上下文行的纯删除应保留上下文且可精确重放：%r' % inter)
 
     # 缓存 + --show 混合纯删除与常规替换：整条流水线必须正常退出 0
     cache_files = [('src/app/cache.py', 'h1'), ('src/domain/pricing.py', 'h2')]
@@ -1237,6 +1287,57 @@ def case_pure_deletion_hunks_and_pure_insertion_rejected(base):
     assert_case('pure insertion' in insert_cli['stderr'],
                 '纯插入报错应说明 pure insertion，实际：%s' % insert_cli['stderr'])
 
+    # 负例：截断捕获（@@ -1 +1 @@ 缺 + 行，以及带上下文截断、纯删除缺尾行）必须 fail-closed 拒绝
+    truncated_cases = [
+        ('trunc-single.txt', [
+            '--- src/app/price.py',
+            '+++ src/app/price.py',
+            '@@ -1 +1 @@',
+            '-return price + 1',
+            ''
+        ]),
+        ('trunc-context.txt', [
+            '--- src/app/price.py',
+            '+++ src/app/price.py',
+            '@@ -1,3 +1,3 @@',
+            ' def f(x):',
+            '-    return x + 1',
+            ''
+        ]),
+        ('trunc-deletion.txt', [
+            '--- src/app/cache.py',
+            '+++ src/app/cache.py',
+            '@@ -10,4 +10,3 @@',
+            ' ',
+            '-@lru_cache(maxsize=64)',
+            ' def compute(x):',
+            ''
+        ]),
+    ]
+    for fname, lines in truncated_cases:
+        t_path = write_text(dir_path, fname, '\n'.join(lines) + '\n')
+        t_cli = run_cli(['--input', t_path])
+        assert_case(t_cli['status'] == 1, '%s 截断 diff 必须退出码 1，实际 %s' % (fname, t_cli['status']))
+        assert_case('hunk line counts' in t_cli['stderr'],
+                    '%s 报错应指出 hunk 行数不匹配，实际：%s' % (fname, t_cli['stderr']))
+
+    # 负例：跨多个 @@ hunk 的不连续纯删除无法忠实还原中间省略源码，必须拒绝
+    multi_hunk_del = write_text(dir_path, 'multi-hunk-del.txt', '\n'.join([
+        '--- src/app/multi.py',
+        '+++ src/app/multi.py',
+        '@@ -1,2 +1,1 @@',
+        '-@dec_a',
+        ' def a(): pass',
+        '@@ -20,2 +19,1 @@',
+        '-@dec_b',
+        ' def b(): pass',
+        ''
+    ]) + '\n')
+    mh_cli = run_cli(['--input', multi_hunk_del])
+    assert_case(mh_cli['status'] == 1, '多 hunk 纯删除必须退出码 1，实际 %s' % mh_cli['status'])
+    assert_case('multiple deletion hunks' in mh_cli['stderr'],
+                '多 hunk 纯删除报错不符：%s' % mh_cli['stderr'])
+
 
 def case_not_removal_classification_and_negatives(base):
     """Issue #148 #3: 补齐删除 not 的两类真实样本归类，并验证负例不误判。"""
@@ -1248,7 +1349,8 @@ def case_not_removal_classification_and_negatives(base):
         ('src/n04.py', '    if any(not is_ready(item) for item in items):', '    if any( is_ready(item) for item in items):'),
         ('src/n05.py', '    ok = all(not check(v) for v in values)', '    ok = all( check(v) for v in values)'),
         ('src/n06.py', '    if not a and not b:', '    if not a and  b:'),
-        ('src/n07.py', '    return (not flag)', '    return ( flag)')
+        ('src/n07.py', '    return (not flag)', '    return ( flag)'),
+        ('src/n08.py', '    if not ok:  # do not run', '    if  ok:  # do not run')
     ]
     diff_lines = []
     for idx, (fpath, old_line, new_line) in enumerate(positive_samples, 1):
@@ -1271,7 +1373,37 @@ def case_not_removal_classification_and_negatives(base):
         assert_case(mutant['mutationType'] == 'NegateCondition',
                     '%s (%r -> %r) 应归类 NegateCondition，实际 %s' % (fpath, old_line, new_line, mutant['mutationType']))
 
-    # 负例：含 not 子串的标识符不得误判为 NegateCondition；字符串仍为 StringLiteral；is/is not 仍为 EqualityOperator
+    # 负例（unified diff 路径）：字符串字面量与注释里的 not（含片段提取为 ' not ' -> '  ' 时）必须保持 Unknown
+    diff_neg_samples = [
+        ('src/dn01.py', '    return "not found"', '    return " found"', 'Unknown'),
+        ('src/dn02.py', '    return "a not b"', '    return "a  b"', 'Unknown'),
+        ('src/dn03.py', '    # do not run', '    # do  run', 'Unknown'),
+        ('src/dn04.py', '    x = 1  # not used', '    x = 1  #  used', 'Unknown'),
+        ('src/dn05.py', '    if not ok:  # do not run', '    if not ok:  # do  run', 'Unknown'),
+        ('src/dn06.py', '    msg = f"status: not {code}"', '    msg = f"status:  {code}"', 'Unknown'),
+        ('src/dn07.py', '    not inside_triple"""', '     inside_triple"""', 'Unknown'),
+    ]
+    dn_lines = []
+    for idx, (fpath, old_line, new_line, _) in enumerate(diff_neg_samples, 1):
+        dn_lines.extend([
+            '# mutant %d' % idx,
+            '--- %s' % fpath,
+            '+++ %s' % fpath,
+            '@@ -1 +1 @@',
+            '-' + old_line,
+            '+' + new_line,
+            ''
+        ])
+    dn_path = write_text(dir_path, 'diff-neg.txt', '\n'.join(dn_lines) + '\n')
+    dn_cli = run_cli(['--input', dn_path])
+    dn_report = parse_stdout_json(dn_cli, '删除 not 字符串/注释 diff 负例')
+    dn_by_file = {m['file']: m['mutationType'] for m in dn_report['mutants']}
+    for fpath, old_line, new_line, expected in diff_neg_samples:
+        assert_case(dn_by_file[fpath] == expected,
+                    '%s (%r -> %r) 应归类为 %s（不得误判 NegateCondition），实际 %s'
+                    % (fpath, old_line, new_line, expected, dn_by_file[fpath]))
+
+    # 负例（JSON 导出路径）：含 not 子串的标识符、字符串与注释不得误判为 NegateCondition；is/in 仍为 EqualityOperator
     neg_export = {
         'survived': [
             {'file': 'src/neg1.py', 'line': 1, 'original': 'nothing', 'mutated': 'hing'},
@@ -1279,7 +1411,9 @@ def case_not_removal_classification_and_negatives(base):
             {'file': 'src/neg3.py', 'line': 3, 'original': 'cannot', 'mutated': 'can'},
             {'file': 'src/neg4.py', 'line': 4, 'original': '"not found"', 'mutated': '" found"'},
             {'file': 'src/neg5.py', 'line': 5, 'original': 'is', 'mutated': 'is not'},
-            {'file': 'src/neg6.py', 'line': 6, 'original': 'in', 'mutated': 'not in'}
+            {'file': 'src/neg6.py', 'line': 6, 'original': 'in', 'mutated': 'not in'},
+            {'file': 'src/neg7.py', 'line': 7, 'original': 'return "not found"', 'mutated': 'return " found"'},
+            {'file': 'src/neg8.py', 'line': 8, 'original': '# do not run', 'mutated': '# do  run'}
         ]
     }
     neg_path = write_json(dir_path, 'neg.json', neg_export)
@@ -1292,7 +1426,9 @@ def case_not_removal_classification_and_negatives(base):
         ('src/neg3.py', 'Unknown'),
         ('src/neg4.py', 'StringLiteral'),
         ('src/neg5.py', 'EqualityOperator'),
-        ('src/neg6.py', 'EqualityOperator')
+        ('src/neg6.py', 'EqualityOperator'),
+        ('src/neg7.py', 'Unknown'),
+        ('src/neg8.py', 'Unknown')
     ]:
         assert_case(neg_by_file[fpath] == expected,
                     '%s 应归类为 %s，实际 %s' % (fpath, expected, neg_by_file[fpath]))

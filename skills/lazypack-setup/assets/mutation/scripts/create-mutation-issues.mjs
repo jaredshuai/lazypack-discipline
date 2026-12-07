@@ -519,8 +519,8 @@ function validateExemptions(data, filePath) {
   if (!('version' in data)) {
     fail('missing required top-level field "version"');
   }
-  if (data.version !== '1.0') {
-    fail(`unsupported version ${JSON.stringify(data.version)} (only "1.0" is supported)`);
+  if (data.version !== '1.0' && data.version !== '1.1') {
+    fail(`unsupported version ${JSON.stringify(data.version)} (only "1.0" and "1.1" are supported)`);
   }
   if (!('exemptions' in data)) {
     fail('missing required top-level field "exemptions"');

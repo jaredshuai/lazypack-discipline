@@ -2,7 +2,7 @@
 
 本文档定义夜跑变异测试闭环中「等价变异体豁免文件」`.equivalent-mutants.json` 的 JSON 契约。豁免文件记录经人工审查判定为等价的变异体（**等价变异体**：变异改变了代码文本，但在所有可达输入下行为与原代码完全一致，定义见[变异测试运营手册](../quality-gates/mutation-testing.md) §2.1），夜跑管线据此把它们从存活报告中剔除，不再转化为补测 issue。它是运营手册 §2.4 指向的可校验契约：每条豁免用 `file + line + mutationType` 三元组精确定位变异体，用必填的 `reason` 留下可检验的等价论证，用 `exemptedBy` / `exemptedAt` / `reviewRequired` 留下审查留痕。
 
-**契约版本**：1.0（演进规则见 §10）。
+**契约版本**：1.1（演进规则见 §10；1.1 与统一报告契约 v1.3 联动新增 `mutationType` 枚举值 `StatementDeletion`，向后兼容现有 `"version": "1.0"` 豁免文件）。
 
 **状态与边界**：本文档先于实现冻结契约。文中提到的豁免过滤位于 issue 创建脚本（`scripts/create-mutation-issues.mjs`）内部，属夜跑闭环后续施工范围，落地之前本文档只是契约，不表示豁免已自动生效。本仓不运行夜跑闭环，也不安装 Stryker 或 mutmut；识别、审查、记录的人工流程与决策树见[变异测试运营手册](../quality-gates/mutation-testing.md) §2。
 
@@ -64,7 +64,7 @@
 
 | 字段 | 类型 | 必填 | 约束 | 说明 |
 | --- | --- | --- | --- | --- |
-| `version` | string | 是 | 闭合枚举，当前仅 `"1.0"` | 本文件遵循的契约版本。消费者读到枚举外的值必须报错退出（用户错误），不得猜测兼容 |
+| `version` | string | 是 | 闭合枚举，`"1.0"` 或 `"1.1"` | 本文件遵循的契约版本（1.1 向后兼容 1.0）。消费者读到枚举外的值必须报错退出（用户错误），不得猜测兼容 |
 | `exemptions` | array | 是 | 允许空数组 | 豁免条目列表 |
 
 约束：
@@ -80,7 +80,7 @@
 | `id` | string | 是 | `equiv-` 前缀加至少三位数字；文件内唯一；删除后不复用 | 豁免条目记录号（§3.1） |
 | `file` | string | 是 | 项目根相对 POSIX 路径 | 变异体所在源文件（§3.2） |
 | `line` | integer | 是 | ≥ 1 | 变异体所在行，1-based（§3.3） |
-| `mutationType` | string | 是 | 闭合枚举，25 个值 | 归一化后的变异类型，与统一报告同枚举（§3.4） |
+| `mutationType` | string | 是 | 闭合枚举，26 个值 | 归一化后的变异类型，与统一报告同枚举（§3.4） |
 | `reason` | string | 是 | 非空；可检验论证 | 为什么等价，质量要求见 §5 |
 | `exemptedBy` | string | 是 | 非空 | 当前判定的责任人（§3.6） |
 | `exemptedAt` | string | 是 | ISO-8601 UTC，`YYYY-MM-DDTHH:MM:SSZ` | 判定写盘时刻（§3.7） |
@@ -105,7 +105,7 @@
 
 ### 3.4 mutationType
 
-- 必须取[统一格式文档 §4](unified-mutation-report.md) 的 25 值闭合枚举（如 `EqualityOperator`、`ConditionalExpression`、`Block`），不得写工具原生名称（如 Stryker 的 mutator 原名与枚举同名时恰好一致，mutmut 的则必须归一）。语义与归一化映射以该文档 §4 为权威。
+- 必须取[统一格式文档 §4](unified-mutation-report.md) 的 26 值闭合枚举（如 `EqualityOperator`、`ConditionalExpression`、`Block`、`StatementDeletion`），不得写工具原生名称（如 Stryker 的 mutator 原名与枚举同名时恰好一致，mutmut 的则必须归一）。语义与归一化映射以该文档 §4 为权威。
 - 配置级豁免条目（§6.2）记**触发判定的那个变异体**的类型；配置本身排除的其余变异体不会进入统一报告，无须（也无法）逐条登记。
 
 ### 3.5 reason
@@ -270,15 +270,15 @@ reason 必须落到以下至少一种可检验的论证上（与[运营手册 §
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Equivalent Mutants",
-  "description": "夜跑变异测试闭环等价变异体豁免文件契约 v1.0，正文见 docs/formats/equivalent-mutants.md",
+  "description": "夜跑变异测试闭环等价变异体豁免文件契约 v1.1，正文见 docs/formats/equivalent-mutants.md",
   "type": "object",
   "additionalProperties": false,
   "required": ["version", "exemptions"],
   "properties": {
     "version": {
       "type": "string",
-      "enum": ["1.0"],
-      "description": "本文件遵循的契约版本；消费者读到枚举外的值必须报错退出"
+      "enum": ["1.0", "1.1"],
+      "description": "本文件遵循的契约版本（1.1 向后兼容 1.0）；消费者读到枚举外的值必须报错退出"
     },
     "exemptions": {
       "type": "array",
@@ -337,6 +337,7 @@ reason 必须落到以下至少一种可检验的论证上（与[运营手册 §
             "DecoratorRemoval",
             "KeywordArgument",
             "KeywordLiteral",
+            "StatementDeletion",
             "Unknown"
           ]
         },

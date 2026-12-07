@@ -139,9 +139,9 @@
 | [../skills/lazypack-setup/assets/mutation/config/mutation-testing.timer](../skills/lazypack-setup/assets/mutation/config/mutation-testing.timer) | setup 派发工具 | current | 夜跑闭环的 user 级 systemd timer 模板，每天本地时间 02:00 触发同名 service，与 Actions 的 UTC 口径不同 |
 | [quality-gates/mutation-testing.md](quality-gates/mutation-testing.md) | 给 agent 的按需说明 | current | 变异测试运营手册（#42）：阈值冻结策略、等价变异体豁免流程、胶水代码边界 |
 | [quality-gates/nightly-mutation-loop.md](quality-gates/nightly-mutation-loop.md) | 给 agent 的按需说明 | current | 夜跑变异闭环运营指引：GitHub Actions、cron、systemd、VS Code 的设置与基线管理。本仓不运行该闭环，不表示任何目标项目已装配 |
-| [formats/unified-mutation-report.md](formats/unified-mutation-report.md) | 给 agent 的按需说明 | current | 统一变异体报告格式契约 v1.2（新增可选 nativeId），是两个解析器的输出契约 |
+| [formats/unified-mutation-report.md](formats/unified-mutation-report.md) | 给 agent 的按需说明 | current | 统一变异体报告格式契约 v1.3（含 nativeId、纯删除与 StatementDeletion，须配 >=1.2.0 消费者） |
 | [formats/mutation-baseline.md](formats/mutation-baseline.md) | 给 agent 的按需说明 | current | 基线文件契约 v1.0（`.mutation-baseline.json`），是基线工具的读写契约。更换工具或变异范围须重新 init |
-| [formats/equivalent-mutants.md](formats/equivalent-mutants.md) | 给 agent 的按需说明 | current | 等价变异体豁免文件契约 v1.0，是建 issue 工具豁免过滤的读取契约。运营手册 §2.4 直接引用本契约 |
+| [formats/equivalent-mutants.md](formats/equivalent-mutants.md) | 给 agent 的按需说明 | current | 等价变异体豁免文件契约 v1.1（向后兼容 1.0，含 StatementDeletion），建 issue 工具读取契约 |
 | [formats/mutation-issue-template.md](formats/mutation-issue-template.md) | 给 agent 的按需说明 | current | 补测 issue 模板契约 v1.1（新增行聚类总览与 nativeId）：产出 GitHub issue 与队列文件，是建 issue 工具输出契约 |
 | [../CHANGELOG.md](../CHANGELOG.md) | 本仓对外变更记录 | current | 本仓对外变更记录，非受管文件。版本区段由 `changelog.mjs release` 从提交历史编译；手动运行，文件存在不等于后续区段会自动生成 |
 | [agents/changelog-tool.md](agents/changelog-tool.md) | 给 agent 的按需说明 | current | `templates/changelog.mjs` 的唯一判定口径：子命令、退出码、check 结构、release 的提交映射与 setup 播种边界 |

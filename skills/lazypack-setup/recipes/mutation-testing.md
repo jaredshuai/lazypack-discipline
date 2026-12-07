@@ -118,9 +118,13 @@ multi_language_priority: 0
 
 由于 setup 坚持零外部配置写入原则（由项目在 `setup.cfg` `[mutmut]` 或 `pyproject.toml` `[tool.mutmut]` 中管理），配置与运营 mutmut 2.x 时务必遵守以下已实证约束：
 
-1. **pytest `runner` 退出码归一（防止退出码 `4` 误判假存活）**：mutmut 2.x 的 `tests_pass` 仅将退出码 `1` 视为测试失败；测试收集期崩溃会返回退出码 `2`（可用 `--continue-on-collection-errors` 转为 `1`），但当变异破坏模块顶层导入或装饰器导致 `conftest.py` 导入期崩溃时，pytest 在收集之前即返回退出码 `4`，单靠 `--continue-on-collection-errors` 无法兜住，会被 mutmut 2.x 误记为 `Survived`（假存活）。推荐用随包分发的 `mutmut_nightly.py run-tests` 将所有非零退出码统一归一为 `1`（零 Docker，Python 项目遵循 `uv run` 约定）：
-   - `uv` 项目：`runner = uv run python scripts/mutmut_nightly.py run-tests -- -x --assert=plain --continue-on-collection-errors`
-   - 普通 venv / CI：`runner = python scripts/mutmut_nightly.py run-tests -- -x --assert=plain --continue-on-collection-errors`
+1. **pytest `runner` 退出码归一（防止退出码 `4` 误判假存活，且进程内执行保超时）**：mutmut 2.x 的 `tests_pass` 仅将退出码 `1` 视为测试失败；测试收集期崩溃会返回退出码 `2`（可用 `--continue-on-collection-errors` 转为 `1`），但当变异破坏模块顶层导入或装饰器导致 `conftest.py` 导入期崩溃时，pytest 在收集之前即返回退出码 `4`，单靠 `--continue-on-collection-errors` 无法兜住，会被 mutmut 2.x 误记为 `Survived`（假存活）。推荐用随包分发的 `mutmut_nightly.py run-tests`（**进程内**直接调用 `pytest.main()`，不派生子进程，避免 POSIX 上 `mutmut 2.x` 超时 `kill()` 留下持有 PTY 的孙进程）将所有非零退出码统一归一为 `1`（零 Docker）：
+   - `uv` 项目（**推荐**，先 `uv sync` 备好环境再直指 venv Python，避免 `uv run` 外层父进程拦截 POSIX 超时 SIGKILL）：
+     `runner = .venv/bin/python scripts/mutmut_nightly.py run-tests -- -x --assert=plain --continue-on-collection-errors`
+   - 已激活 venv / CI：
+     `runner = python scripts/mutmut_nightly.py run-tests -- -x --assert=plain --continue-on-collection-errors`
+   - 若确需经 `uv run` 调用（须遵循 §7.1 加 `--no-sync` 避免逐变异体同步依赖；注意 POSIX 下外层 `uv` 父进程可能使 `mutmut 2.x` 超时仅杀死 `uv`）：
+     `runner = uv run --no-sync python scripts/mutmut_nightly.py run-tests -- -x --assert=plain --continue-on-collection-errors`
 2. **`test_time_multiplier` 与 `test_time_base` 陷阱**：mutmut 2.x 仅在 CLI 参数取假值时才回退读配置文件，而 CLI 默认 `--test-time-multiplier=2.0` 恒真，导致写在配置里的 `test_time_multiplier` 被静默忽略；`setup.cfg` 中写 `test_time_base` 还会被 `ConfigParser` 读成字符串触发 `TypeError`。必须改用 CLI 参数或通过 `MUTMUT_TEST_TIME_MULTIPLIER` / `MUTMUT_TEST_TIME_BASE` 环境变量经 `nightly-mutation-runner.sh` / workflow 传参。
 3. **`paths_to_mutate` 与 `runner` 必须单行**：`ConfigParser` 会保留多行续行值中的 `\n`，导致路径拆分异常或命令失效；多路径请写在同一行并用逗号分隔（如 `paths_to_mutate = src/domain/,src/services/`）。
 4. **不存在的路径会被静默丢弃**：mutmut 2.x 按路径存在性过滤 `paths_to_mutate`，写错目录名不会报错而是静默跳过。首次配置后须核对 `mutmut results` 或 `.mutmut-cache` 实际纳入的文件列表。
@@ -200,7 +204,8 @@ multi_language_priority: 0
 → 源仓库版本：1.2.0
 → 提示：
   ℹ️ 变异测试工具有新版本可用：1.1.0 → 1.2.0
-     要升级：删除 scripts/ 下的这 5 个脚本后重跑 setup
+     要升级：删除 scripts/ 下的这 5 个脚本后重跑 setup；
+     同时按 §3.4 将 setup.cfg / pyproject.toml 中的 mutmut runner 改为 scripts/mutmut_nightly.py run-tests ... 并删除旧 .mutmut-cache 后重跑（setup 不改写工具私有配置）
 → 继续其他 setup 流程
 ```
 
@@ -232,9 +237,10 @@ multi_language_priority: 0
 ### 4.5 升级路径
 
 用户想升级工具脚本时：
-1. 手动删除 `scripts/` 下的 5 个脚本（mutation-baseline.mjs, parse-stryker-report.mjs, parse_mutmut_report.py, mutmut_nightly.py, create-mutation-issues.mjs）
+1. 手动删除 `scripts/` 下的 5 个脚本（`mutation-baseline.mjs`, `parse-stryker-report.mjs`, `parse_mutmut_report.py`, `mutmut_nightly.py`, `create-mutation-issues.mjs`）
 2. 重跑 `/lazypack-setup`，选择"启用变异测试"
 3. Setup 会自动复制最新版本的 5 个脚本
+4. **同步迁移 Python `runner` 并清缓存**（因本配方遵循零配置写入原则，setup 不会改写既有 `setup.cfg` / `pyproject.toml`）：从 1.0.x / 1.1.x 升级到 1.2.0 时，按 §3.4 将 `[mutmut]` / `[tool.mutmut]` 的 `runner` 更新为 `.venv/bin/python scripts/mutmut_nightly.py run-tests -- -x --assert=plain --continue-on-collection-errors`（已激活 venv/CI 用 `python`，若经 `uv run` 须带 `--no-sync`），并执行 `rm -f .mutmut-cache` 清除旧缓存中的历史假存活状态后再重跑
 
 或：
 - 手动从 lazypack-discipline 复制单个/全部脚本到目标项目 `scripts/`

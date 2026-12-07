@@ -1538,6 +1538,34 @@ function casePureDeletionMutantsAcceptedAndRendered(base) {
   const badCli = runCli(['--input', badInput, '--dry-run'], dir);
   assertCase(badCli.status === 1 && /mutated/i.test(badCli.stderr),
     `非字符串 mutated 仍应拒绝，实际 ${badCli.status}: ${badCli.stderr}`);
+
+  // 豁免契约 v1.1 与向后兼容的 v1.0 均接受 StatementDeletion
+  for (const exVer of ['1.0', '1.1']) {
+    const exDir = makeCaseDir(dir, `exempt-v${exVer}`);
+    const exInput = writeJson(exDir, 'report.json', report);
+    const exFile = writeJson(exDir, 'exemptions.json', {
+      version: exVer,
+      exemptions: [
+        {
+          id: 'equiv-001',
+          file: 'src/app/cache.py',
+          line: 14,
+          mutationType: 'StatementDeletion',
+          reason: '回归夹具：仅记录调试日志，无业务状态或输出副作用。',
+          exemptedBy: 'test',
+          exemptedAt: '2026-12-07T00:00:00Z',
+          reviewRequired: false
+        }
+      ]
+    });
+    const exCli = runCli(['--input', exInput, '--exemptions', exFile, '--dry-run'], exDir);
+    assertCase(exCli.status === 0, `version=${exVer} 的 StatementDeletion 豁免应通过，实际 ${exCli.status}: ${exCli.stderr}`);
+    const filteredQueue = JSON.parse(fs.readFileSync(queuePath(exDir, 'src/app/cache.py'), 'utf8'));
+    assertCase(
+      filteredQueue.mutants.length === 1 && filteredQueue.mutants[0].mutationType === 'DecoratorRemoval',
+      `version=${exVer} 应剔除 StatementDeletion 仅留 DecoratorRemoval，实际 ${JSON.stringify(filteredQueue.mutants)}`
+    );
+  }
 }
 
 /* ------------------------------------------------------------------ */

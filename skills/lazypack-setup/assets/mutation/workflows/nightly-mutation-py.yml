@@ -15,9 +15,12 @@
 #      mutmut 2.x 的 tests_pass 仅将退出码 1 视作测试失败，当变异破坏模块顶层
 #      导入或装饰器导致 conftest.py 导入期崩溃时，pytest 返回退出码 4（早于收集
 #      阶段，单靠 --continue-on-collection-errors 无法兜住），会被误记为假存活
-#      Survived。推荐将 runner 包装为 mutmut_nightly.py run-tests 归一非零退出码：
-#        uv 项目：runner = uv run python scripts/mutmut_nightly.py run-tests -- -x --assert=plain --continue-on-collection-errors
-#        普通 venv/CI：runner = python scripts/mutmut_nightly.py run-tests -- -x --assert=plain --continue-on-collection-errors
+#      Survived。推荐将 runner 包装为 mutmut_nightly.py run-tests（进程内调用
+#      pytest.main()，不派生额外子进程，确保 POSIX 超时 SIGKILL 直达测试进程）：
+#        已激活 venv / CI：runner = python scripts/mutmut_nightly.py run-tests -- -x --assert=plain --continue-on-collection-errors
+#        uv 项目（先 uv sync，优先直指 venv 避免 uv 外层父进程拦截超时信号）：
+#          runner = .venv/bin/python scripts/mutmut_nightly.py run-tests -- -x --assert=plain --continue-on-collection-errors
+#          （若确需经 uv run 调用，须加 --no-sync：uv run --no-sync python scripts/mutmut_nightly.py run-tests -- -x --assert=plain --continue-on-collection-errors）
 #      勿在 setup.cfg 写 test_time_base（会读成字符串触发 TypeError），
 #      也勿依赖配置文件中的 test_time_multiplier（2.x CLI 默认值 2.0 会忽略它）—
 #      需要调整时在仓库 Variables 配置 MUTMUT_TEST_TIME_MULTIPLIER /
