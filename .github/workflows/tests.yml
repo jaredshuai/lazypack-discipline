@@ -62,7 +62,7 @@ jobs:
           node-version: '24'
 
       - name: Run clean-room install, setup pipeline and hook install tests
-        run: node scripts/run_tests.mjs test_clean_room_install test_setup_helper test_verify_hook_install test_formal_verification
+        run: node scripts/run_tests.mjs test_clean_room_install test_setup_helper test_verify_hook_install test_formal_verification test_command_guardrails
 
   integration:
     name: integration (nightly mutation loop)

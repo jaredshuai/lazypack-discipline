@@ -1,0 +1,40 @@
+{
+  "schema": "lazypack-unit/1",
+  "id": "command-guardrails",
+  "version": "0.1.0",
+  "kind": "recipe",
+  "card": "command-guardrails.md",
+  "applies_when": [
+    { "probe": "command-exists", "command": "node" }
+  ],
+  "provides": [
+    "command-guardrails",
+    "directory-write-lock"
+  ],
+  "files": [
+    { "source": "assets/command-guardrails/guardrails/README.md", "target": "guardrails/README.md", "mode": "0644", "managed": false },
+    { "source": "assets/command-guardrails/scripts/guardrails/guardrails.mjs", "target": "scripts/guardrails/guardrails.mjs", "mode": "0644", "managed": false },
+    { "source": "assets/command-guardrails/scripts/guardrails/check-command.sh", "target": "scripts/guardrails/check-command.sh", "mode": "0755", "managed": false },
+    { "source": "assets/command-guardrails/scripts/guardrails/check-command.ps1", "target": "scripts/guardrails/check-command.ps1", "mode": "0644", "managed": false }
+  ],
+  "verify": [
+    { "command": "node scripts/guardrails/guardrails.mjs --verify-static", "expect_exit": 0, "cwd": "target-root" },
+    { "command": "node scripts/guardrails/guardrails.mjs --check-invalid-fixture", "expect_exit": 1, "cwd": "target-root" }
+  ],
+  "evidence": [
+    {
+      "kind": "fixture-test",
+      "platform": "windows",
+      "environment": "Windows 11, Orca, Node 24.21.0, PowerShell 7.6.11, Git 2.55.0",
+      "date": "2026-12-12",
+      "unit_version": "0.1.0",
+      "scope": "临时仓播种四项种子并实跑两条 verify、引号截断/嵌套子 Shell 绕过、fail-closed、Bash+PowerShell 两档规则与目录写锁回归及 setup 管线显式授权/常驻 +0 字节；非独立业务仓试点或 host-acceptance。",
+      "source": "https://github.com/jaredshuai/lazypack-discipline/issues/153#issuecomment-7630076632"
+    }
+  ],
+  "rules": [
+    "command-guardrails.md §1",
+    "command-guardrails.md §2",
+    "command-guardrails.md §3"
+  ]
+}

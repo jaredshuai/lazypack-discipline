@@ -588,7 +588,8 @@ function normalizeOptionalRecipeChoice(raw, { declineTag }) {
 // Both normalization and planning consult the same explicit answer, never the old recipe list.
 export const explicitRecipeSteps = Object.freeze([
   { id: 'formal-verification', key: '3.E.formal_verification', declineTag: 'formal-recipe-declined' },
-  { id: 'property-testing', key: '3.F.property_testing', declineTag: 'property-recipe-declined' }
+  { id: 'property-testing', key: '3.F.property_testing', declineTag: 'property-recipe-declined' },
+  { id: 'command-guardrails', key: '3.G.command_guardrails', declineTag: 'command-guardrails-declined' }
 ]);
 
 // Only reason is free-form metadata; an unknown key must never grant consent.

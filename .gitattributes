@@ -5,3 +5,4 @@ skills/lazypack-setup/assets/mutation/config/* text eol=lf
 
 # setup native Hook template must remain executable by Git for Windows.
 skills/lazypack-setup/templates/pre-commit.sh text eol=lf
+skills/lazypack-setup/assets/command-guardrails/scripts/guardrails/*.sh text eol=lf

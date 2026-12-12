@@ -17,7 +17,7 @@
  *       (schema lazypack-facts/1, covers [7])，状态固定在 hook:.githooks/pre-commit；
  *       valid / no-provenance 时另出四个 hook-slot 事实。不写目标仓，不执行 Hook。
  *   normalize-answers --cwd <repoRoot> --answers <raw.json> [--facts <facts.json>] [--readback <readback.json>] [--out <answers.json>]
- *       第 3 步回答校验与条件分支归一（留存 3.A、门禁 3.B、UI 3.C、执行方法层 3.D、有限模型 3.E、属性测试 3.F），并输出预置提示标记。
+ *       第 3 步回答校验与条件分支归一（留存 3.A、门禁 3.B、UI 3.C、执行方法层 3.D、有限模型 3.E、属性测试 3.F、命令护栏 3.G），并输出预置提示标记。
  *   plan --cwd <repoRoot> --facts <facts.json> --answers <answers.json> [--readback <readback.json>] [--out <plan.json>]
  *       重扫目标仓并与事实文件的 machineFp 比对，一致才出计划 (schema lazypack-plan/1)；
  *       带 --readback 时重跑读回比对，Hook 有命令以 Hook 为准；
@@ -1744,7 +1744,14 @@ function loadBundledRecipe(recipeId) {
     if (!safeSource.startsWith(expectedPrefix)) {
       throw new CliError(EXIT.ERROR, `${contractRel} files[${index}].source 必须位于 ${expectedPrefix}`);
     }
-    return { source: safeSource, target: safeTarget };
+    let mode;
+    if (entry.mode !== undefined) {
+      if (typeof entry.mode !== 'string' || !/^0[0-7]{3}$/.test(entry.mode)) {
+        throw new CliError(EXIT.ERROR, `${contractRel} files[${index}].mode 必须是四位八进制串，收到 ${JSON.stringify(entry.mode)}`);
+      }
+      mode = entry.mode;
+    }
+    return { source: safeSource, target: safeTarget, ...(mode ? { mode } : {}) };
   });
   return {files, verify: unit.verify};
 }
@@ -1754,6 +1761,16 @@ function allowedRecipeSeedMap(recipes = []) {
   for (const recipeId of recipes) {
     for (const entry of loadBundledRecipe(recipeId).files) {
       map.set(entry.source, entry.target);
+    }
+  }
+  return map;
+}
+
+function allowedRecipeSeedModeMap(recipes = []) {
+  const map = new Map();
+  for (const recipeId of recipes) {
+    for (const entry of loadBundledRecipe(recipeId).files) {
+      if (entry.mode) map.set(entry.source, entry.mode);
     }
   }
   return map;
@@ -2970,6 +2987,7 @@ function validateManifestPatchAction(action, safePath) {
 function validatePlanActions(actions, { recipes = [], conditional = null } = {}) {
   if (!Array.isArray(actions)) throw new CliError(EXIT.ERROR, 'PLAN_INTEGRITY_BLOCKED: 计划缺少 actions 数组');
   const recipeSeeds = allowedRecipeSeedMap(recipes);
+  const recipeSeedModes = allowedRecipeSeedModeMap(recipes);
   const seenSeedSources = new Set();
   const seenPaths = new Set();
   const dirPaths = [];
@@ -3166,6 +3184,14 @@ function validatePlanActions(actions, { recipes = [], conditional = null } = {})
       phase = 4;
       if (typeof action.sourceSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(action.sourceSha256)) {
         throw new CliError(EXIT.ERROR, `PLAN_ACTION_INVALID: 种子动作 ${safePath} 缺少 sourceSha256`);
+      }
+      const declaredMode = recipeSeedModes.get(action.source);
+      if (declaredMode !== undefined) {
+        if (action.mode !== declaredMode) {
+          throw new CliError(EXIT.ERROR, `PLAN_ACTION_INVALID: 种子动作 ${safePath} 的 mode 必须与契约一致（预期 ${declaredMode}）`);
+        }
+      } else if (action.mode !== undefined) {
+        throw new CliError(EXIT.ERROR, `PLAN_ACTION_INVALID: 种子动作 ${safePath} 不允许指定未声明的 mode`);
       }
       seenSeedSources.add(action.source);
       filePaths.push(safePath);
@@ -3515,7 +3541,7 @@ export function buildSetupActions({ cwd, answers, plannedSlots = [] }) {
   }
 
   if (stage === 'all' || stage === 'layer0') {
-    const seedSource = (source, targetPath, { recipes: seedRecipes = [] } = {}) => {
+    const seedSource = (source, targetPath, { recipes: seedRecipes = [], mode } = {}) => {
       const bundled = resolveBundledTemplate(source, { recipes: seedRecipes });
       const { safeRel, stat } = resolveSafeRepoTarget(repoRoot, targetPath, { expectedKind: 'file' });
       actions.push({
@@ -3523,6 +3549,7 @@ export function buildSetupActions({ cwd, answers, plannedSlots = [] }) {
         source,
         sourceSha256: bundled.sha256,
         path: safeRel,
+        ...(mode ? { mode } : {}),
         effect: stat ? 'preserve' : 'create'
       });
     };
@@ -3532,7 +3559,7 @@ export function buildSetupActions({ cwd, answers, plannedSlots = [] }) {
     seed('section9-discussion-protocol.md', 'docs/agents/section9-discussion-protocol.md');
     for (const recipeId of effectiveRecipes) {
       for (const entry of loadBundledRecipe(recipeId).files) {
-        seedSource(entry.source, entry.target, { recipes: [recipeId] });
+        seedSource(entry.source, entry.target, { recipes: [recipeId], mode: entry.mode });
       }
     }
     if (retention.status === 'configured' && retention.policy.dimensions.includes('ideas')) {
@@ -5082,8 +5109,11 @@ export function executePlan({ cwd, plan, approvedFp, baselinePath = null, execut
             }
             throw err;
           }
+          if (action.mode && process.platform !== 'win32') {
+            fs.chmodSync(abs, Number.parseInt(action.mode, 8));
+          }
           markAgentFileWritten(action.path);
-          results.push({ path: action.path, action: action.action, status: 'created' });
+          results.push({ path: action.path, action: action.action, status: 'created', ...(action.mode ? { mode: action.mode } : {}) });
         }
       } else if (action.action === 'directory-create-if-absent') {
         const expectedEntry = plan.targetBaseline[action.path];
@@ -5760,6 +5790,17 @@ function inspectActionEndState(repoRoot, action, baselineEntry, ctx = {}) {
       case 'seed-copy-if-absent': {
         if (!stat?.isFile()) return outcome('absent', false);
         const matchesSource = sha256Hex(fs.readFileSync(abs)) === action.sourceSha256;
+        if (action.effect === 'create' && action.mode && process.platform !== 'win32') {
+          const actualMode = octal3(stat.mode & 0o777);
+          const expectedMode = action.mode.slice(-3);
+          const modeMatches = actualMode === expectedMode;
+          const ok = matchesSource && modeMatches;
+          return outcome(ok ? 'present' : !matchesSource ? 'mismatch' : 'mode-mismatch', ok, {
+            matchesSource,
+            mode: actualMode,
+            expectedMode: action.mode
+          });
+        }
         const ok = action.effect === 'create' ? matchesSource : true;
         return outcome(ok ? 'present' : 'mismatch', ok, { matchesSource });
       }
@@ -5977,7 +6018,8 @@ export function verifyPlan({ cwd, plan, baselinePath = null, executionPath = nul
 
   for (const [recipeId, checkId, target, args] of [
     ['formal-verification', 'formal-static', 'scripts/formal/check-models.mjs', ['--allow-unmodeled']],
-    ['property-testing', 'property-static', 'scripts/property/check-properties.mjs', ['--allow-unconfigured']]
+    ['property-testing', 'property-static', 'scripts/property/check-properties.mjs', ['--allow-unconfigured']],
+    ['command-guardrails', 'guardrails-static', 'scripts/guardrails/guardrails.mjs', ['--verify-static']]
   ]) {
     if (!selectedRecipes.includes(recipeId)) continue;
     const unit = loadBundledRecipe(recipeId);
