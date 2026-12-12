@@ -19,7 +19,7 @@
     },
     {
       "path": "assets/command-guardrails/scripts/guardrails/guardrails.mjs",
-      "sha256": "dc8b9417a2b185a5c79eddefac3e4b2fe17e6952b22a5ad4e46e61cac96543e2"
+      "sha256": "9e4694f52e85046fb648f77ac56bd36a53b52402433c06ec9b2bfe005505eefb"
     },
     {
       "path": "assets/execution-playbooks/.agents/playbooks/autonomous-run.md",

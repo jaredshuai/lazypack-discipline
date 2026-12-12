@@ -487,6 +487,25 @@ test('P1-8/P2-4: thin wrappers validate decision envelope, preserve Windows trai
     assertHookEnvelope(badJson, 'ask', 'ps invalid output envelope');
     assert.equal(badJson.code, 'FAIL_CLOSED_INVALID_OUTPUT');
 
+    // --root --help and nonexistent --root must fail-closed (never silently allow)
+    const psHelpFlagRun = spawnSync(psBin, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', psWrapper, '--root', '--help'], {
+      cwd: dir,
+      input: allowPayload,
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    assert.equal(psHelpFlagRun.status, 0, psHelpFlagRun.stderr);
+    assertHookEnvelope(JSON.parse(psHelpFlagRun.stdout.trim()), 'ask', 'ps --root --help');
+
+    const psMissingRootRun = spawnSync(psBin, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', psWrapper, '--root', path.join(dir, 'no-such-dir')], {
+      cwd: dir,
+      input: allowPayload,
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    assert.equal(psMissingRootRun.status, 0, psMissingRootRun.stderr);
+    assertHookEnvelope(JSON.parse(psMissingRootRun.stdout.trim()), 'ask', 'ps nonexistent --root');
+
     // P1-8: Windows trailing backslash in quoted path with spaces followed by --lock-file
     const spacedRoot = path.join(dir, 'Work Trees');
     const externalLock = path.join(dir, 'ext-lock.json');

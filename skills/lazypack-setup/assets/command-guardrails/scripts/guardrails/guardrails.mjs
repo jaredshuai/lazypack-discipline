@@ -3986,6 +3986,7 @@ function parseCliArgs(argv) {
   const opts = { allow: [] };
   const valueFlags = new Set(['--root', '--lock-file', '--allow', '--reason', '--path', '--command', '--shell']);
   const boolFlags = new Set(['--stdin', '--hook-exit', '--case-insensitive', '--force']);
+  const reservedFlags = new Set([...valueFlags, ...boolFlags, '--help', '-h']);
 
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
@@ -3994,6 +3995,9 @@ function parseCliArgs(argv) {
         throw new Error(`Missing value for option: ${a}`);
       }
       const val = argv[++i];
+      if (a !== '--command' && a !== '--reason' && reservedFlags.has(val)) {
+        throw new Error(`Missing value for option: ${a} (got flag ${val})`);
+      }
       if (a === '--root') opts.root = val;
       else if (a === '--lock-file') opts.lockFile = val;
       else if (a === '--allow') opts.allow.push(val);
@@ -4057,6 +4061,13 @@ function main() {
 
   if (cmd === 'hook') {
     try {
+      if (opts.root) {
+        const rootSt = fs.statSync(rootDir, { throwIfNoEntry: false });
+        if (!rootSt || !rootSt.isDirectory()) {
+          console.log(JSON.stringify(makeDecision('ask', 'FAIL_CLOSED_INVALID_ROOT', `Fail-closed: explicit --root directory does not exist: ${opts.root}`)));
+          return;
+        }
+      }
       const { text: stdinText, tooLarge } = readStdinBounded(MAX_STDIN_BYTES);
       if (tooLarge) {
         console.log(JSON.stringify(makeDecision('ask', 'FAIL_CLOSED_INPUT_TOO_LARGE', `Fail-closed: PreToolUse stdin exceeded ${MAX_STDIN_BYTES} byte safety limit.`)));
