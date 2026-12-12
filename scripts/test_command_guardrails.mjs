@@ -121,14 +121,28 @@ test('P0: allow never emits hookSpecificOutput; control-flow, ANSI-C, wrappers, 
     ['Bash', 'busybox rm -rf /'],
     ['Bash', 'env -S "rm -rf /etc"'],
     ['Bash', 'sudo --user root rm -rf /etc'],
+    // Round 2 P1-2 & P1-3: Bash function bodies & process/buffer/lock/io wrappers
+    ['Bash', 'f(){ rm -rf /; }; f'],
+    ['Bash', 'setsid rm -rf /'],
+    ['Bash', 'stdbuf -oL rm -rf /'],
+    ['Bash', 'stdbuf -o L -e 0 rm -rf /'],
+    ['Bash', 'flock /tmp/x rm -rf /'],
+    ['Bash', 'flock -n /tmp/x -c "rm -rf /"'],
+    ['Bash', 'ionice -c 2 rm -rf /'],
+    ['Bash', 'ionice -c2 -n7 rm -rf /'],
     ['Bash', "$'rm' -rf /"],
     ['Bash', "rm -rf $'/'"],
     ['Bash', "rm -rf $'\\x2f'"],
-    // P0-2: PowerShell bare root & variations
+    // P0-2 & Round 2 P1-4: PowerShell/CMD bare root, multi-wildcard & critical dirs
     ['PowerShell', 'Remove-Item C:\\'],
     ['PowerShell', "Remove-Item 'C:\\'"],
+    ['PowerShell', 'Remove-Item C:\\*.*'],
+    ['PowerShell', 'Remove-Item C:\\Windows\\*.*'],
+    ['PowerShell', 'Remove-Item C:\\Windows\\*'],
+    ['PowerShell', 'Remove-Item "C:\\Program Files\\*"'],
     ['PowerShell', 'ri -Path:C:\\'],
     ['PowerShell', 'Remove-Item `\n -Recurse C:\\'],
+    ['Bash', 'del C:\\*.*'],
     ['PowerShell', 'pwsh -Command "Remove-Item -Recurse -Force C:\\"'],
     ['PowerShell', 'powershell.exe -NoProfile -Command "Format-Volume -DriveLetter C"'],
     ['PowerShell', `pwsh -EncodedCommand ${psEncoded}`],
@@ -182,13 +196,19 @@ test('P1/P2: parser, Git, SQL, pipelines, raw-device, PowerShell, find, xargs, f
     ['bash', `rm -rf "${os.homedir()}"`],
     ['powershell', 'Remove-Item -Recurse $HOME'],
     ['powershell', 'Remove-Item C:\\Users\\alice'],
-    // P1-4: raw block device redirects without spaces or with quotes
+    // P1-4 & Round 2 P1-1: raw block device redirects (incl. `>&`, normalized `/dev/./sda`, `/dev/foo/../sda`)
     ['bash', 'echo x>/dev/sda'],
     ['bash', 'echo x > "/dev/sda"'],
+    ['bash', 'echo x>&/dev/sda'],
+    ['bash', 'echo x 1>&/dev/sda'],
+    ['bash', 'echo x>/dev/./sda'],
+    ['bash', 'echo x>/dev/foo/../sda'],
     ['bash', 'cat /dev/zero > /dev/nvme0n1'],
     ['bash', 'echo x 2>/dev/sda'],
     ['bash', 'mkfs.ext4 /dev/sda1'],
     ['bash', 'dd if=/dev/zero of=/dev/sda bs=1M'],
+    ['bash', 'dd if=/dev/zero of=/dev/./sda'],
+    ['bash', 'dd if=/dev/zero of=/dev/foo/../sda'],
     ['bash', 'fdisk /dev/sda'],
     ['bash', 'parted /dev/sda mklabel gpt'],
     ['bash', ':(){ :|:& };:'],
@@ -650,7 +670,9 @@ test('P1-7/P2-2: directory write lock hardening (metadata override, non-lock saf
   const blockedShellWrites = [
     ['Bash', 'echo x > src/billing/pwn.ts', 'FREEZE_OUT_OF_SCOPE'],
     ['Bash', 'echo x>src/billing/adj.ts', 'FREEZE_OUT_OF_SCOPE'],
+    ['Bash', 'echo x>&src/billing/pwn.ts', 'FREEZE_OUT_OF_SCOPE'],
     ['Bash', 'echo x 2>src/billing/adj2.ts', 'FREEZE_OUT_OF_SCOPE'],
+    ['Bash', 'f(){ rm src/billing/pay.ts; }; f', 'FREEZE_OUT_OF_SCOPE'],
     ['Bash', 'rm src/billing/pay.ts', 'FREEZE_OUT_OF_SCOPE'],
     ['Bash', 'rm .guardrails/freeze.json', 'FREEZE_LOCK_FILE_PROTECTED'],
     ['Bash', 'cp src/auth/a.ts src/billing/b.ts', 'FREEZE_OUT_OF_SCOPE'],
@@ -670,8 +692,8 @@ test('P1-7/P2-2: directory write lock hardening (metadata override, non-lock saf
     assert.equal(res.code, expectedCode, `[${toolName}] ${command} expected ${expectedCode}, got ${res.code}`);
   }
 
-  // Allowed in-scope shell writes (including touch -r with read-only out-of-scope reference!)
-  for (const command of ['echo x > src/auth/ok.ts', 'touch -r src/billing/ref.ts src/auth/ok.ts']) {
+  // Allowed in-scope shell writes (including fd duplication `2>&1` and `touch -r` read-only ref)
+  for (const command of ['echo x > src/auth/ok.ts', 'echo ok 2>&1', 'echo ok >&2', 'echo ok >&-', 'touch -r src/billing/ref.ts src/auth/ok.ts']) {
     const res = evaluateHookPayload(JSON.stringify({ tool_name: 'Bash', tool_input: { command } }), { rootDir: dir });
     assertHookEnvelope(res, 'allow', command);
   }

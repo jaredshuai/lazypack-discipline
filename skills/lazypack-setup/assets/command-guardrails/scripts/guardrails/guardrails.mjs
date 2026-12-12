@@ -1196,10 +1196,10 @@ function parseShellStructure(cmd, shell = 'auto') {
       }
     }
 
-    // Command group { ...; } or PowerShell script block { ... }
+    // Command group { ...; } or PowerShell script block { ... } or Bash function body `f(){ ...; }`
     if (ch === '{') {
       const prevChar = currentSegment[currentSegment.length - 1] ?? '';
-      const atBoundary = !prevChar || /[\s;|&(]/.test(prevChar);
+      const atBoundary = !prevChar || /[\s;|&()]/.test(prevChar);
       if (atBoundary) {
         const extracted = extractBalancedDelim(cmd, i, '{', '}', isPs);
         if (extracted) {
@@ -1854,6 +1854,125 @@ function stripLeadingWrappers(initialTokens, shell = 'auto') {
       continue;
     }
 
+    if (base === 'setsid') {
+      idx += 1;
+      const boolFlags = new Set(['-c', '--ctty', '-f', '--fork', '-w', '--wait']);
+      while (idx < tokens.length && tokens[idx].value.startsWith('-')) {
+        const flag = tokens[idx].value;
+        idx += 1;
+        if (flag === '--') break;
+        if (boolFlags.has(flag) || /^-[cfw]+$/.test(flag)) continue;
+        unresolvedWrapper = true;
+        break;
+      }
+      continue;
+    }
+
+    if (base === 'stdbuf') {
+      idx += 1;
+      const valueFlags = new Set(['-i', '--input', '-o', '--output', '-e', '--error']);
+      while (idx < tokens.length && tokens[idx].value.startsWith('-')) {
+        const flag = tokens[idx].value;
+        idx += 1;
+        if (flag === '--') break;
+        if (flag.startsWith('--') && flag.includes('=')) {
+          const name = flag.split('=')[0];
+          if (valueFlags.has(name)) continue;
+          unresolvedWrapper = true;
+          break;
+        }
+        if (valueFlags.has(flag)) {
+          if (idx < tokens.length) idx += 1;
+          else unresolvedWrapper = true;
+          continue;
+        }
+        if (/^-[ioe].+$/.test(flag)) continue;
+        unresolvedWrapper = true;
+        break;
+      }
+      continue;
+    }
+
+    if (base === 'ionice') {
+      idx += 1;
+      const valueFlags = new Set(['-c', '--class', '-n', '--classdata', '-p', '--pid', '-P', '--pgid', '-u', '--uid']);
+      const boolFlags = new Set(['-t', '--ignore']);
+      while (idx < tokens.length && tokens[idx].value.startsWith('-')) {
+        const flag = tokens[idx].value;
+        idx += 1;
+        if (flag === '--') break;
+        if (flag.startsWith('--') && flag.includes('=')) {
+          const name = flag.split('=')[0];
+          if (valueFlags.has(name)) continue;
+          unresolvedWrapper = true;
+          break;
+        }
+        if (valueFlags.has(flag)) {
+          if (idx < tokens.length) idx += 1;
+          else unresolvedWrapper = true;
+          continue;
+        }
+        if (/^-[cnpPu].+$/.test(flag)) continue;
+        if (boolFlags.has(flag)) continue;
+        unresolvedWrapper = true;
+        break;
+      }
+      continue;
+    }
+
+    if (base === 'flock') {
+      idx += 1;
+      const valueFlags = new Set(['-w', '--wait', '--timeout', '-E', '--conflict-exit-code']);
+      const boolFlags = new Set(['-s', '--shared', '-x', '--exclusive', '-u', '--unlock', '-n', '--nb', '--nonblock', '-o', '--close', '-F', '--no-fork', '-v', '--verbose']);
+      let cmdString = null;
+      while (idx < tokens.length && tokens[idx].value.startsWith('-')) {
+        const flag = tokens[idx].value;
+        idx += 1;
+        if (flag === '--') break;
+        if (flag === '-c' || flag === '--command') {
+          if (idx < tokens.length) cmdString = tokens[idx++].value;
+          else unresolvedWrapper = true;
+          break;
+        }
+        if (flag.startsWith('--command=')) {
+          cmdString = flag.slice('--command='.length);
+          break;
+        }
+        if (flag.startsWith('--') && flag.includes('=')) {
+          const name = flag.split('=')[0];
+          if (valueFlags.has(name)) continue;
+          unresolvedWrapper = true;
+          break;
+        }
+        if (valueFlags.has(flag)) {
+          if (idx < tokens.length) idx += 1;
+          else unresolvedWrapper = true;
+          continue;
+        }
+        if (/^-[wE].+$/.test(flag)) continue;
+        if (boolFlags.has(flag) || /^-[sxunoFv]+$/.test(flag)) continue;
+        unresolvedWrapper = true;
+        break;
+      }
+      // Consume positional lock file / directory / fd target
+      if (cmdString === null && idx < tokens.length) {
+        idx += 1;
+        // Support `flock /tmp/x -c "rm -rf /"`
+        if (idx < tokens.length && (tokens[idx].value === '-c' || tokens[idx].value === '--command')) {
+          idx += 1;
+          if (idx < tokens.length) cmdString = tokens[idx++].value;
+          else unresolvedWrapper = true;
+        } else if (idx < tokens.length && tokens[idx].value.startsWith('--command=')) {
+          cmdString = tokens[idx++].value.slice('--command='.length);
+        }
+      }
+      if (cmdString !== null) {
+        tokens = [...tokenizeSegment(cmdString, shell), ...tokens.slice(idx)];
+        idx = 0;
+      }
+      continue;
+    }
+
     break;
   }
 
@@ -1897,34 +2016,38 @@ function isCatastrophicDeleteTarget(rawTarget) {
     s === '/' ||
     s === '//' ||
     /^\/+$/.test(s) ||
-    /^\/\*+$/.test(s) ||
-    /^\/\.\*$/.test(s) ||
+    /^\/(?:\.\*|[*?]+(?:\.[*?]+)*)$/.test(s) ||
     s === '.' ||
     s === './' ||
     s === '..' ||
     s === '../' ||
     s === '../..' ||
     s === '*' ||
+    s === '*.*' ||
     s === './*' ||
+    s === './*.*' ||
     s === '../*' ||
+    s === '../*.*' ||
     s === '~' ||
     s === '~/' ||
-    s === '~/*' ||
-    /^\$\{?HOME\}?\/?\*?$/i.test(s) ||
-    /^\$env:(?:USERPROFILE|HOME|HOMEDRIVE|SYSTEMROOT|WINDIR)\/?\*?$/i.test(s) ||
-    /^\$\{env:(?:USERPROFILE|HOME|HOMEDRIVE|SYSTEMROOT|WINDIR)\}\/?\*?$/i.test(s) ||
-    /^%(?:USERPROFILE|SYSTEMROOT|WINDIR)%\/?\*?$/i.test(s)
+    /^~\/(?:\.\*|[*?]+(?:\.[*?]+)*)$/.test(s) ||
+    /^\$\{?HOME\}?(?:\/(?:\.\*|[*?]+(?:\.[*?]+)*)?)?$/i.test(s) ||
+    /^\$env:(?:USERPROFILE|HOME|HOMEDRIVE|SYSTEMROOT|WINDIR)(?:\/(?:\.\*|[*?]+(?:\.[*?]+)*)?)?$/i.test(s) ||
+    /^\$\{env:(?:USERPROFILE|HOME|HOMEDRIVE|SYSTEMROOT|WINDIR)\}(?:\/(?:\.\*|[*?]+(?:\.[*?]+)*)?)?$/i.test(s) ||
+    /^%(?:USERPROFILE|SYSTEMROOT|WINDIR)%(?:\/(?:\.\*|[*?]+(?:\.[*?]+)*)?)?$/i.test(s)
   ) {
     return true;
   }
 
-  // Windows drive root: C:\, C:/, C:\*, C:, \
-  if (/^[a-z]:\/?(\*)?$/.test(lower) || trimmed === '\\') {
+  // Windows drive root: C:\, C:/, C:\*, C:\*.*, C:, \
+  if (/^[a-z]:(?:\/?(?:\.\*|[*?]+(?:\.[*?]+)*)?)?$/.test(lower) || trimmed === '\\') {
     return true;
   }
 
-  // Normalize lexical path to defeat /tmp/../../ or /tmp/../etc or C:\Temp\..\Windows
-  const withoutTrailingGlob = s.replace(/\/\*+$/, '');
+  // Normalize lexical path (stripping trailing total-wildcard globs like `/*`, `/*.*`, `/.*`)
+  // to defeat /tmp/../../, /tmp/../etc, C:\Windows\*.*, C:\Program Files\*, etc.
+  let withoutTrailingGlob = s.replace(/\/(?:\.\*|[*?]+(?:\.[*?]+)*)$/, '');
+  if (!withoutTrailingGlob && s.startsWith('/')) withoutTrailingGlob = '/';
   const norm = normalizeLexicalPath(withoutTrailingGlob, { windowsPaths: true }).replace(/\/+$/, '') || '/';
   const normLower = norm.toLowerCase();
 
@@ -1944,9 +2067,9 @@ function isCatastrophicDeleteTarget(rawTarget) {
   }
 
   // Windows drive roots, critical dirs, or user profile roots after normalization
-  const winDriveMatch = normLower.match(/^[a-z]:\/(.*)$/);
+  const winDriveMatch = normLower.match(/^[a-z]:(?:\/(.*))?$/);
   if (winDriveMatch) {
-    const afterDrive = winDriveMatch[1].replace(/\/+$/, '');
+    const afterDrive = (winDriveMatch[1] ?? '').replace(/\/+$/, '');
     if (!afterDrive || WINDOWS_CRITICAL_DIRS.has(afterDrive) || /^users\/[^/]+$/.test(afterDrive)) {
       return true;
     }
@@ -2119,12 +2242,29 @@ function checkForkBomb(cmd) {
 
 const RAW_BLOCK_DEVICE_RE = /^\/dev\/(?:sd[a-z]\d*|hd[a-z]\d*|vd[a-z]\d*|nvme\d+n\d+(?:p\d+)?|disk\d+(?:s\d+)?|mmcblk\d+(?:p\d+)?|xvd[a-z]\d*)$/i;
 
+function isRawBlockDevicePath(rawPath) {
+  const s = normalizeSlash(String(rawPath ?? '').trim());
+  if (!s.startsWith('/')) return false;
+  return RAW_BLOCK_DEVICE_RE.test(path.posix.normalize(s));
+}
+
+function isFileWriteRedirect(tok, nextTok) {
+  if (!tok?.isRedirect || !nextTok) return false;
+  if (['>', '>>', '>|', '&>', '&>>', '<>'].includes(tok.value)) return true;
+  if (tok.value === '>&') {
+    const dest = nextTok.value.trim();
+    // Distinguish fd duplication (`2>&1`, `>&2`, `>&-`) from Bash `>&file` shorthand
+    return dest.length > 0 && !/^(?:\d+|-)$/.test(dest);
+  }
+  return false;
+}
+
 function checkRawDeviceRedirect(tokens) {
   for (let i = 0; i < tokens.length; i += 1) {
     const t = tokens[i];
-    if (t.isRedirect && ['>', '>>', '>|', '&>', '&>>', '<>'].includes(t.value) && i + 1 < tokens.length) {
+    if (isFileWriteRedirect(t, tokens[i + 1])) {
       const dest = tokens[i + 1].value.trim();
-      if (RAW_BLOCK_DEVICE_RE.test(dest)) {
+      if (isRawBlockDevicePath(dest)) {
         return makeDecision('deny', 'DENY_RAW_DEVICE_WRITE', `Hard-blocked: direct write to raw block device "${dest}".`, { rule: 'raw-device-write' });
       }
     }
@@ -3191,13 +3331,13 @@ function evaluateTokenVector(rawTokens, shell, depth, heredocs = [], ctx = {}) {
 
   if (cmd === 'dd') {
     const ofArg = argVals.find((a) => a.toLowerCase().startsWith('of='));
-    if (ofArg && RAW_BLOCK_DEVICE_RE.test(ofArg.slice(3))) {
+    if (ofArg && isRawBlockDevicePath(ofArg.slice(3))) {
       return makeDecision('deny', 'DENY_DD_RAW_DEVICE', `Hard-blocked: dd writing directly to raw block device (${ofArg}).`, { rule: 'dd-raw-device', shell });
     }
   }
 
   if (cmd === 'shred') {
-    if (argVals.some((a) => /^\/dev\//.test(a) || isCatastrophicDeleteTarget(a))) {
+    if (argVals.some((a) => isRawBlockDevicePath(a) || path.posix.normalize(normalizeSlash(a)).startsWith('/dev/') || isCatastrophicDeleteTarget(a))) {
       return makeDecision('deny', 'DENY_SHRED_CATASTROPHIC', 'Hard-blocked: shred targeting raw device or critical path.', { rule: 'shred-catastrophic', shell });
     }
     return makeDecision('ask', 'ASK_SHRED', 'High-risk command: shred irrecoverably overwrites files.', { rule: 'shred', shell });
@@ -3536,10 +3676,10 @@ function extractShellWriteOps(command, { shell = 'auto', rootDir = process.cwd()
       const { tokens: stripped, unresolvedWrapper, readOnlyQuery, chdir } = stripLeadingWrappers(tokens, shell);
       const segCwd = chdir ? resolveNextCwd(currentCwd, chdir, rootDir, shell) : currentCwd;
 
-      // Redirections (including adjacent `echo x>out`, `2>out`, `&>out`, `>|out`)
+      // Redirections (including adjacent `echo x>out`, `2>out`, `&>out`, `>&out`, `>|out`, excluding fd dup `2>&1`)
       for (let i = 0; i < tokens.length; i += 1) {
         const t = tokens[i];
-        if (t.isRedirect && ['>', '>>', '>|', '&>', '&>>', '<>'].includes(t.value) && i + 1 < tokens.length) {
+        if (isFileWriteRedirect(t, tokens[i + 1])) {
           pushTargetTok(tokens[i + 1], segCwd, shell);
         }
       }

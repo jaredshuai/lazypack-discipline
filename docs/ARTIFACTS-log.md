@@ -9,6 +9,14 @@
 
 ## 每轮记录
 
+### 2026-12-13 #153 / PR #157 Round 2 增量收口（4 条精准 P1）
+
+- 检查范围：P1–P5、P8–P11；逐条核对 Round 2 异构审查（Cursor grok-4.7）剩余 4 条精准 P1（`>&` 与规范化块设备路径、`f(){...}` 函数体、`setsid`/`stdbuf`/`flock`/`ionice` 包装器、Windows 多通配符与关键系统目录删除）及 `2>&1` 负例。
+- 依据版本：起点 `e1c36ed`，收尾为 `feat/command-guardrails-recipe` 工作区；运行 `unit_contracts.mjs matrix/check`、`package_manifest.mjs generate/check`、`check_doc_pairs.mjs` 与 `test_command_guardrails.mjs`。
+- 处理结果：P1–P5、P8–P11 未发现差异；已同步修复 4 条 P1 并补齐回归测试与 `MANIFEST.json`，固定层 `DECISIONS.md` 与常驻 `AGENTS.md` 零改动。
+- 未覆盖范围：仍仅限本仓夹具与离线管线实跑（`fixture-test`），未开展独立外部业务仓试点或真实宿主 `host-acceptance`。
+- 未决事项：待 PR #157 三平台 CI 绿灯与维护者最终裁定合并；按 ADR 001 继续保留 #153。
+
 ### 2026-12-13 #153 / PR #157 Round 1 审查返修（`command-guardrails` 0.1.0）
 
 - 检查范围：P1–P5、P8–P11；人工逐条对照 Cursor grok-4.7（1 组 P0 / 8 组 P1 / 5 组 P2）与 Factory Droid（30 条 inline + 24 条 review body）审查发现，核对核心引擎、POSIX/PowerShell 包装脚本、工作区说明、质检手册、`SKILL.md`、`setup_helper.mjs` 与回归测试。
