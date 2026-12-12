@@ -69,13 +69,13 @@ node <lazypack-setup目录>/scripts/setup_helper.mjs readback --cwd <目标仓> 
 
 ### 第 3 步：必要未知澄清 (拆分为通用澄清与门禁配置)
 
-**执行顺序与确定性归一**：本步骤按 `3.A → 3.B → 3.C → 3.D → 3.E（仅遇到适用协议问题时提议）` 顺序执行提问/澄清；收集到交互回答（或演练预置回答）后，调用确定性归一入口生成标准化 `lazypack-answers/1`（禁止覆盖原始输入）：
+**执行顺序与确定性归一**：本步骤按 `3.A → 3.B → 3.C → 3.D → 3.E（仅遇到适用协议问题时提议）→ 3.F（仅遇到适用属性/状态机测试场景时提议）→ 3.G（仅在用户需要命令护栏或目录写锁时提议）` 顺序执行提问/澄清；收集到交互回答（或演练预置回答）后，调用确定性归一入口生成标准化 `lazypack-answers/1`（禁止覆盖原始输入）：
 
 ```bash
 node <lazypack-setup目录>/scripts/setup_helper.mjs normalize-answers --cwd <目标仓> --answers <raw.json> [--facts <facts.json>] [--readback <readback.json>] --out <answers.json>
 ```
 
-合法性校验、多选/自由文本解析与冲突保底 `pending`、正交维度的 `decisions-only` 与 `暂不配置`（`unconfigured`）区分、`raw_qa` 仓外别名 `bound`/`unbound` 与仓内私有路径 6 项守门、`repo-visibility` 默认 `public-repo`、全拒绝（`hookManager=none`）、`3.C` 非空目录冲突、`3.D` / `3.E` 装配开关、重跑读回零提问标记与「来自预置文件」标记全部由 `normalize-answers` 固化，详见 [references/setup-pipeline.md](references/setup-pipeline.md) §4。AI 在对话中承担以下交互与确认职责：
+合法性校验、多选/自由文本解析与冲突保底 `pending`、正交维度的 `decisions-only` 与 `暂不配置`（`unconfigured`）区分、`raw_qa` 仓外别名 `bound`/`unbound` 与仓内私有路径 6 项守门、`repo-visibility` 默认 `public-repo`、全拒绝（`hookManager=none`）、`3.C` 非空目录冲突、`3.D`–`3.G` 装配开关、重跑读回零提问标记与「来自预置文件」标记全部由 `normalize-answers` 固化，详见 [references/setup-pipeline.md](references/setup-pipeline.md) §4。AI 在对话中承担以下交互与确认职责：
 
 ---
 

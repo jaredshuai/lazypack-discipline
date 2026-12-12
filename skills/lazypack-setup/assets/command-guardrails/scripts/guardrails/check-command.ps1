@@ -3,8 +3,8 @@
 #
 # Windows PowerShell fail-closed PreToolUse hook wrapper for command-guardrails.
 # Reads PreToolUse JSON from stdin and delegates to guardrails.mjs.
-# If Node.js or guardrails.mjs is missing or fails, emits a deterministic
-# fail-closed "ask" JSON decision instead of silently allowing.
+# If Node.js or guardrails.mjs is missing, fails, or emits a non-decision
+# envelope, emits a deterministic fail-closed "ask" JSON decision.
 
 [CmdletBinding()]
 param(
@@ -34,6 +34,40 @@ function Emit-FailClosed {
   exit 0
 }
 
+function Format-Win32Arg {
+  param([string]$Arg)
+  if ($null -eq $Arg -or $Arg.Length -eq 0) { return '""' }
+  if ($Arg -notmatch '[\s"]') { return $Arg }
+  # Full Win32 CommandLineToArgvW quoting: double backslashes before quotes and before closing quote.
+  $escaped = [regex]::Replace($Arg, '(\\*)"', '$1$1\"')
+  $escaped = [regex]::Replace($escaped, '(\\+)$', '$1$1')
+  return '"' + $escaped + '"'
+}
+
+function Test-DecisionEnvelope {
+  param([string]$RawText)
+  if ([string]::IsNullOrWhiteSpace($RawText)) { return $false }
+  try {
+    $d = $RawText.Trim() | ConvertFrom-Json -ErrorAction Stop
+    if ($null -eq $d -or $d -is [System.Array]) { return $false }
+    if ($d.schema -ne 'lazypack-guardrails/1') { return $false }
+    if ($d.decision -notin @('allow', 'ask', 'deny')) { return $false }
+    if (-not ($d.code -is [string]) -or -not ($d.reason -is [string])) { return $false }
+    if ($d.decision -eq 'allow') {
+      if ($null -ne $d.hookSpecificOutput -and $d.hookSpecificOutput.permissionDecision -eq 'allow') {
+        return $false
+      }
+      return $true
+    }
+    if ($null -eq $d.hookSpecificOutput -or $d.hookSpecificOutput.permissionDecision -ne $d.decision) {
+      return $false
+    }
+    return $true
+  } catch {
+    return $false
+  }
+}
+
 try {
   $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
   if (-not $nodeCmd) {
@@ -60,10 +94,15 @@ try {
   $psi.FileName = $nodeCmd.Source
   $argList = @($engine, 'hook')
   if ($ForwardArgs) { $argList += $ForwardArgs }
-  $escapedArgs = $argList | ForEach-Object {
-    if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ }
+
+  if ($null -ne $psi.PSObject.Properties['ArgumentList']) {
+    foreach ($a in $argList) {
+      [void]$psi.ArgumentList.Add($a)
+    }
+  } else {
+    $psi.Arguments = (($argList | ForEach-Object { Format-Win32Arg $_ }) -join ' ')
   }
-  $psi.Arguments = ($escapedArgs -join ' ')
+
   $psi.UseShellExecute = $false
   $psi.RedirectStandardInput = $true
   $psi.RedirectStandardOutput = $true
@@ -83,7 +122,12 @@ try {
     Emit-FailClosed -Code 'FAIL_CLOSED_RUNNER_ERROR' -Reason 'Fail-closed: guardrails.mjs exited abnormally.'
   }
 
-  Write-Output $stdout.Trim()
+  $trimmedOut = $stdout.Trim()
+  if (-not (Test-DecisionEnvelope -RawText $trimmedOut)) {
+    Emit-FailClosed -Code 'FAIL_CLOSED_INVALID_OUTPUT' -Reason 'Fail-closed: guardrails.mjs returned a non-decision output.'
+  }
+
+  Write-Output $trimmedOut
   exit 0
 } catch {
   Emit-FailClosed -Code 'FAIL_CLOSED_WRAPPER_ERROR' -Reason 'Fail-closed: unexpected error in PowerShell guardrail wrapper.'

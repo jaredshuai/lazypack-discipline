@@ -9,6 +9,14 @@
 
 ## 每轮记录
 
+### 2026-12-13 #153 / PR #157 Round 1 审查返修（`command-guardrails` 0.1.0）
+
+- 检查范围：P1–P5、P8–P11；人工逐条对照 Cursor grok-4.7（1 组 P0 / 8 组 P1 / 5 组 P2）与 Factory Droid（30 条 inline + 24 条 review body）审查发现，核对核心引擎、POSIX/PowerShell 包装脚本、工作区说明、质检手册、`SKILL.md`、`setup_helper.mjs` 与回归测试。
+- 依据版本：起点 `f6face9`，收尾为 `feat/command-guardrails-recipe` 工作区；按 [文档关系声明](agents/doc-pairs.md) 运行 `check_doc_pairs.mjs`、`unit_contracts.mjs check`、`package_manifest.mjs check` 与全量 `run_tests.mjs --fast`。
+- 处理结果：P1–P5、P8–P11 未发现差异；已同步修复 `allow` 省略 `hookSpecificOutput` 不覆盖宿主审批、控制流/脚本块/ANSI-C/行续接/包装器硬阻断绕过、Git/SQL/管道/`kubectl exec`/PowerShell/raw-device/临时目录环境变量与物理符号链接/绝对家目录规则、目录写锁逐段物理路径与悬空符号链接/别名/非锁文件保护/工作区根校验/递归 Shell 写入、`SKILL.md` 第 3 步顺序与 setup 新建种子 POSIX `0755` 权限位；重生成 `unit-matrix.md` 与 `MANIFEST.json`，固定层与常驻入口零改动。
+- 未覆盖范围：仍仅在本仓合成夹具与离线管线实跑（`fixture-test`），未开展独立外部业务仓试点或真实宿主 `host-acceptance`。
+- 未决事项：待 PR #157 三平台 CI 绿灯与 Round 2 异构复审；按 ADR 001 继续保留 #153。
+
 ### 2026-12-12 #153：新增破坏性命令两档拦截与目录写锁护栏按需候选配方（`command-guardrails` 0.1.0）
 
 - 检查范围：P1–P5、P8–P11；人工核对 `3.G.command_guardrails` 显式授权、配方卡、单元契约、四项非受管种子、净室步骤覆盖表、质检手册及 ADR 001 `fixture-test` 证据口径。
