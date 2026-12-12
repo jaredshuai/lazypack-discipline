@@ -3,7 +3,23 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "47b984c115e8da28feea888c49272ff74d6442a93f521a034cbe4423fbf50ec6"
+      "sha256": "b2485f6485746f730b6b4a7f01f9cfd0340a20851eb90de5926405ebbe45fefe"
+    },
+    {
+      "path": "assets/command-guardrails/guardrails/README.md",
+      "sha256": "9945a3a77a910730cd6c464daaa98ccbbeea19170f1e2a3a813e7e4ececa3a38"
+    },
+    {
+      "path": "assets/command-guardrails/scripts/guardrails/check-command.ps1",
+      "sha256": "f3843a613f7bae44a03c3f94e3f7c57d1c73e5f069466634d83b28a7a672b515"
+    },
+    {
+      "path": "assets/command-guardrails/scripts/guardrails/check-command.sh",
+      "sha256": "ba257fd8e3360ff97c954f785141646233665fac0eaf65fb62c3f650ef7cd159"
+    },
+    {
+      "path": "assets/command-guardrails/scripts/guardrails/guardrails.mjs",
+      "sha256": "329da3419d8fe66e2772b8425ac50a0d43be03f0100ac023a9bccda6d972a43f"
     },
     {
       "path": "assets/execution-playbooks/.agents/playbooks/autonomous-run.md",
@@ -326,6 +342,14 @@
       "sha256": "4c5dfe14de5185f786bd8aa3e4f1be4b02576e7dd3571fd2b30edfb916e495d9"
     },
     {
+      "path": "recipes/command-guardrails.md",
+      "sha256": "782ce5a2a6286c57bb033189171769ef4b3491e4e2f6952ddae3e02e524dd471"
+    },
+    {
+      "path": "recipes/command-guardrails.unit.json",
+      "sha256": "de6dd9ac83dc21b1c4b350305cfef58d107635cae51e09875c8f09bfa6bf0a45"
+    },
+    {
       "path": "recipes/execution-playbooks.md",
       "sha256": "9499aa63c8e9bdc716e3b9aa996d69441a573cc425159458d4500dd31694adf5"
     },
@@ -387,11 +411,11 @@
     },
     {
       "path": "references/setup-pipeline.md",
-      "sha256": "0530265497f6ab875c1f0ceb0a1f020fae053af82e15456149b45c314810dd19"
+      "sha256": "14efc9484ac765f4704fa635d24888eb34212be8c65473758d52e6ff2b085bb9"
     },
     {
       "path": "references/unit-matrix.md",
-      "sha256": "008901d57e6baf9e30bda734b08afd70da422fcc94de761cef146acddcf348f1"
+      "sha256": "b7bf2b30ecc2b8e77e6b156de57f6c41aeefb4ee2f62f90ade9673ede7faf3d7"
     },
     {
       "path": "references/verification.md",
@@ -427,7 +451,7 @@
     },
     {
       "path": "scripts/setup_helper.mjs",
-      "sha256": "9382701c9181843cbee61d0ed871a66a6ea193359568bcc0708f3436381cd61d"
+      "sha256": "2a54446bae18d392393113133f277e8476cf5dc96b1509f10bc7d6e0a39a7292"
     },
     {
       "path": "scripts/setup_probe.mjs",
@@ -435,7 +459,7 @@
     },
     {
       "path": "scripts/setup_register.mjs",
-      "sha256": "7117c755cc066284e78b0d25a601c40fea1a8261f50f187af95639d55966a61d"
+      "sha256": "ac1b1a0f4073aa37d03e104479e53887341dd8a009c4411d818056cda8a38af9"
     },
     {
       "path": "scripts/setup_restore_report.mjs",
@@ -491,6 +515,18 @@
     }
   ],
   "tools": [
+    {
+      "path": "assets/command-guardrails/scripts/guardrails/check-command.ps1",
+      "version": "0.1.0"
+    },
+    {
+      "path": "assets/command-guardrails/scripts/guardrails/check-command.sh",
+      "version": "0.1.0"
+    },
+    {
+      "path": "assets/command-guardrails/scripts/guardrails/guardrails.mjs",
+      "version": "0.1.0"
+    },
     {
       "path": "assets/execution-playbooks/scripts/check_playbooks.mjs",
       "version": "1.0.0"

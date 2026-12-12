@@ -9,6 +9,14 @@
 
 ## 每轮记录
 
+### 2026-12-12 #153：新增破坏性命令两档拦截与目录写锁护栏按需候选配方（`command-guardrails` 0.1.0）
+
+- 检查范围：P1–P5、P8–P11；人工核对 `3.G.command_guardrails` 显式授权、配方卡、单元契约、四项非受管种子、净室步骤覆盖表、质检手册及 ADR 001 `fixture-test` 证据口径。
+- 依据版本：起点 `f1248d1`，收尾为 `feat/command-guardrails-recipe` 工作区；按 [文档关系声明](agents/doc-pairs.md) 运行 `node scripts/check_doc_pairs.mjs`、`unit_contracts.mjs check` 与 `package_manifest.mjs check`。
+- 处理结果：P1–P5、P8–P11 未发现差异；新增 `command-guardrails` 配方/契约/纯 Node 核心引擎与 Bash+PowerShell 包装脚本、回归测试 `scripts/test_command_guardrails.mjs` 及三系统 CI 接入，同步 `SKILL.md`、`setup-pipeline.md`、`clean-room-install.md`、`README.md`、`docs/ARTIFACTS.md`、`unit-matrix.md` 与 `MANIFEST.json`；固定层 `DECISIONS.md` 与常驻 `AGENTS.md` 零改动。
+- 未覆盖范围：仅在本仓合成夹具与离线管线实跑（标注 `fixture-test`），未开展独立外部业务仓试点或真实宿主 `host-acceptance`，不替代操作系统权限隔离。
+- 未决事项：按 ADR 001 使用 `Refs #153` 保留议题，待独立业务仓试点实证、异构审查与维护者合并。
+
 ### 2026-12-07 #148：修复 `mutation-testing` v1.1.0 推广实测三处缺陷并升至 1.2.0（含 PR #155 审查返修）
 
 - 检查范围：P1–P5、P8–P11；人工对照 #148 三处缺陷及 PR #155 异构审查 1×P1 + 7×P2 返修项，核对变异测试配方、工具脚本、统一报告与豁免契约、质检手册、单元契约及清单。

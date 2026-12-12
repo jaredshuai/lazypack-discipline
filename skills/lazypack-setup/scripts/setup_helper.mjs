@@ -17,7 +17,7 @@
  *       (schema lazypack-facts/1, covers [7])，状态固定在 hook:.githooks/pre-commit；
  *       valid / no-provenance 时另出四个 hook-slot 事实。不写目标仓，不执行 Hook。
  *   normalize-answers --cwd <repoRoot> --answers <raw.json> [--facts <facts.json>] [--readback <readback.json>] [--out <answers.json>]
- *       第 3 步回答校验与条件分支归一（留存 3.A、门禁 3.B、UI 3.C、执行方法层 3.D、有限模型 3.E、属性测试 3.F），并输出预置提示标记。
+ *       第 3 步回答校验与条件分支归一（留存 3.A、门禁 3.B、UI 3.C、执行方法层 3.D、有限模型 3.E、属性测试 3.F、命令护栏 3.G），并输出预置提示标记。
  *   plan --cwd <repoRoot> --facts <facts.json> --answers <answers.json> [--readback <readback.json>] [--out <plan.json>]
  *       重扫目标仓并与事实文件的 machineFp 比对，一致才出计划 (schema lazypack-plan/1)；
  *       带 --readback 时重跑读回比对，Hook 有命令以 Hook 为准；
@@ -5977,7 +5977,8 @@ export function verifyPlan({ cwd, plan, baselinePath = null, executionPath = nul
 
   for (const [recipeId, checkId, target, args] of [
     ['formal-verification', 'formal-static', 'scripts/formal/check-models.mjs', ['--allow-unmodeled']],
-    ['property-testing', 'property-static', 'scripts/property/check-properties.mjs', ['--allow-unconfigured']]
+    ['property-testing', 'property-static', 'scripts/property/check-properties.mjs', ['--allow-unconfigured']],
+    ['command-guardrails', 'guardrails-static', 'scripts/guardrails/guardrails.mjs', ['--verify-static']]
   ]) {
     if (!selectedRecipes.includes(recipeId)) continue;
     const unit = loadBundledRecipe(recipeId);
